@@ -142,10 +142,10 @@ written in JavaScript or TypeScript still call `node` from your PATH).
 it. Each release is one version, named for it — `chief-0.2.0-apple-silicon.dmg` — and it is published
 automatically when the version in `packages/desktop/package.json` goes up on `main`; raising the
 version is the decision to ship, so a README fix or a refactor ships no new build. Open the file: the
-installer window says **chief — drag to Applications**, shows **chief** on the left and an **Applications**
+installer window says **Chief — drag to Applications**, shows **Chief** on the left and an **Applications**
 shortcut on the right, and draws the sentence and an arrow behind them — drag Chief onto the shortcut.
 The app is **not signed or notarized** (that needs an Apple
-Developer account, backlog B.8), so the first time macOS blocks it with *"Apple could not verify 'chief'
+Developer account, backlog B.8), so the first time macOS blocks it with *"Apple could not verify 'Chief'
 is free of malware that may harm your Mac"*. That warning is expected: it says Apple has not checked
 the app, not that anything is wrong with it. Allow it once, without a terminal:
 
@@ -159,7 +159,7 @@ On macOS 15 and later, right-clicking the app and choosing **Open** no longer by
 Settings step above is the only way through. If you would rather use a terminal, it is one line:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/chief.app
+xattr -dr com.apple.quarantine /Applications/Chief.app
 ```
 
 Or skip both: the installer script downloads the release with `curl` and copies it into place, which
@@ -194,7 +194,7 @@ An app you build yourself (below) does not carry the flag and opens at once.
   — the one request it makes on its own — and offers it: **Download and Open** fetches the `.dmg` into
   Downloads and opens the installer, so updating is the same drag onto Applications as the first
   install. There is no silent self-replacement: macOS only lets a signed, notarized app update itself,
-  and Chief is neither. **Check for Updates…** in the chief menu asks again at any time, and
+  and Chief is neither. **Check for Updates…** in the Chief menu asks again at any time, and
   `CHIEF_NO_UPDATE_CHECK=1` stops the launch check. Your workflows, runs and settings are in
   `~/.chief` and are untouched by an update.
 
@@ -202,7 +202,7 @@ To build the app and the `.dmg` yourself:
 
 ```sh
 npm install
-npm run build:desktop     # dist/chief.app and dist/chief.dmg
+npm run build:desktop     # dist/Chief.app and dist/chief.dmg
 ```
 
 See [docs/desktop.md](docs/desktop.md) for what the build does.

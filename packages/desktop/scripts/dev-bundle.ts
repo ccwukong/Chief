@@ -16,10 +16,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+/** The app's name as macOS shows it: the menu bar, the Dock, Finder (15.136). */
+const NAME = "Chief";
+
 export interface DevBundleOptions {
   /** `node_modules/electron/dist/Electron.app` */
   electronApp: string;
-  /** Where the result goes, e.g. `dist/desktop-dev/chief.app`. */
+  /** Where the result goes, e.g. `dist/desktop-dev/Chief.app`. */
   out: string;
   /** `packages/desktop/assets/icon.icns` */
   icon: string;
@@ -39,12 +42,13 @@ function run(command: string, args: string[]): { ok: boolean; output: string } {
 function fresh({ out, icon, electronVersion }: DevBundleOptions): boolean {
   try {
     const marker = JSON.parse(readFileSync(join(out, "Contents/Resources/chief-dev.json"), "utf8"));
-    return marker.electron === electronVersion && marker.icon === digest(icon) && existsSync(join(out, "Contents/MacOS/chief"));
+    // The name is in the marker because a disk that ignores case would find a pre-0.5.0 `MacOS/chief` for `MacOS/Chief`.
+    return marker.electron === electronVersion && marker.icon === digest(icon) && marker.name === NAME && existsSync(join(out, `Contents/MacOS/${NAME}`));
   } catch { return false; }
 }
 
 export function ensureDevBundle(opts: DevBundleOptions): string {
-  const executable = join(opts.out, "Contents/MacOS/chief");
+  const executable = join(opts.out, `Contents/MacOS/${NAME}`);
   if (fresh(opts)) return executable;
 
   rmSync(opts.out, { recursive: true, force: true });
@@ -55,7 +59,7 @@ export function ensureDevBundle(opts: DevBundleOptions): string {
   }
   renameSync(join(opts.out, "Contents/MacOS/Electron"), executable);
   const info = plist(opts.out);
-  for (const [key, value] of [["CFBundleName", "chief"], ["CFBundleDisplayName", "chief"], ["CFBundleExecutable", "chief"], ["CFBundleIdentifier", "dev.chief.app"]] as const) {
+  for (const [key, value] of [["CFBundleName", NAME], ["CFBundleDisplayName", NAME], ["CFBundleExecutable", NAME], ["CFBundleIdentifier", "dev.chief.app"]] as const) {
     const r = run("plutil", ["-replace", key, "-string", value, info]);
     if (!r.ok) throw new Error(`could not set ${key} in ${info}: ${r.output}`);
   }
@@ -63,7 +67,7 @@ export function ensureDevBundle(opts: DevBundleOptions): string {
   const iconOut = join(opts.out, "Contents/Resources/icon.icns");
   const copied = run("cp", [opts.icon, iconOut]);
   if (!copied.ok) throw new Error(`could not copy ${opts.icon}: ${copied.output}`);
-  writeFileSync(join(opts.out, "Contents/Resources/chief-dev.json"), JSON.stringify({ electron: opts.electronVersion, icon: digest(opts.icon) }) + "\n");
+  writeFileSync(join(opts.out, "Contents/Resources/chief-dev.json"), JSON.stringify({ electron: opts.electronVersion, icon: digest(opts.icon), name: NAME }) + "\n");
   const signed = run("codesign", ["--force", "--deep", "--sign", "-", opts.out]);
   if (!signed.ok) throw new Error(`the renamed bundle could not be signed ad hoc: ${signed.output}`);
   return executable;

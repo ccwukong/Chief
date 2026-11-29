@@ -19,7 +19,7 @@ test("E10.5-2 the install note gives the no-terminal way first, and the one-time
   expect(flow).toMatch(/free of malware/i);
   // The GUI path first: asking for a Terminal command was reported as the troublesome part (2026-11-21).
   const gui = flow.indexOf("Open Anyway");
-  const cli = flow.indexOf("xattr -dr com.apple.quarantine /Applications/chief.app");
+  const cli = flow.indexOf("xattr -dr com.apple.quarantine /Applications/Chief.app");
   expect(gui, "System Settings is offered").toBeGreaterThan(0);
   expect(cli, "the terminal shortcut is still there").toBeGreaterThan(0);
   expect(gui, "the no-terminal way comes first").toBeLessThan(cli);
@@ -27,7 +27,7 @@ test("E10.5-2 the install note gives the no-terminal way first, and the one-time
   // Right-click → Open stopped working in macOS 15, and saying so prevents a dead end.
   expect(flow).toMatch(/right-clicking the app and choosing \*\*Open\*\* no longer bypasses|no longer bypasses/);
   // Exactly the one command, nowhere altered: a second variant is a second thing to get wrong.
-  expect(readme.match(/xattr -dr [^\n]*/g)).toEqual(["xattr -dr com.apple.quarantine /Applications/chief.app"]);
+  expect(readme.match(/xattr -dr [^\n]*/g)).toEqual(["xattr -dr com.apple.quarantine /Applications/Chief.app"]);
   // And the third way, the one that needs neither: an installer that leaves no flag to clear.
   expect(flow).toContain("scripts/install-app.sh");
   expect(flow).toMatch(/curl -fsSL .*install-app\.sh \| sh/);

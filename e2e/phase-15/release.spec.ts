@@ -618,7 +618,11 @@ test("E15.54-1 the installer script fetches the published release, proves it, an
   expect(flow).toContain("diskutil image attach");
   expect(flow.indexOf("diskutil image attach")).toBeLessThan(flow.indexOf("hdiutil attach"));
   // A running copy is quit before its bundle is replaced, and a copy that will not quit stops the install.
-  expect(flow).toContain('quit app "chief"');
+  expect(flow).toContain('quit app id "dev.chief.app"');
+  // The bundle is Chief.app from 0.5.0 (15.136): an upgrade replaces either spelling, and an older version's
+  // chief.app still installs under its own name.
+  expect(flow).toContain('rm -rf "$DEST/Chief.app" "$DEST/chief.app"');
+  expect(flow).toMatch(/grep -ix 'chief\\.app'/);
   expect(script).toMatch(/still running; quit it/);
   // It never clears a quarantine flag silently: if one is found it prints the line for the person to run.
   // No line *runs* a delete: the only xattr calls are a read (`-p`, to decide whether to say anything)

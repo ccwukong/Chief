@@ -43,7 +43,7 @@ export interface Desktop {
 export interface LaunchOptions {
   /** Added to the app's environment; `undefined` removes a variable the harness would set. */
   env?: Record<string, string | undefined>;
-  /** Launch this built app (`…/chief.app/Contents/MacOS/chief`) instead of the staged one. */
+  /** Launch this built app (`…/Chief.app/Contents/MacOS/Chief`) instead of the staged one. */
   executable?: string;
   /** Do not wait for the window to show the server (a case about a server that does not start). */
   waitForServer?: boolean;

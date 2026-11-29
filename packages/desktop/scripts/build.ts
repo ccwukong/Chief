@@ -4,7 +4,7 @@
  *   node scripts/build.ts            stage: `dist/desktop/app/` (the Electron main process, one file)
  *                                    and `dist/desktop/server/` (the server bundle `dist/chief.mjs` and
  *                                    its migrations). Enough to run with `electron dist/desktop/app`.
- *   node scripts/build.ts --package  stage, then the macOS app `dist/chief.app` and `dist/chief.dmg`
+ *   node scripts/build.ts --package  stage, then the macOS app `dist/Chief.app` and `dist/chief.dmg`
  *                                    (unsigned apart from the ad-hoc signature Apple silicon requires).
  *
  * The server is the one the CLI runs (`npm run build` first); it is JavaScript, so the app runs it on
@@ -48,7 +48,7 @@ console.log(`staged ${stage} (app/main.cjs, server/chief.mjs, ${version})`);
 interface Attachment {
   /** The whole disk, e.g. `/dev/disk5`; empty only when `hdiutil info` did not name one. */
   device: string;
-  /** The mount point, e.g. `/Volumes/chief — drag to Applications 1`; empty while it is released. */
+  /** The mount point, e.g. `/Volumes/Chief — drag to Applications 1`; empty while it is released. */
   mount: string;
 }
 
@@ -56,7 +56,7 @@ interface Attachment {
  * The image at `image` as `hdiutil info` sees it, or `null` when it is not attached.
  *
  * The **image path** is the identity, never the volume's name. A name is not unique: attaching a
- * second volume called `chief — drag to Applications` mounts it as `… 1`, so a substring test on the
+ * second volume called `Chief — drag to Applications` mounts it as `… 1`, so a substring test on the
  * name answers "attached" about the other disk, and `hdiutil detach` by that name ejects the other
  * volume. Both were reproduced on a machine that had the published `.dmg` mounted while a build ran.
  *
@@ -93,7 +93,7 @@ class TransientImageError extends Error {}
 /**
  * Make `dist/chief.dmg` with the layout an installer is expected to have: chief on the left, an
  * `Applications` shortcut on the right, and the instruction written on the window. A bare
- * `-srcfolder dist/chief.app` puts exactly one item on the volume, so there is nowhere to drop the app
+ * `-srcfolder dist/Chief.app` puts exactly one item on the volume, so there is nowhere to drop the app
  * and the README has to explain the drag in words.
  *
  * The hint is given three times, because each layer reaches a machine the others do not:
@@ -107,17 +107,17 @@ class TransientImageError extends Error {}
  *    that needs a display session, and it is allowed to fail.
  */
 function makeDmg(): void {
-  const app = join(dist, "chief.app");
+  const app = join(dist, "Chief.app");
   const dmg = join(dist, "chief.dmg");
   // Where the two icons go, in the window's own coordinates. The background picture is drawn for
-  // exactly this: its text sits above `chief.app`, its arrow points between the icons at `Applications`.
-  const VOLUME = "chief — drag to Applications";
+  // exactly this: its text sits above `Chief.app`, its arrow points between the icons at `Applications`.
+  const VOLUME = "Chief — drag to Applications";
   const WINDOW = { left: 200, top: 120, right: 800, bottom: 520 };
   const ICON_SIZE = 128;
   const CHIEF_AT = { x: 170, y: 190 };
   const APPLICATIONS_AT = { x: 460, y: 190 };
   // What goes on the volume, not the volume itself. `Applications` is a symlink to the real folder,
-  // never a copy of it: dragging `chief.app` onto it hands the app to `/Applications`, where a copied
+  // never a copy of it: dragging `Chief.app` onto it hands the app to `/Applications`, where a copied
   // folder would leave a second, empty one behind.
   const layout = join(stage, "dmg");
   rmSync(layout, { recursive: true, force: true });
@@ -132,8 +132,8 @@ function makeDmg(): void {
   cpSync(background, join(layout, ".background", backgroundName));
   // `verbatimSymlinks` keeps the framework links inside the bundle exactly as they were signed; a
   // rewritten link invalidates the signature, and macOS then refuses to start the copy.
-  cpSync(app, join(layout, "chief.app"), { recursive: true, verbatimSymlinks: true });
-  console.log(`staged the install folder ${layout} (chief.app, Applications → /Applications, .background/${backgroundName})`);
+  cpSync(app, join(layout, "Chief.app"), { recursive: true, verbatimSymlinks: true });
+  console.log(`staged the install folder ${layout} (Chief.app, Applications → /Applications, .background/${backgroundName})`);
 
   // A synchronous pause (no shell, no timer).
   const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -258,7 +258,7 @@ function makeDmg(): void {
           `    set icon size of theViewOptions to ${ICON_SIZE}`,
           // The picture is inside the volume, so the path Finder records in the `.DS_Store` travels with it.
           `    set background picture of theViewOptions to file ".background:${backgroundName}"`,
-          `    set position of item "chief.app" of container window to {${CHIEF_AT.x}, ${CHIEF_AT.y}}`,
+          `    set position of item "Chief.app" of container window to {${CHIEF_AT.x}, ${CHIEF_AT.y}}`,
           `    set position of item "Applications" of container window to {${APPLICATIONS_AT.x}, ${APPLICATIONS_AT.y}}`,
           "    update without registering applications",
           "    delay 1",
@@ -269,7 +269,7 @@ function makeDmg(): void {
         const look = spawnSync("osascript", ["-e", script], { encoding: "utf8", timeout: 60_000 });
         if (look.status !== 0) {
           const detail = (look.error?.message ?? String(look.stderr || look.stdout || "")).trim();
-          console.warn(`warning: Finder did not lay out the installer window${detail ? `: ${detail}` : ""}. The volume still says "${VOLUME}" and holds chief.app and the Applications shortcut.`);
+          console.warn(`warning: Finder did not lay out the installer window${detail ? `: ${detail}` : ""}. The volume still says "${VOLUME}" and holds Chief.app and the Applications shortcut.`);
         }
         // Finder's writes are still reaching the image when the script returns.
         spawnSync("sync", [], { timeout: 30_000 });
@@ -331,25 +331,26 @@ function makeDmg(): void {
 
 if (process.argv.includes("--package")) {
   const { packager } = await import("@electron/packager");
-  rmSync(join(dist, "chief.app"), { recursive: true, force: true });
+  rmSync(join(dist, "Chief.app"), { recursive: true, force: true });
+  rmSync(join(dist, "chief.app"), { recursive: true, force: true }); // the bundle's name before 0.5.0, on a case-sensitive disk
   rmSync(join(dist, "chief.dmg"), { force: true });
   const out = join(dist, "desktop-package");
   rmSync(out, { recursive: true, force: true });
   const icon = join(pkg, "assets/icon.icns");
   const [appPath] = await packager({
-    dir: join(stage, "app"), out, name: "chief", platform: "darwin", arch: process.arch as "arm64" | "x64", overwrite: true,
+    dir: join(stage, "app"), out, name: "Chief", executableName: "Chief", platform: "darwin", arch: process.arch as "arm64" | "x64", overwrite: true,
     appBundleId: "dev.chief.app", appVersion: version, electronVersion, appCategoryType: "public.app-category.developer-tools",
     ...(existsSync(icon) ? { icon } : {}), extraResource: [join(stage, "server")],
     prune: false, asar: false, quiet: true,
   });
   // A rename, not a copy: the frameworks inside are symlinks, which a recursive copy would break.
-  renameSync(join(appPath, "chief.app"), join(dist, "chief.app"));
+  renameSync(join(appPath, "Chief.app"), join(dist, "Chief.app"));
   rmSync(out, { recursive: true, force: true });
   // No Developer ID, no notarization, no hardened runtime (dev plan §3 "Distribution"). Changing the
   // bundle's Info.plist and adding the server invalidates the signature Electron ships with, and an
   // app on Apple silicon does not start without one, so the whole bundle is signed ad hoc: identity
   // "-", which is no identity at all. Nothing nested needs separate signing: the server is JavaScript.
-  const sign = spawnSync("codesign", ["--force", "--deep", "--sign", "-", join(dist, "chief.app")], { encoding: "utf8" });
+  const sign = spawnSync("codesign", ["--force", "--deep", "--sign", "-", join(dist, "Chief.app")], { encoding: "utf8" });
   if (sign.status !== 0) { console.error(sign.stderr || sign.stdout); process.exit(1); }
   try {
     makeDmg();
@@ -357,5 +358,5 @@ if (process.argv.includes("--package")) {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
-  console.log(`built ${join(dist, "chief.app")} and ${join(dist, "chief.dmg")}`);
+  console.log(`built ${join(dist, "Chief.app")} and ${join(dist, "chief.dmg")}`);
 }

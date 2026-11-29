@@ -112,7 +112,7 @@ async function startApp(): Promise<void> {
   const env: NodeJS.ProcessEnv = { ...process.env, CHIEF_DESKTOP_DEV_URL: WEB };
   delete env.ELECTRON_RUN_AS_NODE; // inherited from a shell that serves the CLI, it would run Electron as Node
   // chief's own bundle, so the menu bar says chief and the Dock shows chief's icon, not Electron's.
-  const executable = ensureDevBundle({ electronApp, out: join(stage, "chief.app"), icon, electronVersion });
+  const executable = ensureDevBundle({ electronApp, out: join(stage, "Chief.app"), icon, electronVersion });
   const child = spawn(executable, [appDir], { env, stdio: "inherit" });
   electron = child;
   child.once("exit", (code) => {

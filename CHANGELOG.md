@@ -8,6 +8,17 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-29
+
+### Changed
+
+- **The Mac app is Chief.app.** The menu bar, the Dock, Finder, Launchpad and Spotlight now say
+  **Chief**: macOS reads the app's name from its bundle, which was still `chief.app`. The installer
+  window says *Chief — drag to Applications*. It is the same app to macOS, so dragging it into
+  Applications replaces the old `chief.app`, and the install script replaces either name. The download
+  keeps its name, `chief-<version>-apple-silicon.dmg`. If you allowed the app from the Terminal, the line
+  is now `xattr -dr com.apple.quarantine /Applications/Chief.app`.
+
 ## [0.4.6] — 2026-11-29
 
 ### Changed

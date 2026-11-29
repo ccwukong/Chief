@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the chief desktop app on an Apple silicon Mac.
+# Install the Chief desktop app on an Apple silicon Mac.
 #
 #   curl -fsSL https://raw.githubusercontent.com/ccwukong/chief/main/scripts/install-app.sh | sh
 #
@@ -58,9 +58,9 @@ case "$VERSION" in v*) VERSION="${VERSION#v}" ;; esac
 ASSET="chief-$VERSION-apple-silicon.dmg"
 BASE="https://github.com/$REPO/releases/download/v$VERSION"
 
-say "chief $VERSION, Apple silicon"
+say "Chief $VERSION, Apple silicon"
 say "  from $BASE/$ASSET"
-say "  to   $DEST/chief.app"
+say "  to   $DEST/Chief.app"
 
 if [ "$DRY_RUN" = "1" ]; then
   say "dry run: nothing downloaded, nothing installed"
@@ -105,7 +105,10 @@ detach() {
 }
 
 attach "$WORK/$ASSET" "$MOUNT" || die "could not open the disk image"
-[ -d "$MOUNT/chief.app" ] || die "the disk image has no chief.app in it"
+# The bundle is `Chief.app` from 0.5.0 and `chief.app` before it; an older version can be asked for, so the name
+# is the one on the disk image, as it is spelled there.
+APP=$(ls "$MOUNT" | grep -ix 'chief\.app' | head -n 1)
+[ -n "$APP" ] && [ -d "$MOUNT/$APP" ] || die "the disk image has no Chief.app in it"
 
 mkdir -p "$DEST" 2>/dev/null || true
 # /Applications is writable by an admin user; when it is not, ~/Applications is the sanctioned place
@@ -116,32 +119,35 @@ if [ ! -w "$DEST" ]; then
   say "  ($DEST is not writable; installing to $DEST instead)"
 fi
 
-if [ -e "$DEST/chief.app" ]; then
-  say "replacing $DEST/chief.app"
-  # A running copy holds its files open and the copy below would leave a mixed bundle.
-  if pgrep -x chief >/dev/null 2>&1; then
-    say "  quitting the running chief first"
-    osascript -e 'quit app "chief"' >/dev/null 2>&1 || true
+# Either spelling is the same app: `chief.app` before 0.5.0. On a disk that ignores case they are one path;
+# on one that does not, both are looked for, so an upgrade never leaves the old one beside the new.
+if [ -e "$DEST/Chief.app" ] || [ -e "$DEST/chief.app" ]; then
+  say "replacing the Chief in $DEST"
+  # A running copy holds its files open and the copy below would leave a mixed bundle. Its process is
+  # `Chief`, or `chief` before 0.5.0: matched without case.
+  if pgrep -ix chief >/dev/null 2>&1; then
+    say "  quitting the running Chief first"
+    osascript -e 'quit app id "dev.chief.app"' >/dev/null 2>&1 || true
     i=0
-    while pgrep -x chief >/dev/null 2>&1 && [ "$i" -lt 20 ]; do i=$((i + 1)); sleep 0.5; done
-    pgrep -x chief >/dev/null 2>&1 && die "chief is still running; quit it (⌘Q) and run this again"
+    while pgrep -ix chief >/dev/null 2>&1 && [ "$i" -lt 20 ]; do i=$((i + 1)); sleep 0.5; done
+    pgrep -ix chief >/dev/null 2>&1 && die "Chief is still running; quit it (⌘Q) and run this again"
   fi
-  rm -rf "$DEST/chief.app"
+  rm -rf "$DEST/Chief.app" "$DEST/chief.app"
 fi
 
 # `ditto` keeps the bundle's permissions and resource forks, and copies the signature as it is.
-ditto "$MOUNT/chief.app" "$DEST/chief.app" || die "could not copy chief.app to $DEST"
+ditto "$MOUNT/$APP" "$DEST/$APP" || die "could not copy $APP to $DEST"
 detach
 
 # A copy fetched with curl has no quarantine flag, and this says so rather than assuming it: if the
 # flag is there (an older script, a manual download into the same place), print the one line that
 # clears it instead of clearing it silently.
-if xattr -p com.apple.quarantine "$DEST/chief.app" >/dev/null 2>&1; then
+if xattr -p com.apple.quarantine "$DEST/$APP" >/dev/null 2>&1; then
   say ""
   say "installed, but it carries the quarantine flag; clear it with:"
-  say "  xattr -dr com.apple.quarantine \"$DEST/chief.app\""
+  say "  xattr -dr com.apple.quarantine \"$DEST/$APP\""
 else
   say ""
-  say "installed: $DEST/chief.app — open it from Applications, Finder or Spotlight"
+  say "installed: $DEST/$APP — open it from Applications, Finder or Spotlight"
 fi
 say "The same data as the CLI: ~/.chief. The log is ~/.chief/logs/chief.log (Help → Reveal Log in Finder)."

@@ -257,12 +257,12 @@ test("E10.5-3 the desktop app keeps its state in ~/.chief, not in Application Su
 });
 test("E10.5-1 the .dmg holds an ad-hoc signed app, and a copy of it outside the repo runs", async ({ desktop }) => {
   execSync("npm run package --workspace desktop", { cwd: ROOT_DIR, stdio: "pipe" });
-  const app = join(ROOT_DIR, "dist/chief.app");
+  const app = join(ROOT_DIR, "dist/Chief.app");
   const plist = (key: string) => execSync(`plutil -extract ${key} raw -o - "${join(app, "Contents/Info.plist")}"`).toString().trim();
   expect(plist("CFBundleIdentifier")).toBe("dev.chief.app");
-  expect(plist("CFBundleName")).toBe("chief");
-  expect(plist("CFBundleDisplayName")).toBe("chief");
-  expect(plist("CFBundleExecutable")).toBe("chief");
+  expect(plist("CFBundleName")).toBe("Chief");
+  expect(plist("CFBundleDisplayName")).toBe("Chief");
+  expect(plist("CFBundleExecutable")).toBe("Chief");
   expect(plist("CFBundleShortVersionString")).toBe(VERSION);
   // The icon macOS shows in the Dock and in the About panel is chief's, not the one Electron ships.
   expect(execSync(`shasum "${join(app, "Contents/Resources", plist("CFBundleIconFile"))}"`).toString().split(" ")[0])
@@ -281,21 +281,21 @@ test("E10.5-1 the .dmg holds an ad-hoc signed app, and a copy of it outside the 
   const dmg = join(ROOT_DIR, "dist/chief.dmg");
   expect(statSync(dmg).size).toBeGreaterThan(1_000_000);
   execSync(`hdiutil attach "${dmg}" -mountpoint "${mount}" -nobrowse -readonly -quiet`);
-  const copy = join(work, "Applications", "chief.app");
+  const copy = join(work, "Applications", "Chief.app");
   try {
-    expect(existsSync(join(mount, "chief.app/Contents/MacOS/chief"))).toBe(true);
+    expect(existsSync(join(mount, "Chief.app/Contents/MacOS/Chief"))).toBe(true);
     // The volume is an installer, not a folder holding one item: `Applications` beside the app is what a
     // person drags chief onto, and it has to be a link to the real folder, not an empty copy of one (15.31).
     expect(lstatSync(join(mount, "Applications")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(mount, "Applications"))).toBe("/Applications");
     mkdirSync(join(work, "Applications"));
-    execSync(`ditto "${join(mount, "chief.app")}" "${copy}"`);
+    execSync(`ditto "${join(mount, "Chief.app")}" "${copy}"`);
   } finally {
     spawnSync("hdiutil", ["detach", mount, "-quiet", "-force"]);
   }
   try {
     // Run from the copy, outside the repo: its server is the one inside the bundle.
-    const d = await desktop.launch({ executable: join(copy, "Contents/MacOS/chief") });
+    const d = await desktop.launch({ executable: join(copy, "Contents/MacOS/Chief") });
     await expect(d.page.getByRole("link", { name: "Runs" }).first()).toBeVisible({ timeout: 20_000 });
     expect(d.log()).toContain(join(copy, "Contents/Resources/server/chief.mjs"));
     expect((await d.api("/api/meta")).adapters.length).toBeGreaterThan(0);
@@ -320,10 +320,10 @@ test("E15.31-1 the .dmg is an installer: its name and background say drag, and A
     // the volume's own name is in the window's title bar.
     const name = execSync(`diskutil info -plist "${mount}" | plutil -extract VolumeName raw -o - -`).toString().trim();
     expect(name.toLowerCase()).toContain("applications");
-    // A volume with chief.app as its only item has nowhere to drop the app; the shortcut beside it is
+    // A volume with Chief.app as its only item has nowhere to drop the app; the shortcut beside it is
     // the whole difference between a folder with one file and an installer window (15.31).
-    expect(readdirSync(mount).filter((n) => !n.startsWith(".")).sort()).toEqual(["Applications", "chief.app"]);
-    expect(existsSync(join(mount, "chief.app/Contents/MacOS/chief"))).toBe(true);
+    expect(readdirSync(mount).filter((n) => !n.startsWith(".")).sort()).toEqual(["Applications", "Chief.app"]);
+    expect(existsSync(join(mount, "Chief.app/Contents/MacOS/Chief"))).toBe(true);
     // A link to the real folder, not a copy of it: dragging onto a copied folder would install nothing.
     expect(lstatSync(join(mount, "Applications")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(mount, "Applications"))).toBe("/Applications");
@@ -514,16 +514,16 @@ test("E10.8-1 the development loop runs chief, not Electron, in the menu bar and
     children.push(...(kids.stdout ?? "").trim().split("\n").map(Number).filter(Boolean));
     const commands = children.map((pid) => spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
     expect(commands.length).toBeGreaterThanOrEqual(3);
-    // The window is a chief.app, never an Electron.app.
-    expect(commands.filter((c) => c.includes(join(ROOT_DIR, "dist/desktop-dev/chief.app/Contents/MacOS/chief"))).length).toBe(1);
+    // The window is a Chief.app, never an Electron.app.
+    expect(commands.filter((c) => c.includes(join(ROOT_DIR, "dist/desktop-dev/Chief.app/Contents/MacOS/Chief"))).length).toBe(1);
     expect(commands.some((c) => c.includes("node_modules/electron/dist/Electron.app"))).toBe(false);
     // The bundle it launches: chief's name, chief's executable, chief's icon.
-    const bundle = join(ROOT_DIR, "dist/desktop-dev/chief.app");
+    const bundle = join(ROOT_DIR, "dist/desktop-dev/Chief.app");
     const plist = (key: string) => execSync(`plutil -extract ${key} raw -o - "${join(bundle, "Contents/Info.plist")}"`).toString().trim();
-    expect(plist("CFBundleName")).toBe("chief");
-    expect(plist("CFBundleDisplayName")).toBe("chief");
-    expect(plist("CFBundleExecutable")).toBe("chief");
-    expect(existsSync(join(bundle, "Contents/MacOS/chief"))).toBe(true);
+    expect(plist("CFBundleName")).toBe("Chief");
+    expect(plist("CFBundleDisplayName")).toBe("Chief");
+    expect(plist("CFBundleExecutable")).toBe("Chief");
+    expect(existsSync(join(bundle, "Contents/MacOS/Chief"))).toBe(true);
     expect(execSync(`shasum "${join(bundle, "Contents/Resources/icon.icns")}"`).toString().split(" ")[0])
       .toBe(execSync(`shasum "${join(ROOT_DIR, "packages/desktop/assets/icon.icns")}"`).toString().split(" ")[0]);
     // Changing the plist and the executable breaks Electron's signature, and Apple silicon refuses that.

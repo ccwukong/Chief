@@ -14,19 +14,30 @@ imports neither the engine nor the web UI: it starts the server as a program and
 | `src/navigation.ts` | What the window may do with a URL: stay on its origin, open `http(s)` links in the browser, refuse the rest |
 | `src/status-page.ts` | The page shown when there is no server: starting, did not start (with its last lines), restarting |
 | `src/locations.ts`, `src/log.ts` | `~/.chief/logs/chief.log` and Electron's profile in `~/.chief/desktop` |
-| `scripts/build.ts` | Stages the app and, with `--package`, makes `dist/chief.app` and `dist/chief.dmg` |
+| `scripts/build.ts` | Stages the app and, with `--package`, makes `dist/Chief.app` and `dist/chief.dmg` |
 | `scripts/dev.ts` | `npm run dev:desktop`: Vite with hot reload, the server under `node --watch`, and the app relaunched when the main process changes |
-| `scripts/dev-bundle.ts` | The bundle a development run opens: a clone of `Electron.app` renamed chief, with Chief's icon and an ad-hoc signature, so the menu bar and the Dock say chief (macOS takes both from the bundle, never from `app.setName`) |
+| `scripts/dev-bundle.ts` | The bundle a development run opens: a clone of `Electron.app` renamed Chief, with Chief's icon and an ad-hoc signature, so the menu bar and the Dock say Chief (macOS takes both from the bundle, never from `app.setName`) |
 | `scripts/make-icon.ts` | Renders `assets/icon.icns` from the web UI's logo (run again only when the logo changes) |
 | `scripts/render-dmg-background.ts` | Renders `assets/dmg-background.png` from `assets/dmg-background.html` (run again only when the words change) |
-| `assets/dmg-background.html` | The installer window's background, at the window's own size (600×400): *Drag chief into Applications* above the two icons, an arrow between them |
+| `assets/dmg-background.html` | The installer window's background, at the window's own size (600×400): *Drag Chief into Applications* above the two icons, an arrow between them |
 | `assets/dmg-background.png` | That page, committed. **600×400 pixels at 72 dpi** — Finder draws a background at its natural point size, which is its pixel size at 72 dpi, so any other size is drawn cropped or padded. The build only copies it, because `sips` cannot draw text and a build machine has no browser |
 | `src/update.ts` | Finding a newer release and fetching its installer: the version comparison, which release counts, the download. No Electron imports, so the cases call it directly |
+
+## The name macOS shows
+
+From 0.5.0 the bundle is `Chief.app` with the executable `Chief`, so the menu bar, the Dock, Finder,
+Launchpad and Spotlight all read **Chief**. macOS takes that name from the bundle (`CFBundleName` and
+the file name), not from anything the app draws, and `@electron/packager` writes `CFBundleName` from
+its `name` option after any `extendInfo`, so the name is set there. Before 0.5.0 it was `chief.app`.
+The identifier stays `dev.chief.app`, so macOS treats the two as one app (its permissions and its
+"Open Anyway" carry over). On a disk that ignores case, the default, `Chief.app` replaces `chief.app`
+in place; `scripts/install-app.sh` removes either spelling before it copies, for disks that do not.
+The release's file name, `chief-<version>-apple-silicon.dmg`, is unchanged, so links to it keep working.
 
 ## Updates
 
 The app asks GitHub for its newest release once at launch, and offers it when the version is higher
-(`Check for Updates…` in the chief menu asks again on demand; `CHIEF_NO_UPDATE_CHECK=1` stops the
+(`Check for Updates…` in the Chief menu asks again on demand; `CHIEF_NO_UPDATE_CHECK=1` stops the
 launch check, and `CHIEF_UPDATE_URL` points the check at another release list). **Download and Open**
 saves the `.dmg` to `~/Downloads` and opens it, so the installer window appears and the update is the
 same drag onto Applications as a first install. Nothing in `~/.chief` is touched.
@@ -45,7 +56,7 @@ landing page and the README say so.
 
 ```sh
 npm install
-npm run build:desktop        # web UI, server bundle, then dist/chief.app and dist/chief.dmg
+npm run build:desktop        # web UI, server bundle, then dist/Chief.app and dist/chief.dmg
 npm run build --workspace desktop      # only stage dist/desktop/ (what the e2e cases launch)
 ```
 
@@ -66,8 +77,8 @@ what the app is: signing and notarizing is backlog item B.8, and it is the only 
 block into an ordinary "are you sure?" prompt.
 
 The image is made to say what to do with it, three ways, so one of them always reaches a person. The
-volume is named **chief — drag to Applications** (that is the Finder window's title bar, and it is there
-even when the window cannot be arranged). The window draws the sentence **Drag chief into Applications**
+volume is named **Chief — drag to Applications** (that is the Finder window's title bar, and it is there
+even when the window cannot be arranged). The window draws the sentence **Drag Chief into Applications**
 with an arrow pointing at an `Applications` symlink to `/Applications` beside the app
 (`assets/dmg-background.png`, a committed picture: `sips` cannot draw text and a build machine has no
 browser). The picture is the window's size in pixels — 600×400 at 72 dpi — because Finder draws a
@@ -184,7 +195,7 @@ Three processes, and each picks up its own kind of change:
 In this mode the window shows the Vite page (`CHIEF_DESKTOP_DEV_URL`) and starts no sidecar of its
 own: the development loop owns the server. The Vite proxy reaches it as `127.0.0.1:8080` with its own
 `Host` and `Origin`, so the server's guard accepts writes made from the page. The window is Chief's
-own bundle (`dist/desktop-dev/chief.app`, "The name and the icon" above), so the menu bar, the Dock
+own bundle (`dist/desktop-dev/Chief.app`, "The name and the icon" above), so the menu bar, the Dock
 and the About panel are the ones a release shows. The mode is development only: `npm run
 build:desktop` and the packaged app are unchanged.
 
@@ -206,4 +217,4 @@ npx playwright test --project=desktop
 They build what they need once. E10.5-1 also runs `npm run package --workspace desktop`, mounts the
 `.dmg`, and starts a copy of the app from outside the checkout. E15.31-1 mounts the same image to check
 what a person sees before installing anything: the volume's name, the `Applications` shortcut beside the
-app, and the background picture that says *Drag chief into Applications*.
+app, and the background picture that says *Drag Chief into Applications*.

@@ -202,8 +202,10 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          app=dist/chief.app
-          test -d "$app" || { echo "::error::no dist/chief.app"; exit 1; }
+          app=dist/Chief.app
+          test -d "$app" || { echo "::error::no dist/Chief.app"; exit 1; }
+          # The name macOS shows in the menu bar, the Dock and Finder (15.136).
+          test "$(plutil -extract CFBundleName raw -o - "$app/Contents/Info.plist")" = "Chief"
           plutil -lint "$app/Contents/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = "dev.chief.app"
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$VERSION"
@@ -217,9 +219,9 @@ jobs:
           codesign -dv "$app" 2>&1 | grep -q "Signature=adhoc"
           mount=$(mktemp -d)
           hdiutil attach dist/chief.dmg -mountpoint "$mount" -nobrowse -readonly -quiet
-          test -x "$mount/chief.app/Contents/MacOS/chief"
+          test -x "$mount/Chief.app/Contents/MacOS/Chief"
           # The volume is an installer, not a folder with one item in it: the shortcut beside the app is
-          # what a person drags chief onto (task 15.31).
+          # what a person drags Chief onto (task 15.31).
           test -L "$mount/Applications" || { echo "::error::the .dmg has no Applications shortcut"; exit 1; }
           test "$(readlink "$mount/Applications")" = "/Applications" || { echo "::error::the Applications shortcut does not point at /Applications"; exit 1; }
           hdiutil detach "$mount" -quiet -force
