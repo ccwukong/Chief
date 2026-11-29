@@ -76,6 +76,7 @@ const newWorkflow = async (page: Page, name: string, baseDir?: string) => {
 };
 const importYaml = async (page: Page, yaml: string) => {
   await tid(page, "btn-import").click();
+  await tid(page, "import-tab-yaml").click();
   await tid(page, "import-yaml").fill(yaml);
   await tid(page, "import-load").click();
   await expect(tid(page, "import-modal")).toHaveCount(0);
@@ -338,8 +339,10 @@ test("E9.3-3 a collection being prepared, settings and import text survive a ref
 
   await page.goto(srv.url + "/#/designer");
   await tid(page, "btn-import").click();
+  await tid(page, "import-tab-yaml").click();
   await tid(page, "import-yaml").fill("name: half-pasted\nnodes:\n  - id: a");
   await refresh(page);
+  // A draft opens the dialog on the editor, so it is seen.
   await tid(page, "btn-import").click();
   await expect(tid(page, "import-yaml")).toHaveValue("name: half-pasted\nnodes:\n  - id: a");
 });
@@ -2552,7 +2555,7 @@ test("E9.46-1 the designer bar has the workflow dropdown, New workflow and Clone
   expect(saved).toMatchObject({ base_dir: chief.dir, definition: { name: "weekly-report", agent: "claude-code" } });
   expect(saved.definition.inputs ?? {}).toEqual({});
 
-  // Import YAML instead.
+  // Import instead.
   await tid(page, "btn-new").click();
   await tid(page, "new-wf-import").click();
   await expect(tid(page, "new-wf-panel")).toHaveCount(0);

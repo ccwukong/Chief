@@ -7,7 +7,7 @@ import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
-import { addInputSet, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
+import { addInputSet, fetchTemplate, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
 import { defaultWorkspace } from "../paths.ts";
 import { runProcess } from "../util/proc.ts";
@@ -327,7 +327,12 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
    */
   app.post("/api/workflows/fetch", async (c) => {
     const b = await body(c);
-    if (typeof b.url !== "string" || !b.url.trim()) throw new EngineError("`url` is required");
+    // A template by its folder (`Education/study-plan`, 15.135), or any workflow file by its link (15.133).
+    if (typeof b.template === "string" && b.template.trim()) {
+      const { text, url, folder } = await fetchTemplate(b.template);
+      return c.json({ yaml: text, url, template: folder });
+    }
+    if (typeof b.url !== "string" || !b.url.trim()) throw new EngineError("`template` or `url` is required");
     const { text, url } = await fetchWorkflowText(b.url);
     return c.json({ yaml: text, url });
   });

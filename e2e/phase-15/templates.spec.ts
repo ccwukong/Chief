@@ -81,32 +81,82 @@ test("E15.133-1 a workflow imports from a link: the CLI saves it, the API fetche
   }
 });
 
-test("E15.133-2 the designer's Import fetches a link onto the canvas and points at the templates", async ({ chief, page }) => {
+test("E15.135-1 Import opens on the templates: a folder name, or a link into it, loads the template onto the canvas", async ({ chief, page }) => {
+  // The server reads templates from `CHIEF_TEMPLATES_RAW`; here, a file server on this machine instead of GitHub.
   const files = await serveFiles({ "topic-brief.yaml": BRIEF });
-  const srv = await chief.serve();
+  const srv = await chief.serve({ env: { CHIEF_TEMPLATES_RAW: files.origin } });
   try {
+    // The API: the folder, a folder page, a file page and a raw link all name the same template; anything else says
+    // what form it wants, and a folder that is not there says so.
+    for (const template of ["Research/topic-brief", " /Research/topic-brief/ ",
+      "https://github.com/ccwukong/chief-workflow-templates/tree/main/Research/topic-brief",
+      "https://github.com/ccwukong/chief-workflow-templates/blob/main/Research/topic-brief/topic-brief.yaml",
+      "https://raw.githubusercontent.com/ccwukong/chief-workflow-templates/main/Research/topic-brief/topic-brief.yaml"]) {
+      const got = await srv.api("POST", "/api/workflows/fetch", { template });
+      expect(got.status, `${template}: ${JSON.stringify(got.body)}`).toBe(200);
+      expect(got.body).toMatchObject({ yaml: BRIEF, template: "Research/topic-brief" });
+    }
+    const bad = await srv.api("POST", "/api/workflows/fetch", { template: "topic-brief" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toContain("<Category>/<template>");
+    const none = await srv.api("POST", "/api/workflows/fetch", { template: "Research/nothing-here" });
+    expect(none.body.error).toContain('there is no template "Research/nothing-here"');
+
+    // The dialog opens on the templates, with the repository's address fixed in front of the field.
     await page.goto(srv.url + "/#/designer");
     await page.getByTestId("btn-import").click();
-    // The templates are one click away, and the note says whose responsibility a template is.
+    await expect(page.getByTestId("import-tab-template")).toHaveAttribute("data-state", "active");
+    await expect(page.getByTestId("import-template-prefix")).toHaveText("https://github.com/ccwukong/chief-workflow-templates/tree/main/");
+    await expect(page.getByTestId("import-template")).toBeFocused();
+    // No file picker and no free link field: two ways in, one per tab.
+    await expect(page.getByTestId("import-file")).toHaveCount(0);
+    await expect(page.getByTestId("import-url")).toHaveCount(0);
     const note = page.getByTestId("import-templates");
     await expect(note.getByRole("link", { name: "Browse the workflow templates" })).toHaveAttribute("href", "https://github.com/ccwukong/chief-workflow-templates");
     await expect(note).toContainText("your own responsibility");
 
-    // A bad link reports why, in the dialog.
-    await page.getByTestId("import-url").fill(`${files.origin}/nope.yaml`);
-    await page.getByTestId("import-fetch").click();
-    await expect(page.getByTestId("import-errors")).toContainText("HTTP 404");
-
-    // A good one fills the text box — read before it is loaded — and loads like pasted text.
-    await page.getByTestId("import-url").fill(`${files.origin}/topic-brief.yaml`);
-    await page.getByTestId("import-fetch").click();
-    await expect(page.getByTestId("import-yaml")).toHaveValue(BRIEF);
-    await expect(page.getByTestId("import-url")).toHaveValue("");
-    await page.getByTestId("import-load").click();
+    // A folder that is not there reports why, in the dialog; the right one loads its steps.
+    await page.getByTestId("import-template").fill("Research/nothing-here");
+    await page.getByTestId("import-template-load").click();
+    await expect(page.getByTestId("import-errors")).toContainText('no template "Research/nothing-here"');
+    await page.getByTestId("import-template").fill("Research/topic-brief");
+    await page.getByTestId("import-template").press("Enter");
     await expect(page.getByTestId("import-modal")).toHaveCount(0);
     for (const n of ["research", "write"]) await expect(page.getByTestId(`flow-node-${n}`)).toBeVisible();
+    await expect(page.getByTestId("designer-note")).toContainText("from the template Research/topic-brief");
   } finally {
     await srv.stop();
     files.proc.kill();
+  }
+});
+
+test("E15.135-2 the YAML tab is a code editor: coloured, numbered, indenting, and it loads what is typed", async ({ chief, page }) => {
+  const srv = await chief.serve();
+  try {
+    await page.goto(srv.url + "/#/designer");
+    await page.getByTestId("btn-import").click();
+    await page.getByTestId("import-tab-yaml").click();
+    const editor = page.getByTestId("import-yaml");
+    await editor.fill(BRIEF);
+    // The text is coloured by kind, and a block scalar's prose is not read as YAML.
+    const colours = page.getByTestId("import-yaml-colours");
+    await expect(colours.locator('[data-yaml="key"]', { hasText: "nodes" })).toHaveCount(1);
+    await expect(colours.locator('[data-yaml="key"]', { hasText: /^id$/ })).toHaveCount(2);
+    await expect(colours.locator('[data-yaml="string"]').first()).toHaveText("'List five facts about {{inputs.topic}}.'");
+    await expect(colours.locator('[data-yaml="key"]', { hasText: "edges" })).toHaveCount(1);
+    await expect(page.getByTestId("import-yaml-code")).toContainText("7");
+
+    // Enter after `key:` goes one level in; Tab is two spaces.
+    await editor.fill("name: typed\nnodes:");
+    await editor.press("End");
+    await page.keyboard.press("ControlOrMeta+End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("- { id: only, type: agent, prompt: x }");
+    await expect(editor).toHaveValue("name: typed\nnodes:\n  - { id: only, type: agent, prompt: x }");
+    await page.getByTestId("import-load").click();
+    await expect(page.getByTestId("import-modal")).toHaveCount(0);
+    await expect(page.getByTestId("flow-node-only")).toBeVisible();
+  } finally {
+    await srv.stop();
   }
 });

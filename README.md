@@ -282,10 +282,12 @@ Ready-made workflows are in a public repository,
 category: Productivity, Engineering, Education, Lifestyle and Research. Each template has its workflow
 file, a README that says what it does, what it needs and who supports it, and a changelog.
 
-To use one, copy the link to its `.yaml` file and, in the **Designer**, choose **Import**, paste the
-link and press **Fetch**; or download the file and choose it there. The workflow is shown on the canvas
-before anything is saved. From the command line: `chief workflow import <link-or-file>`. A GitHub page
-link to the file works as well as its raw link.
+To use one, in the **Designer** choose **Import**: the dialog opens on **From templates**, with the
+repository's address already filled in, so you type only the template's folder — `Education/study-plan`
+— and choose **Load onto the canvas**. The workflow is shown on the canvas before anything is saved. The
+**YAML** tab is the other way in: an editor with syntax colours, for a workflow you paste or write. From
+the command line: `chief workflow import <link-or-file>`, where a GitHub page link to the file works as
+well as its raw link.
 
 Anyone can add a template by pull request, and each one is reviewed before it is merged; the
 repository's [CONTRIBUTING.md](https://github.com/ccwukong/chief-workflow-templates/blob/main/CONTRIBUTING.md)

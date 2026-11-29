@@ -122,6 +122,34 @@ export async function fetchWorkflowText(source: string): Promise<{ text: string;
   return { text, url: url.href };
 }
 
+/**
+ * A template's folder in the templates repository, `<Category>/<name>`, from what a person typed (15.135): the folder
+ * itself, or any link into it that they copied — the folder page (`…/tree/main/Education/study-plan`), the file page
+ * (`…/blob/main/…/study-plan.yaml`) or the raw file. Anything else is refused with the form it should have.
+ */
+export function templateFolder(input: string): string {
+  let s = input.trim().replace(/[?#].*$/, "");
+  const link = s.match(/^https?:\/\/(?:github\.com\/ccwukong\/chief-workflow-templates\/(?:tree|blob)\/[^/]+|raw\.githubusercontent\.com\/ccwukong\/chief-workflow-templates\/[^/]+)\/(.*)$/i);
+  if (link) s = link[1];
+  s = s.replace(/^\/+|\/+$/g, "").replace(/\/([^/]+)\/\1\.ya?ml$/i, "/$1");
+  if (!/^[A-Za-z][A-Za-z0-9-]*\/[a-z0-9][a-z0-9-]*$/.test(s)) throw new EngineError(`"${input.trim()}" is not a template folder: write it as <Category>/<template>, for example Education/study-plan`);
+  return s;
+}
+
+/**
+ * The workflow file of a template, by its folder. The files are read from the repository's `main` branch;
+ * `CHIEF_TEMPLATES_RAW` points somewhere else (a local copy, the e2e cases' file server).
+ */
+export async function fetchTemplate(input: string): Promise<{ text: string; url: string; folder: string }> {
+  const folder = templateFolder(input);
+  const base = (process.env.CHIEF_TEMPLATES_RAW || "https://raw.githubusercontent.com/ccwukong/chief-workflow-templates/main").replace(/\/+$/, "");
+  const name = folder.split("/")[1];
+  try { return { ...(await fetchWorkflowText(`${base}/${folder}/${name}.yaml`)), folder }; } catch (e: any) {
+    if (/HTTP 404/.test(e?.message ?? "")) throw new EngineError(`there is no template "${folder}" in the templates repository: check the category and the folder name`);
+    throw e;
+  }
+}
+
 /** Import a workflow from a link, as `importFile` does from disk. Its folder is the workspace's, as for an import in the app. */
 export async function importUrl(store: Store, source: string, baseDirFor: (name: string) => string, opts: { approve?: boolean } = {}): Promise<SaveResult> {
   const { text, url } = await fetchWorkflowText(source);

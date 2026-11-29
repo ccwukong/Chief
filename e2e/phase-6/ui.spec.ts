@@ -556,6 +556,7 @@ test("E6.5-6 YAML can be imported onto the canvas and exported again", async ({ 
   const srv = await boot();
   await page.goto(srv.url + "/#/designer");
   await tid(page, "btn-import").click();
+  await tid(page, "import-tab-yaml").click();
   await tid(page, "import-yaml").fill("name: Not Valid\nnodes: []\n");
   await tid(page, "import-load").click();
   await expect(tid(page, "import-errors")).toContainText("lower-case kebab-case");
@@ -571,6 +572,7 @@ test("E6.5-6 YAML can be imported onto the canvas and exported again", async ({ 
   await wfTab(page);
   await expect(tid(page, "wf-name")).toHaveValue("next-one");
   await tid(page, "btn-import").click();
+  await tid(page, "import-tab-yaml").click();
 
   await tid(page, "import-yaml").fill(`
 name: imported

@@ -19,7 +19,8 @@ import { Input } from "../components/ui/input";
 import { Select } from "../components/ui/select";
 import { Textarea } from "../components/ui/textarea";
 import { Checkbox } from "../components/ui/checkbox";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { YamlEditor } from "../yaml-editor";
 
 const DefsContext = createContext<Record<string, NodeDef>>({});
 /** Keys of the nodes nothing points to: they run first. */
@@ -175,8 +176,12 @@ function DesignerInner({ name }: { name: string | null }) {
   const rebase = useRef(false);
   const pendingDraft = useRef<any>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
-  /** A link to a workflow file — a template from the templates repository, usually (15.133). */
-  const [importUrl, setImportUrl] = useState("");
+  /**
+   * The Import dialog's two ways in (15.135), one per tab: a template by its folder in the templates repository — the
+   * default — or YAML typed or pasted into the editor. A draft in the editor opens the dialog on the editor, so it is seen.
+   */
+  const [importTab, setImportTab] = useState<"template" | "yaml">("template");
+  const [importTemplate, setImportTemplate] = useState("");
   const [exported, setExported] = useState<string | null>(null);
   const keySeq = useRef(0);
   const loadedName = useRef<string | null>(null);
@@ -642,26 +647,31 @@ function DesignerInner({ name }: { name: string | null }) {
 
   const doImport = async () => {
     setImportErrors([]);
-    try {
-      const v = await api("POST", "/api/workflows/validate", { yaml: importText });
-      if (!v.ok || !v.definition) return setImportErrors(v.errors?.length ? v.errors : ["The file is not a valid workflow."]);
-      loadedName.current = v.definition.name;
-      // An import with the name of an existing workflow updates that workflow; any other name is a new one.
-      markSaved(workflows.some((w) => w.name === v.definition.name) ? v.definition.name : null);
-      // An import is unsaved work: it is kept as a draft until it is saved.
-      loadDefinition(v.definition, null, true);
-      setImportOpen(false); clearImportText();
-      setNote(`Imported "${v.definition.name}" onto the canvas.`);
-      setTimeout(() => flow.fitView({ padding: 0.2 }), 50);
-    } catch (e: any) { setImportErrors([e.message]); }
+    try { if (await loadYaml(importText, "from YAML")) clearImportText(); } catch (e: any) { setImportErrors([e.message]); }
   };
 
-  /** Fetch the file behind the link into the text box: it is read there, and on the canvas, before anything is saved. */
-  const fetchImport = async () => {
-    setImportErrors([]);
-    try { setImportText((await api("POST", "/api/workflows/fetch", { url: importUrl })).yaml); setImportUrl(""); }
-    catch (e: any) { setImportErrors([e.message]); }
+  /** Load YAML onto the canvas: checked by the server first, and kept as unsaved work until it is saved. */
+  const loadYaml = async (yaml: string, from: string) => {
+    const v = await api("POST", "/api/workflows/validate", { yaml });
+    if (!v.ok || !v.definition) { setImportErrors(v.errors?.length ? v.errors : ["The file is not a valid workflow."]); return false; }
+    loadedName.current = v.definition.name;
+    // An import with the name of an existing workflow updates that workflow; any other name is a new one.
+    markSaved(workflows.some((w) => w.name === v.definition.name) ? v.definition.name : null);
+    loadDefinition(v.definition, null, true);
+    setImportOpen(false);
+    setNote(`Imported "${v.definition.name}" ${from} onto the canvas.`);
+    setTimeout(() => flow.fitView({ padding: 0.2 }), 50);
+    return true;
   };
+  /** A template, by its folder: fetched by the server, then loaded like pasted YAML. */
+  const importFromTemplate = async () => {
+    setImportErrors([]);
+    try {
+      const got = await api("POST", "/api/workflows/fetch", { template: importTemplate });
+      if (await loadYaml(got.yaml, `from the template ${got.template}`)) setImportTemplate("");
+    } catch (e: any) { setImportErrors([e.message]); }
+  };
+  const openImport = () => { setImportErrors([]); setImportTab(importText.trim() ? "yaml" : "template"); setImportOpen(true); };
 
   const doExport = async () => {
     if (!savedName) return;
@@ -755,7 +765,7 @@ function DesignerInner({ name }: { name: string | null }) {
           )}
           <AsyncButton data-testid="btn-run" variant="default" onClick={run} disabled={isArchived}
             title={isArchived ? "Archived workflows can be unarchived, not run" : undefined}>Run</AsyncButton>
-          <Button variant="outline" data-testid="btn-import"  title="Import a workflow from YAML" onClick={() => { setImportErrors([]); setImportOpen(true); }}>Import</Button>
+          <Button variant="outline" data-testid="btn-import"  title="Import a workflow from YAML" onClick={openImport}>Import</Button>
           <AsyncButton data-testid="btn-export" variant="outline" disabled={!savedName} title={savedName ? "Export the workflow as YAML" : "Nothing to export yet"} onClick={doExport}>Export</AsyncButton>
           <span aria-hidden="true" className="hidden w-px self-stretch bg-slate-200 sm:block" />
           {/* Cloning waits on the server, so it is an AsyncButton like Export: the label becomes a spinner and
@@ -1170,7 +1180,7 @@ function DesignerInner({ name }: { name: string | null }) {
             {formName && formProblem && <p data-testid="new-wf-problem" className="mb-3 text-sm text-red-700">{formProblem}</p>}
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="default" data-testid="new-wf-create"  disabled={!!formProblem} title={formProblem ?? undefined} onClick={createFromForm}>Create</Button>
-              <Button variant="outline" data-testid="new-wf-import"  onClick={() => { setCreating(false); setImportErrors([]); setImportOpen(true); }}>Import YAML instead</Button>
+              <Button variant="outline" data-testid="new-wf-import"  onClick={() => { setCreating(false); openImport(); }}>Import instead</Button>
             </div>
             <p className="mt-4 text-xs text-slate-500">The workflow is saved as soon as it has its first step. Its settings stay editable in the panel on the right of the designer.</p>
             </div>
@@ -1178,21 +1188,34 @@ function DesignerInner({ name }: { name: string | null }) {
         </>
       )}
       {importOpen && (
-        <Modal title="Import YAML" testid="import-modal" onClose={() => setImportOpen(false)}>
-          {/* Three ways in, all into the same text box: a file on this computer, a link to one (a template), or pasted text. */}
-          <Input type="file" accept=".yaml,.yml,.json" data-testid="import-file" className="mb-2 text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setImportText(await f.text()); }} />
-          <form className="mb-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (importUrl.trim()) void fetchImport(); }}>
-            <Input type="url" data-testid="import-url" aria-label="Link to a workflow file" className="min-w-0 flex-1 text-sm" placeholder="Or a link to a workflow file (https://…)" value={importUrl} onChange={(e) => setImportUrl(e.target.value)} />
-            <AsyncButton type="button" data-testid="import-fetch" variant="outline" disabled={!importUrl.trim()} onClick={fetchImport}>Fetch</AsyncButton>
-          </form>
-          {meta?.templates_repo && (
-            <p data-testid="import-templates" className="mb-2 text-xs text-slate-500">
-              Looking for a starting point? <a className="underline" href={meta.templates_repo} target="_blank" rel="noreferrer">Browse the workflow templates</a> and paste a template's file link above. Templates are made by the community: read one before you run it; using it is your own responsibility.
-            </p>
-          )}
-          <Textarea data-testid="import-yaml" rows={14} className="mono text-xs mb-2" placeholder="Paste a workflow YAML here" value={importText} onChange={(e) => setImportText(e.target.value)} />
-          {importErrors.length > 0 && <ul data-testid="import-errors" className="mb-2 list-disc pl-5 text-sm text-red-800">{importErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
-          <AsyncButton data-testid="import-load" variant="default" disabled={!importText.trim()} onClick={doImport}>Load onto the canvas</AsyncButton>
+        <Modal title="Import a workflow" testid="import-modal" onClose={() => setImportOpen(false)}>
+          <Tabs value={importTab} onValueChange={(v) => { setImportTab(v as "template" | "yaml"); setImportErrors([]); }}>
+            <TabsList className="mb-3">
+              <TabsTrigger value="template" data-testid="import-tab-template">From templates</TabsTrigger>
+              <TabsTrigger value="yaml" data-testid="import-tab-yaml">YAML</TabsTrigger>
+            </TabsList>
+            <TabsContent value="template">
+              {/* The repository's address is fixed; the person types the template's folder, as the repository shows it. */}
+              <form className="mb-2" onSubmit={(e) => { e.preventDefault(); if (importTemplate.trim()) void importFromTemplate(); }}>
+                <label htmlFor="import-template" className="mb-1 block text-sm font-medium">Template folder</label>
+                <div className="flex min-w-0 flex-wrap items-stretch overflow-hidden rounded-md border border-slate-300 focus-within:border-ring">
+                  <span data-testid="import-template-prefix" className="mono flex min-w-0 items-center break-all bg-slate-50 px-2 py-1.5 text-xs text-slate-500">{(meta?.templates_repo ?? "https://github.com/ccwukong/chief-workflow-templates") + "/tree/main/"}</span>
+                  <Input id="import-template" data-testid="import-template" autoFocus spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="Education/study-plan"
+                    className="mono h-auto w-auto min-w-[12rem] flex-1 rounded-none border-0 bg-transparent px-2 py-1.5 shadow-none focus-visible:outline-none" value={importTemplate} onChange={(e) => setImportTemplate(e.target.value)} />
+                </div>
+              </form>
+              <p data-testid="import-templates" className="mb-3 text-xs text-slate-500">
+                <a className="underline" href={meta?.templates_repo ?? "https://github.com/ccwukong/chief-workflow-templates"} target="_blank" rel="noreferrer">Browse the workflow templates</a> and type a template's folder, as <span className="mono">Category/template</span>. Templates are made by the community: read one before you run it; using it is your own responsibility.
+              </p>
+              {importErrors.length > 0 && <ul data-testid="import-errors" className="mb-2 list-disc pl-5 text-sm text-red-800">{importErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+              <AsyncButton data-testid="import-template-load" variant="default" disabled={!importTemplate.trim()} onClick={importFromTemplate}>Load onto the canvas</AsyncButton>
+            </TabsContent>
+            <TabsContent value="yaml">
+              <div className="mb-2"><YamlEditor testid="import-yaml" ariaLabel="Workflow YAML" value={importText} onChange={setImportText} placeholder="Paste or write a workflow's YAML here" /></div>
+              {importErrors.length > 0 && <ul data-testid="import-errors" className="mb-2 list-disc pl-5 text-sm text-red-800">{importErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+              <AsyncButton data-testid="import-load" variant="default" disabled={!importText.trim()} onClick={doImport}>Load onto the canvas</AsyncButton>
+            </TabsContent>
+          </Tabs>
         </Modal>
       )}
 

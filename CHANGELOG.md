@@ -8,6 +8,16 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.4.6] — 2026-11-29
+
+### Changed
+
+- **Import has two tabs.** **From templates** opens first: the templates repository's address is filled
+  in, so you type only a template's folder, such as `Education/study-plan`, and load it onto the canvas.
+  **YAML** is an editor with syntax colours, line numbers and indenting for a workflow you paste or
+  write. The file picker and the free link field are gone from the dialog; `chief workflow import`
+  still takes a file or a link.
+
 ## [0.4.5] — 2026-11-29
 
 0.4.4 was withdrawn the day it shipped; everything in it is here.
