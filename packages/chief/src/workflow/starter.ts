@@ -15,7 +15,7 @@ export const STARTER_WORKFLOW_NAME = "trip-planner";
 
 export const STARTER_WORKFLOW = {
   name: STARTER_WORKFLOW_NAME,
-  description: "Sample workflow to explore chief — run it, inspect it in the Designer, or delete it anytime.",
+  description: "Sample workflow to explore Chief — run it, inspect it in the Designer, or delete it anytime.",
   inputs: {
     days: 3,
     vibe: "food-and-culture",

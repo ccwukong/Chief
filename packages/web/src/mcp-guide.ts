@@ -51,7 +51,7 @@ export const MCP_GUIDE: Record<string, McpGuide> = {
       "opencode mcp add --url https://example.com/mcp --header \"Authorization=Bearer …\" <name>",
       "opencode mcp add   # a local server: an interactive prompt, so run it in a terminal",
     ],
-    note: "A remote server can be added with flags; a local one needs the prompt, which chief cannot answer for you.",
+    note: "A remote server can be added with flags; a local one needs the prompt, which Chief cannot answer for you.",
   },
   codex: {
     where: "~/.codex/config.toml, under [mcp_servers.<name>].",

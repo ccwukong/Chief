@@ -17,7 +17,7 @@ export function notifyGate(store: Store, gate: GateRow, workflowName: string) {
   if (process.platform !== "darwin" || process.env.CHIEF_NO_NOTIFY) return;
   try {
     const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const child = spawn("/usr/bin/osascript", ["-e", `display notification "${esc(message)}" with title "chief" subtitle "Waiting for you"`], { stdio: "ignore", detached: true });
+    const child = spawn("/usr/bin/osascript", ["-e", `display notification "${esc(message)}" with title "Chief" subtitle "Waiting for you"`], { stdio: "ignore", detached: true });
     child.on("error", () => { /* best effort */ });
     child.unref();
   } catch { /* notifications are best effort */ }

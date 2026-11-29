@@ -27,7 +27,7 @@ const WHO: Record<string, [string, string]> = {
   in: ["→ to worker", "bg-accent text-primary"],
   out: ["← from worker", "bg-green-50 text-green-900"],
   user: ["● you", "bg-amber-50 text-amber-900"],
-  system: ["· chief", "bg-slate-100 text-slate-700"],
+  system: ["· Chief", "bg-slate-100 text-slate-700"],
 };
 
 /**

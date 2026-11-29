@@ -17,7 +17,7 @@ test.describe.configure({ mode: "serial" });
 test("E10.1-1 one window from the app's own server, and a second launch does not open another", async ({ desktop }) => {
   const d = await desktop.launch();
   expect(d.page.url()).not.toMatch(/^file:/);
-  expect(await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()))).toEqual(["chief"]);
+  expect(await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()))).toEqual(["Chief"]);
   await expect(d.page.getByRole("link", { name: "Runs" }).first()).toBeVisible({ timeout: 15_000 });
   const meta = await d.api("/api/meta");
   expect(meta.api).toBeGreaterThanOrEqual(14);
@@ -29,7 +29,7 @@ test("E10.1-1 one window from the app's own server, and a second launch does not
   expect(code).toBe(0);
   expect(d.app.windows().length).toBe(1);
   expect(d.page.url()).toBe(url);
-  await expect.poll(() => d.log()).toContain("another chief window is already open");
+  await expect.poll(() => d.log()).toContain("another Chief window is already open");
   expect(await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
 });
 test("E10.1-2 the window comes back where it was, the menu is there, and the page has no node integration", async ({ desktop }) => {
@@ -40,7 +40,7 @@ test("E10.1-2 the window comes back where it was, the menu is there, and the pag
   // The menu.
   // The menu is the app's own, not Electron's default one (the whole of it is E10.8-2).
   const top = await first.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label));
-  expect(top).toEqual(["chief", "File", "Edit", "View", "Window", "Help"]);
+  expect(top).toEqual(["Chief", "File", "Edit", "View", "Window", "Help"]);
   // Move and resize, wait until the whole choice is in the database (not just the width: the move event
   // and the debounced save are separate, and y arrives last), quit, launch again. The rectangle is fitted
   // to this screen's work area — a window taller than the screen is clamped by macOS, and that is the
@@ -65,7 +65,7 @@ test("E10.2-1 one sidecar per app, on a port from its own stdout, over SSE", asy
   const sidecars = sidecarsOf(pid);
   expect(sidecars.length).toBe(1);
   // The port in the window is the one the server printed on its stdout.
-  expect(d.log()).toContain(`chief is serving on ${d.url}`);
+  expect(d.log()).toContain(`Chief is serving on ${d.url}`);
   expect(d.log()).toContain(`server is up on ${d.url}`);
   // The server runs on the database of the home it was given, and the app's own log is beside it.
   expect(d.log()).toContain(`database ${join(chief.home, "chief.db")}`);
@@ -115,7 +115,7 @@ test("E10.2-3 a sidecar that dies is restarted, and the window says so", async (
   const pid = d.app.process().pid!;
   const [old] = sidecarsOf(pid)[0];
   process.kill(old, "SIGKILL");
-  await expect(d.page.getByTestId("desktop-status")).toContainText("The chief server stopped");
+  await expect(d.page.getByTestId("desktop-status")).toContainText("The Chief server stopped");
   // A new server, on a new port, and the window is on the page it was on, with the runs it had.
   await expect.poll(() => sidecarsOf(pid).map(([p]) => p).filter((p) => p !== old).length, { timeout: 30_000 }).toBe(1);
   await expect(d.page.getByTestId("run-row-1")).toContainText("completed", { timeout: 30_000 });
@@ -441,7 +441,7 @@ test("E15.3-1 closing the window keeps chief, its runs and its scheduler alive u
   await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await expect.poll(() => d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.isVisible(), w.isDestroyed()]))).toEqual([[false, false]]);
   expect(alive(sidecar)).toBe(true);
-  await expect.poll(() => d.log()).toContain("chief keeps running in the background");
+  await expect.poll(() => d.log()).toContain("Chief keeps running in the background");
   // The run finishes with no window open: the page is a viewer, the run is the server's.
   await expect.poll(async () => (await d.api(`/api/runs/${slow.run.id}`)).run.status, { timeout: 30_000 }).toBe("completed");
   // So does a scheduled run: the scheduler is in the sidecar, which is still running.
@@ -540,9 +540,9 @@ test("E10.8-2 the app menu is chief's own, and its items do what they say", asyn
   const menu = await d.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items
     .map((i) => [i.label, (i.submenu?.items ?? []).map((s) => s.label || `(${s.type})`)] as [string, string[]]));
   const top = Object.fromEntries(menu);
-  expect(Object.keys(top)).toEqual(["chief", "File", "Edit", "View", "Window", "Help"]);
+  expect(Object.keys(top)).toEqual(["Chief", "File", "Edit", "View", "Window", "Help"]);
   // The app menu as macOS expects it: About, Settings…, Services, the Hide items and Quit.
-  for (const want of ["About chief", "Settings…", "Services", "Hide chief", "Hide Others", "Show All", "Quit chief"]) expect(top.chief, want).toContain(want);
+  for (const want of ["About Chief", "Settings…", "Services", "Hide Chief", "Hide Others", "Show All", "Quit Chief"]) expect(top.Chief, want).toContain(want);
   // The app's own actions, and the window's.
   for (const want of ["Open in Browser", "Restart Server", "Close Window"]) expect(top.File, want).toContain(want);
   for (const want of ["Reload Page", "Actual Size", "Zoom In", "Zoom Out", "Toggle Full Screen"]) expect(top.View, want).toContain(want);
@@ -554,7 +554,7 @@ test("E10.8-2 the app menu is chief's own, and its items do what they say", asyn
   // About chief is the native About panel (the `about` role), not an alert of the app's own.
   const about = await d.app.evaluate(({ Menu }) => {
     const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
-      for (const i of items) { if (i.label === "About chief") return i; const f = i.submenu && find(i.submenu.items); if (f) return f; }
+      for (const i of items) { if (i.label === "About Chief") return i; const f = i.submenu && find(i.submenu.items); if (f) return f; }
     };
     const item = find(Menu.getApplicationMenu()!.items)!;
     return { role: item.role, click: typeof item.click };
@@ -578,7 +578,7 @@ test("E10.8-2 the app menu is chief's own, and its items do what they say", asyn
   });
   const copied = await d.app.evaluate(({ clipboard }) => clipboard.readText());
   const electron = await d.app.evaluate(() => process.versions.electron);
-  expect(copied).toContain(`chief ${VERSION}`);
+  expect(copied).toContain(`Chief ${VERSION}`);
   expect(copied).toContain(`Electron ${electron}`);
   expect(copied).toContain(`state ${desktop.root}`);
   expect(copied).toContain(`log ${d.logPath}`);

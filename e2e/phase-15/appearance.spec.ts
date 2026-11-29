@@ -1,4 +1,4 @@
-import { expect, fake, ROOT_DIR, test, type Server, openInputSetPanel } from "../helpers";
+import { expect, fake, gotoRuns, ROOT_DIR, test, type Server, openInputSetPanel } from "../helpers";
 import type { Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -975,6 +975,46 @@ test("E15.130-1 frameless macOS desktop titlebar (hiddenInset) and live nativeTh
     expect(macNarrow.barDrag).toBe("drag");
     expect(macNarrow.menuDrag).toBe("no-drag");
     expect(macNarrow.overflow).toBeLessThanOrEqual(0);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test("E15.131-1 a panel over the macOS titlebar strip is clickable: overlays opt out of the drag region", async ({ chief, page }) => {
+  // Electron reads -webkit-app-region from the DOM, not from what is painted on top: a fixed panel over `app-header`
+  // without `no-drag` of its own leaves its top strip as window chrome, and its buttons never receive the click.
+  chief.importWorkflow("name: nav\nnodes:\n  - { id: a, type: gate, kind: approve, value: ok }\n");
+  chief.run(["run", "nav"]);
+  chief.run(["run", "nav"]);
+  const srv = await chief.serve();
+  try {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await gotoRuns(page, srv.url);
+    await page.evaluate(() => { document.documentElement.dataset.platform = "desktop-mac"; });
+    const region = (id: string) => page.evaluate((id) =>
+      getComputedStyle(document.querySelector(`[data-testid="${id}"]`)!).getPropertyValue("-webkit-app-region").trim(), id);
+    expect(await region("app-header")).toBe("drag");
+
+    // The run panel: its ↑/↓ and × sit inside the header's strip, and the panel itself is no-drag.
+    await page.getByTestId("run-row-1").click();
+    await expect(page.getByTestId("run-panel-next")).toBeVisible();
+    const header = (await page.getByTestId("app-header").boundingBox())!;
+    for (const id of ["run-panel-prev", "run-panel-next", "run-panel-full", "run-panel-close"]) {
+      const b = (await page.getByTestId(id).boundingBox())!;
+      expect(b.y + b.height / 2, `${id} is inside the header strip`).toBeLessThan(header.y + header.height);
+    }
+    expect(await region("run-panel")).toBe("no-drag");
+    // And the arrows still move through the list.
+    const first = await page.getByTestId("run-panel").getAttribute("aria-label");
+    await page.getByTestId(first === "Run #2" ? "run-panel-next" : "run-panel-prev").click();
+    await expect(page.getByTestId("run-panel")).not.toHaveAttribute("aria-label", first!);
+    await page.getByTestId("run-panel-close").click();
+    await expect(page.getByTestId("run-panel")).toHaveCount(0);
+
+    // The input data set panel and its backdrop cover the header too.
+    await openInputSetPanel(page);
+    await expect(page.getByTestId("input-set-backdrop")).toBeVisible();
+    expect(await region("input-set-backdrop")).toBe("no-drag");
   } finally {
     await srv.stop();
   }

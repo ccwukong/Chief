@@ -1,13 +1,13 @@
-# chief bot: how it is designed
+# Chief bot: how it is designed
 
-chief bot is the assistant behind the sparkle in the left rail. It answers questions about chief and about a
+Chief bot is the assistant behind the sparkle in the left rail. It answers questions about Chief and about a
 run, it builds and changes the workflow on the designer's canvas, and it adds, changes and removes schedules.
 This document is the design: what it is made of, what it is given, what it may return, what is recorded, and
 what it deliberately does not have.
 
-The one sentence that explains most of the design: **chief has no model of its own.** Every answer is one run
-of an agent CLI the person already has installed, and chief decides what that CLI is told and what it is
-allowed to do. That is why chief needs no key of its own, why the bot costs nothing beyond the CLI's own
+The one sentence that explains most of the design: **Chief has no model of its own.** Every answer is one run
+of an agent CLI the person already has installed, and Chief decides what that CLI is told and what it is
+allowed to do. That is why Chief needs no key of its own, why the bot costs nothing beyond the CLI's own
 plan, and why the prompt is the programme.
 
 ## The shape of it
@@ -29,23 +29,23 @@ Three parts, and the boundaries between them are the design:
 |---|---|---|
 | `packages/web/src/assistant.tsx` | The panel: the question, the answer, the change it applied, Undo, the history dropdown | Talk to a CLI, or decide what the agent is told |
 | `packages/chief/src/ask.ts` | Assembling the prompt, choosing the CLI, sessions, compaction, checking and writing what comes back | Call a model, hold an API key, or know what a workflow is *for* |
-| the agent CLI | The model, its own authentication, the tool loop, and the session that is continued | Persist anything chief needs; chief keeps its own record |
+| the agent CLI | The model, its own authentication, the tool loop, and the session that is continued | Persist anything Chief needs; Chief keeps its own record |
 
 `assistant-design.ts` holds the words — the system prompts and the blocks the agent may return — and the
 checks on a proposed change. It is separate from `ask.ts` because two conversation modes share it: the
 designer's canvas and the panel opened anywhere else.
 ## One question, one process
 
-chief bot is **not a running agent**. There is no daemon, no open socket to a model, and nothing that happens
+Chief bot is **not a running agent**. There is no daemon, no open socket to a model, and nothing that happens
 between questions. Each question is one spawn of the CLI (`adapter.run` in `packages/chief/src/ask.ts`),
 with a five-minute ceiling, and the answer is that process's last text.
 
-Continuity comes from the CLI's **session**, not from a process chief keeps alive: the CLI reports a
+Continuity comes from the CLI's **session**, not from a process Chief keeps alive: the CLI reports a
 `session_id` with every answer, and a follow-up is a new process given `resumeSessionId`. So the process is
 ad-hoc while the conversation is continuous — the CLI's own store is where the context lives. That has two
 consequences that matter elsewhere in this document:
 
-- chief cannot see into a resumed session or trim it, which is why compaction is chief's own mechanism
+- Chief cannot see into a resumed session or trim it, which is why compaction is Chief's own mechanism
   (see [Sessions, memory and compaction](#sessions-memory-and-compaction)).
 - A follow-up is only resumed when it is the same conversation, from the same page, against unchanged
   material. The check is a **fingerprint**, and it is deliberately strict:
@@ -74,9 +74,9 @@ material.
 |---|---|---|
 | In the designer | The workflow **on the canvas** exactly as it is now, valid or not: steps, prompts, schemas, edges, inputs, budget, the workflow's validity errors, the MCP servers the CLI reports for its folder, its schedules with their `#id`s, and the workflow names already taken | `describeCanvas()` |
 | On a run's page | That run described in full: the steps as drawn, each attempt with its status, the prompt it was sent, its result, the text it wrote besides the result, tool calls, gate questions and answers, side effects, and the events of note | `describeRun()` |
-| Anywhere else | chief as a whole: every workflow with its steps, every schedule with its `#id`, the newest 20 runs with status and error, and the gates waiting for the person | `describeOverview()` |
+| Anywhere else | Chief as a whole: every workflow with its steps, every schedule with its `#id`, the newest 20 runs with status and error, and the gates waiting for the person | `describeOverview()` |
 
-On a run's page and in the designer it is also given **chief as a whole** (`describeOverview`), so a question
+On a run's page and in the designer it is also given **Chief as a whole** (`describeOverview`), so a question
 asked while designing ("which runs failed?") is answered about this machine instead of refused. That was a
 real report: the panel declined a question it could have answered, because it had the run's record and
 nothing else.

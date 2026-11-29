@@ -668,13 +668,13 @@ test("E9.9-1 the page says so when the server behind it is older", async ({ boot
   });
   await page.route("**/api/models*", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.reload();
-  await expect(tid(page, "stale-server")).toContainText("The chief server that is running is older than this page.");
+  await expect(tid(page, "stale-server")).toContainText("The Chief server that is running is older than this page.");
   await expect(tid(page, "stale-server")).toContainText("chief serve");
   await drop(page, "palette-agent", 320, 180);
   await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
   await expect(tid(page, "node-model")).toHaveAttribute("data-count", "0");
   // Not an empty list that looks normal: the reason is shown next to the field.
-  await expect(tid(page, "node-model-error")).toContainText("The model list could not be read from the chief server (not found)");
+  await expect(tid(page, "node-model-error")).toContainText("The model list could not be read from the Chief server (not found)");
   await expect(tid(page, "node-model-error")).toContainText("restart chief serve");
 });
 
@@ -1717,7 +1717,7 @@ test("E9.28-1 the sidebar is the icon rail, on every page and after a reload", a
   expect(await width("sidenav")).toBe(72);
   await expect(tid(page, "nav-runs-caption"), "the name is drawn, not only announced").toBeVisible();
   expect((await tid(page, "nav-runs-caption").boundingBox())!.height, "one line").toBeLessThan(16);
-  await expect(tid(page, "brand")).toHaveText("chief");
+  await expect(tid(page, "brand")).toHaveText("Chief");
   await expect(tid(page, "gates-badge")).toHaveAttribute("data-count", "0");
 
   // The same on every page, and the page keeps the rest of the window.
@@ -2229,10 +2229,10 @@ test("E9.38-1 the logo is the tab icon, sits next to the name in the sidebar, an
   const logo = tid(page, "brand-logo");
   await expect(logo).toBeVisible();
   expect(await logo.evaluate((n: HTMLImageElement) => n.complete && n.naturalWidth > 0)).toBe(true);
-  await expect(tid(page, "brand")).toHaveText("chief");
+  await expect(tid(page, "brand")).toHaveText("Chief");
   // In the 72 px rail there is no room for the word beside the logo: it is clipped to a 1 px box for a screen
   // reader, and the logo is the brand a person sees (15.70 removed the state that had the room).
-  const [l, name] = [(await logo.boundingBox())!, (await tid(page, "brand").getByText("chief").boundingBox())!];
+  const [l, name] = [(await logo.boundingBox())!, (await tid(page, "brand").getByText("Chief").boundingBox())!];
   expect(name.width, "the word is not drawn in the rail").toBeLessThanOrEqual(1);
   expect(l.x, "the logo sits inside the rail").toBeLessThanOrEqual(72);
   await expect(tid(page, "sidenav")).toHaveAttribute("data-collapsed", "true");
@@ -2467,7 +2467,7 @@ test("E9.45-2 JSON cut off by the size limit is shown as text, without a Parsed 
   await showStep(page, "b");
   await page.locator('[data-testid^="node-run-"][data-node-id="b"]').click();
   await tid(page, "node-input-raw").click();
-  await expect(tid(page, "node-input")).toContainText("truncated by chief");
+  await expect(tid(page, "node-input")).toContainText("truncated by Chief");
   await expect(tid(page, "node-input-parsed")).toHaveCount(0);
 });
 
@@ -3654,7 +3654,7 @@ test("E15.55-1 Settings › MCP servers lists them read-only and shows each CLI'
   expect(join.marginTop).not.toBe("0px");
 
   // It says, before anything else, what it is: a reading, whose one way to add a server is that CLI's own command.
-  await expect(section).toContainText("chief reads these; adding one runs the CLI's own command");
+  await expect(section).toContainText("Chief reads these; adding one runs the CLI's own command");
   // And it is honest about the folder: the same CLI has different servers in different folders.
   await expect(tid(page, "settings-mcp-folder")).not.toHaveCount(0);
 

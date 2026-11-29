@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, test } from "../helpers";
+import { expect, fake, gotoRuns, test } from "../helpers";
 
 const tid = (page: Page, id: string) => page.getByTestId(id);
 
@@ -605,4 +605,36 @@ test("E15.129-1 new input data set form keeps its draft across closes until save
     await expect(tid(page, "new-run-inputs-engineer-input")).toHaveValue("");
     expect(JSON.parse(await tid(page, "new-run-inputs").inputValue())).toEqual({});
   } finally { await srv.stop(); }
+});
+
+test("E15.132-1 each run in the list names the input data set it was started from", async ({ chief, page }) => {
+  expect(chief.importWorkflow(`
+name: brief
+inputs: { topic: tea }
+nodes:
+  - { id: a, type: agent, mcp: [], prompt: 'Brief on {{inputs.topic}} ${fake({ output: { ok: true } })}' }
+`).code).toBe(0);
+  const s = await chief.serve();
+  try {
+    const set = await s.api("POST", "/api/input-sets", { workflow: "brief", name: "Coffee · Q4", values: { topic: "coffee" } });
+    expect(set.status, JSON.stringify(set.body)).toBe(201);
+    const fromSet = await s.api("POST", "/api/runs", { workflow: "brief", input_set: set.body.id });
+    const plain = await s.api("POST", "/api/runs", { workflow: "brief" });
+    expect([fromSet.status, plain.status]).toEqual([201, 201]);
+
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await gotoRuns(page, s.url);
+    await expect(tid(page, "runs-table").getByRole("columnheader", { name: "Input data" })).toBeVisible();
+    await expect(tid(page, `run-input-set-${fromSet.body.run.id}`)).toHaveText("Coffee · Q4");
+    // A run started without a set says so, rather than leaving a blank cell.
+    await expect(tid(page, `run-input-set-${plain.body.run.id}`)).toHaveText("—");
+    await expect(tid(page, `run-input-set-${plain.body.run.id}`)).toHaveAttribute("title", "Started without an input data set");
+
+    // The name is the one the run started with: renaming the set afterwards does not rewrite the record.
+    expect((await s.api("PATCH", `/api/input-sets/${set.body.id}`, { name: "Coffee · Q1" })).status).toBe(200);
+    await page.reload();
+    await expect(tid(page, `run-input-set-${fromSet.body.run.id}`)).toHaveText("Coffee · Q4");
+  } finally {
+    await s.stop();
+  }
 });

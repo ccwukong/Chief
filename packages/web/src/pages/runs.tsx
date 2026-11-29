@@ -235,7 +235,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                         onClick={() => { setEditing(c.id); setPanelId(c.id); }}>
                         <TableCell className="px-3 py-2">
                           <div className="font-medium" data-testid={`input-set-name-${c.id}`}>{c.name}</div>
-                          <div className="mono text-2xs text-slate-400" title="This set's number: quote it to chief bot and it knows which one you mean">#{c.id}</div>
+                          <div className="mono text-2xs text-slate-400" title="This set's number: quote it to Chief bot and it knows which one you mean">#{c.id}</div>
                         </TableCell>
                         <TableCell className="px-3 py-2 text-slate-700">{c.workflow}</TableCell>
                         <TableCell className="px-3 py-2 text-slate-600" data-testid={`input-set-filled-${c.id}`}>{c.filled} of {c.fields} {c.fields === 1 ? "field" : "fields"}</TableCell>
@@ -283,7 +283,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                   <TableRow>
                     <TableHead className="w-10 px-3 py-2"><Checkbox data-testid="runs-select-all" aria-label="Select every finished run on this page" checked={allTicked} disabled={!deletable.length}
                       onCheckedChange={(v) => setSelected(v ? new Set(deletable.map((r) => r.id)) : new Set())} /></TableHead>
-                    <TableHead className="px-3 py-2">Run</TableHead><TableHead className="px-3 py-2">Workflow</TableHead><TableHead className="px-3 py-2">Status</TableHead><TableHead className="px-3 py-2">Tokens</TableHead>{SHOW_COST && <TableHead className="px-3 py-2">Cost</TableHead>}<TableHead className="px-3 py-2">Created</TableHead><TableHead className="w-10 px-2 py-2"><span className="sr-only">Delete</span></TableHead>
+                    <TableHead className="px-3 py-2">Run</TableHead><TableHead className="px-3 py-2">Workflow</TableHead><TableHead className="px-3 py-2">Input data</TableHead><TableHead className="px-3 py-2">Status</TableHead><TableHead className="px-3 py-2">Tokens</TableHead>{SHOW_COST && <TableHead className="px-3 py-2">Cost</TableHead>}<TableHead className="px-3 py-2">Created</TableHead><TableHead className="w-10 px-2 py-2"><span className="sr-only">Delete</span></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -298,6 +298,11 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                         </TableCell>
                         <TableCell className="px-3 py-2 font-medium">#{r.id}</TableCell>
                         <TableCell className="px-3 py-2">{r.workflow_name}</TableCell>
+                        {/* The set's name as it was when the run started: the run keeps it, so renaming or deleting the set later
+                            does not change what this row says it ran with (15.132). */}
+                        <TableCell className="max-w-[16rem] truncate px-3 py-2" data-testid={`run-input-set-${r.id}`} title={r.input_set_name ?? "Started without an input data set"}>
+                          {r.input_set_name ?? <span className="text-slate-400">—</span>}
+                        </TableCell>
                         <TableCell className="px-3 py-2"><Status value={r.status} /></TableCell>
                         <TableCell className="mono whitespace-nowrap px-3 py-2 text-slate-600" data-testid={`run-tokens-${r.id}`} title="Input and output tokens">
                           {tokenCount(r.tokens_in)} in · {tokenCount(r.tokens_out)} out
@@ -311,7 +316,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                       </TableRow>
                     );
                   })}
-                  {runs?.length === 0 && <TableRow><TableCell colSpan={SHOW_COST ? 7 : 6} className="px-3 py-6 text-center text-slate-500" data-testid="runs-empty">No runs yet.</TableCell></TableRow>}
+                  {runs?.length === 0 && <TableRow><TableCell colSpan={SHOW_COST ? 9 : 8} className="px-3 py-6 text-center text-slate-500" data-testid="runs-empty">No runs yet.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </div>

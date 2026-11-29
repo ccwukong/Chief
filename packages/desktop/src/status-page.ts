@@ -4,7 +4,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
  * start (with what it printed last) and while it comes back. Never a blank window.
  */
 export function statusPage(o: { title: string; message: string; lines?: string[]; logPath?: string; busy?: boolean }): string {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>chief</title>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Chief</title>
 <style>
   body{font:14px -apple-system,BlinkMacSystemFont,sans-serif;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f6f7f9;color:#1c1f26}
   main{max-width:720px;padding:32px}

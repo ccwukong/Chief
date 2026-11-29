@@ -174,7 +174,7 @@ function McpAuth({ agent, name, action, onDone }: { agent: string; name: string;
             <Input className="mt-0 w-72 text-sm" data-testid={`mcp-auth-redirect-${agent}-${name}`}  value={redirect} placeholder="paste the URL the browser landed on" onChange={(e) => setRedirect(e.target.value)} />
             <Button variant="outline" className="text-sm" type="button" disabled={busy || !redirect.trim()} data-testid={`mcp-auth-answer-${agent}-${name}`}  onClick={answer}>Finish</Button>
           </span>
-          <span className="mt-1 block text-sm text-slate-500">The code in that URL goes straight to {LABEL[agent] ?? agent}; chief does not keep it.</span>
+          <span className="mt-1 block text-sm text-slate-500">The code in that URL goes straight to {LABEL[agent] ?? agent}; Chief does not keep it.</span>
         </span>
       )}
       <ErrorBox error={error} testid={`mcp-auth-error-${agent}-${name}`} />
@@ -214,7 +214,7 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">MCP servers</h2>
         {/* Says the one thing a person needs to know before looking for an Add button. */}
-        <span className="text-sm text-slate-500">chief reads these; adding one runs the CLI's own command</span>
+        <span className="text-sm text-slate-500">Chief reads these; adding one runs the CLI's own command</span>
         <AsyncButton data-testid="btn-discover" variant="outline" className="ml-auto" onClick={refresh}>Refresh MCP servers</AsyncButton>
       </div>
       <ErrorBox error={error} testid="settings-mcp-error" />

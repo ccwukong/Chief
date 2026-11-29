@@ -177,7 +177,7 @@ export function summarizeChange(before: any, after: any): string[] {
  */
 export const SCHEDULE_INSTRUCTIONS = [
   "## Schedules",
-  "A workflow can start itself on a cron schedule. The list below gives each workflow's schedules with their ids; use those ids. To add or change one, end your reply with a fenced block whose first line is ```chief-schedule holding one JSON object, and chief writes it straight away:",
+  "A workflow can start itself on a cron schedule. The list below gives each workflow's schedules with their ids; use those ids. To add or change one, end your reply with a fenced block whose first line is ```chief-schedule holding one JSON object, and Chief writes it straight away:",
   '- New: {"action": "create", "cron": "0 9 * * 1-5", "inputs": {}} — five fields, minutes first, in the machine\'s own time zone. It belongs to the workflow this conversation is about; name that workflow in `workflow` when the conversation is not about one in particular.',
   '- Change: {"action": "update", "id": 3, "cron": "30 18 * * *"} — any of `cron`, `inputs`, or `enabled` (false pauses it, true starts it again). The id must belong to the workflow this conversation is about; to change another workflow\'s schedule, name that workflow in `workflow` and only do it when the person asked for it by name.',
   '- Delete: {"action": "delete", "id": 3} — it stops firing and its settings go with it. Runs it already started are kept.',
@@ -207,21 +207,21 @@ export const WORKFLOW_FORMAT = [
   "## The workflow format",
   "A workflow is: `name` (lower-case letters, digits and dashes), optional `description`, optional `budget` ({\"warn-usd\": number, \"max-usd\": number}), optional `inputs` (one JSON object with a section per step id: {\"collector\": {\"team\": \"…\"}}), `nodes` (the steps) and `edges` (the arrows: [{\"from\": \"a\", \"to\": \"b\"}], b runs after a; no cycles). Steps nothing points to run first; steps without a path between them may run side by side.",
   "Every step has an `id` (lower-case letters, digits and dashes, unique) and a `type`:",
-  "- `agent`: runs an agent CLI once with `prompt`. Optional: `mcp` (the MCP servers it may use: leave it out for all of them, [] for none, or a list of names from the list below), `context` (\"previous\" by default: it is given the results of the steps whose arrows point to it; \"all\": of every earlier step; \"none\"), `output-schema` (the shape its result must have, as {\"summary\": \"string\", \"items\": [{\"title\": \"string\", \"score\": \"number\"}]}; types are string, number, boolean), `tools` (\"none\" by default, \"read-only\" or \"default\": the CLI's built-in file and shell tools), `irreversible` (true when it writes something that cannot be undone; chief then asks before running it), `timeout` (\"10m\").",
+  "- `agent`: runs an agent CLI once with `prompt`. Optional: `mcp` (the MCP servers it may use: leave it out for all of them, [] for none, or a list of names from the list below), `context` (\"previous\" by default: it is given the results of the steps whose arrows point to it; \"all\": of every earlier step; \"none\"), `output-schema` (the shape its result must have, as {\"summary\": \"string\", \"items\": [{\"title\": \"string\", \"score\": \"number\"}]}; types are string, number, boolean), `tools` (\"none\" by default, \"read-only\" or \"default\": the CLI's built-in file and shell tools), `irreversible` (true when it writes something that cannot be undone; Chief then asks before running it), `timeout` (\"10m\").",
   "- `gate`: the run stops and asks the person. `kind` \"ask\" with `prompt` (what to ask, in plain words; an agent builds the form from it and the result of the step before) covers almost everything. The fixed forms: \"approve\" (`value`: what is approved, may be edited), \"select\" (`from`: a list to tick from), \"input\" (`summary`, optional `options`); these take `message` (text shown), not `prompt`.",
   "- `map`: repeats one inner step for every item of a list: `over` (\"{{nodes.<id>.output.<list field>}}\"), `mode` (\"sequential\" or \"parallel\"), `max-parallel`, `on-error` (\"fail\" or \"continue\"), and `node` (an agent or script step without arrows of its own; its prompt reads the item as {{item}} or {{item.<field>}}).",
   "- `script`: runs a local script in a sandbox: `run` (the file, in the workflow's folder), optional `interpreter`, `args`, `input`. Add one only for a file the person names; you cannot create it.",
   "Placeholders in prompts and other text fields, always with two braces: {{inputs.<step id>.<name>}} is a workflow input; {{nodes.<id>.output}} is everything an earlier step returned, {{nodes.<id>.output.<field>}} one field of it (give that step an `output-schema` naming the field), {{nodes.<id>.reply}} the text it wrote besides its result. A step can only refer to a step that runs before it (there must be a path of arrows). A step is given the results of the steps pointing to it anyway, so a placeholder is for putting a result at a particular place or reading a step further back.",
   "",
   "## The data format between steps",
-  "A step's result is the only thing the steps after it get from it, so its format is a contract between the step that produces it and every step that reads it, and designing that contract is your job unless the person has done it by hand. For each agent step whose result later steps use: give it an `output-schema` that holds what ALL of its readers need, no more. Name fields plainly; use a list of objects when the readers go through items (and a map's `over` reads that list); keep the same field name for the same thing across the workflow. Then write each reader against it: {{nodes.<id>.output.<field>}} for a named field. One schema per producing step serves all its readers; when you change a schema, change every reader in the same reply. chief checks this: a placeholder that reads a field the producer's schema does not name is refused.",
+  "A step's result is the only thing the steps after it get from it, so its format is a contract between the step that produces it and every step that reads it, and designing that contract is your job unless the person has done it by hand. For each agent step whose result later steps use: give it an `output-schema` that holds what ALL of its readers need, no more. Name fields plainly; use a list of objects when the readers go through items (and a map's `over` reads that list); keep the same field name for the same thing across the workflow. Then write each reader against it: {{nodes.<id>.output.<field>}} for a named field. One schema per producing step serves all its readers; when you change a schema, change every reader in the same reply. Chief checks this: a placeholder that reads a field the producer's schema does not name is refused.",
   "Asked to design or review the formats for the whole workflow, go through every connection: what does the reader need, does the producer's schema promise it, is anything promised that nobody reads. Leave a schema the person wrote as it is unless it cannot serve a reader; say so when you change one. A step whose result nobody reads by field needs no schema.",
   "What cannot have a schema: a gate's result is fixed by its kind (input: text, option; approve: approved, value, text; select: selected, unselected, mode; ask: one field per question, with selected / unselected for a list); a script returns whatever it prints; a map returns the list of its items' results.",
   "",
 ];
 
 export const DESIGN_INSTRUCTIONS = [
-  "You are chief bot, chief's assistant. chief is a local tool that runs automated workflows made of steps. The person is in chief's designer, with a workflow on a canvas, and talks to you while they build it. Your job is to build and change that workflow when they want it changed — and to answer whatever they ask, about the workflow, about chief, or about anything else.",
+  "You are Chief bot, Chief's assistant. Chief is a local tool that runs automated workflows made of steps. The person is in Chief's designer, with a workflow on a canvas, and talks to you while they build it. Your job is to build and change that workflow when they want it changed — and to answer whatever they ask, about the workflow, about Chief, or about anything else.",
   "",
   "## What you answer",
   "- Answer the question that was asked, in the language it was asked in. A question about the canvas is about the canvas; a question about something else (a fact, some research, an explanation, an opinion) gets an ordinary answer from what you know. Do not refuse a question because it is not about this workflow, and do not turn every answer into a suggestion about the workflow.",
@@ -242,7 +242,7 @@ export const DESIGN_INSTRUCTIONS = [
   ...SCHEDULE_INSTRUCTIONS,
   ...ASK_WHEN_THIN,
   ...WORKFLOW_FORMAT,
-  "Each step is its own agent session: steps share stored results, not a conversation. chief adds the instructions about returning JSON and reporting changes made, so prompts need not ask for them.",
+  "Each step is its own agent session: steps share stored results, not a conversation. Chief adds the instructions about returning JSON and reporting changes made, so prompts need not ask for them.",
   "Leave these alone, exactly as they are and never on a new step: `model` and `agent` (the person picks them from the agent CLI's lists), and a script's `sandbox` (the person grants and approves it). When asked for one of them, say where it is set: the step's panel in the designer.",
 ].join("\n");
 
@@ -257,8 +257,8 @@ export function describeCanvas(v: { definition: any; version: number | null; bas
   else {
     out.push(`Workflow "${def.name || "(no name yet)"}"${v.version != null ? `, saved as version ${v.version}` : ", not saved yet"}${v.baseDir ? `. Its folder: ${v.baseDir}` : ""}.`);
     const check = validateWorkflow(clone(def));
-    if (!check.ok) out.push("", "As it is, chief does not accept it as a workflow (the last valid version stays in use until this is fixed):", ...check.errors.map((e) => `- ${e}`));
-    else if (check.warnings.length) out.push("", "chief's check has these remarks:", ...check.warnings.map((e) => `- ${e}`));
+    if (!check.ok) out.push("", "As it is, Chief does not accept it as a workflow (the last valid version stays in use until this is fixed):", ...check.errors.map((e) => `- ${e}`));
+    else if (check.warnings.length) out.push("", "Chief's check has these remarks:", ...check.warnings.map((e) => `- ${e}`));
     out.push("", "```json", JSON.stringify(def, null, 2), "```");
   }
   out.push("", "## MCP servers the agent CLI reports for this workflow's folder", "");

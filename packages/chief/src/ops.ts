@@ -88,6 +88,50 @@ export function cloneWorkflow(store: Store, source: string, opts: { name?: strin
   return { ...r, from: src.name };
 }
 
+/** Where the predefined workflow templates live (15.133): linked from the designer's Import and from the README. */
+export const TEMPLATES_REPO = "https://github.com/ccwukong/chief-workflow-templates";
+const MAX_WORKFLOW_BYTES = 1024 * 1024;
+
+/** True when `source` is a web link rather than a path on disk. */
+export const isUrl = (source: string) => /^https?:\/\//i.test(source.trim());
+
+/**
+ * The text of a workflow file behind a link (15.133). A GitHub page link (`github.com/<o>/<r>/blob/<ref>/<path>`) is
+ * turned into its raw file, because that is the link a person copies from the browser. Only `https` (or `http` on this
+ * machine); at most 1 MB;
+ * 15 seconds. The text is returned, not saved: what to do with it is the caller's (the designer puts it on the canvas
+ * for review, the CLI saves it as an import from a file would).
+ */
+export async function fetchWorkflowText(source: string): Promise<{ text: string; url: string }> {
+  let url: URL;
+  try { url = new URL(source.trim()); } catch { throw new EngineError(`not a link: ${source}`); }
+  // Plain http only from this machine (a file served locally); anything that crosses a network is https.
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw new EngineError("only https links can be imported");
+  const blob = url.hostname === "github.com" ? url.pathname.match(/^\/([^/]+)\/([^/]+)\/blob\/(.+)$/) : null;
+  if (blob) url = new URL(`https://raw.githubusercontent.com/${blob[1]}/${blob[2]}/${blob[3]}`);
+  let res: Response;
+  try { res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(15_000) }); } catch (e: any) {
+    throw new EngineError(`cannot fetch ${url.href}: ${e?.name === "TimeoutError" ? "no answer within 15 s" : e?.cause?.message ?? e?.message ?? e}`);
+  }
+  if (!res.ok) throw new EngineError(`cannot fetch ${url.href}: HTTP ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > MAX_WORKFLOW_BYTES) throw new EngineError(`${url.href} is larger than 1 MB: not a workflow file`);
+  const text = await res.text();
+  if (text.length > MAX_WORKFLOW_BYTES) throw new EngineError(`${url.href} is larger than 1 MB: not a workflow file`);
+  if (/^\s*<(!doctype|html)/i.test(text)) throw new EngineError(`${url.href} is a web page, not a workflow file: use the file's raw link`);
+  return { text, url: url.href };
+}
+
+/** Import a workflow from a link, as `importFile` does from disk. Its folder is the workspace's, as for an import in the app. */
+export async function importUrl(store: Store, source: string, baseDirFor: (name: string) => string, opts: { approve?: boolean } = {}): Promise<SaveResult> {
+  const { text, url } = await fetchWorkflowText(source);
+  let raw: unknown;
+  try { raw = parseText(text); } catch (e: any) { throw new EngineError(`cannot parse ${url}: ${e.message}`); }
+  const name = (raw as any)?.name;
+  const existing = typeof name === "string" ? store.getWorkflow(name) : null;
+  return saveDefinition(store, raw, existing?.base_dir ?? (typeof name === "string" ? baseDirFor(name) : null), opts);
+}
+
 export function importFile(store: Store, file: string, opts: { approve?: boolean } = {}): SaveResult {
   const path = resolve(file);
   if (!existsSync(path)) throw new EngineError(`file not found: ${path}`);
@@ -393,7 +437,7 @@ const REFINE: Record<string, string> = {
    * agent-friendly prompt"*). The usual rewriting rules do not quite fit: a chat message is read once by an assistant
    * that acts on it, so what is left implicit is what goes wrong.
    */
-  question: "The text is a message a person typed into chief's assistant. The assistant reads it on its own and can answer it, build or change a workflow on the canvas, or add or change a schedule — so what the person left implicit has to be written down: which workflow or run, which times, what to do with the answer. Keep it a question if it is a question, and an instruction if it is an instruction.",
+  question: "The text is a message a person typed into Chief's assistant. The assistant reads it on its own and can answer it, build or change a workflow on the canvas, or add or change a schedule — so what the person left implicit has to be written down: which workflow or run, which times, what to do with the answer. Keep it a question if it is a question, and an instruction if it is an instruction.",
 };
 
 /**

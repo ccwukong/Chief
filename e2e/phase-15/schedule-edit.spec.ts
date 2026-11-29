@@ -28,7 +28,7 @@ test("E15.105-1 WHEN and INPUTS are editable in place, and a refused value is no
 
     // The id is shown, under the workflow's name, and says what it is for.
     await expect(tid(page, "schedule-id-1")).toHaveText("#1");
-    await expect(tid(page, "schedule-id-1")).toHaveAttribute("title", /quote it to chief bot/);
+    await expect(tid(page, "schedule-id-1")).toHaveAttribute("title", /quote it to Chief bot/);
     await expect(tid(page, "schedule-row-1")).toHaveAttribute("data-schedule-id", "1");
 
     // The expression is a field holding what is stored, with the description the server derives beside it.
@@ -95,7 +95,7 @@ test("E15.105-2 the page says chief bot can do this, and its button opens the pa
     // number on the row is how to name it.
     const hint = tid(page, "schedules-bot-hint");
     await expect(hint).toBeVisible();
-    await expect(hint).toContainText("chief bot");
+    await expect(hint).toContainText("Chief bot");
     await expect(hint).toContainText("adds, changes, pauses and removes");
     await expect(hint).toContainText("#3");
     await expect(tid(page, "assistant-panel")).toHaveCount(0);

@@ -70,7 +70,7 @@ export function renderString(text: string, scope: any, opts: RenderOptions = {})
     let s = stringify(resolve({ raw, path: raw.split(".") }));
     if (opts.maxValueChars && s.length > opts.maxValueChars) {
       opts.onTruncate?.(raw, s.length);
-      s = s.slice(0, opts.maxValueChars) + `\n…[truncated by chief: ${s.length - opts.maxValueChars} more characters]`;
+      s = s.slice(0, opts.maxValueChars) + `\n…[truncated by Chief: ${s.length - opts.maxValueChars} more characters]`;
     }
     return s;
   });

@@ -78,8 +78,8 @@ test("E6.1-7 the built web app is served at /", async ({ boot, page }) => {
   const res = await page.goto(srv.url + "/");
   expect(res!.status()).toBe(200);
   expect(res!.headers()["content-type"]).toContain("text/html");
-  await expect(page).toHaveTitle("chief");
-  await expect(tid(page, "brand")).toHaveText("chief");
+  await expect(page).toHaveTitle("Chief");
+  await expect(tid(page, "brand")).toHaveText("Chief");
   await expect(tid(page, "page-runs")).toBeVisible();
   // Assets are served, and unknown paths fall back to the app (API paths do not).
   const script = await page.locator('script[type="module"]').getAttribute("src");

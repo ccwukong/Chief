@@ -175,6 +175,8 @@ function DesignerInner({ name }: { name: string | null }) {
   const rebase = useRef(false);
   const pendingDraft = useRef<any>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  /** A link to a workflow file — a template from the templates repository, usually (15.133). */
+  const [importUrl, setImportUrl] = useState("");
   const [exported, setExported] = useState<string | null>(null);
   const keySeq = useRef(0);
   const loadedName = useRef<string | null>(null);
@@ -654,6 +656,13 @@ function DesignerInner({ name }: { name: string | null }) {
     } catch (e: any) { setImportErrors([e.message]); }
   };
 
+  /** Fetch the file behind the link into the text box: it is read there, and on the canvas, before anything is saved. */
+  const fetchImport = async () => {
+    setImportErrors([]);
+    try { setImportText((await api("POST", "/api/workflows/fetch", { url: importUrl })).yaml); setImportUrl(""); }
+    catch (e: any) { setImportErrors([e.message]); }
+  };
+
   const doExport = async () => {
     if (!savedName) return;
     try { setExported(await api("GET", `/api/workflows/${encodeURIComponent(savedName)}/export`)); } catch (e: any) { setError(e.message); }
@@ -805,7 +814,7 @@ function DesignerInner({ name }: { name: string | null }) {
             <div className="label">MCP servers</div>
             <p className="mb-2 text-xs text-slate-500" data-testid="palette-mcp-explained">What each agent CLI is connected to. Not blocks: an agent node may use all the servers of its agent unless you restrict it in its panel.</p>
             {mcpFolder && <p className="mono mb-2 break-all text-2xs text-slate-500" data-testid="palette-mcp-folder" title="The servers depend on the folder the agent runs in">in {mcpFolder}</p>}
-            {paletteReady && totalServers === 0 && <div className="mb-2 text-xs text-slate-500" data-testid="palette-empty">Your agent CLIs report no MCP servers here. chief does not configure them: Settings › MCP servers has the exact command for each CLI.</div>}
+            {paletteReady && totalServers === 0 && <div className="mb-2 text-xs text-slate-500" data-testid="palette-empty">Your agent CLIs report no MCP servers here. Chief does not configure them: Settings › MCP servers has the exact command for each CLI.</div>}
             {/* One group per agent CLI, so it is clear which agent is connected to which server. All of
                 them are listed, including one that is not installed or switched off: "why is Codex not
                 here?" is a question the list answers (task 15.19). */}
@@ -1170,7 +1179,17 @@ function DesignerInner({ name }: { name: string | null }) {
       )}
       {importOpen && (
         <Modal title="Import YAML" testid="import-modal" onClose={() => setImportOpen(false)}>
+          {/* Three ways in, all into the same text box: a file on this computer, a link to one (a template), or pasted text. */}
           <Input type="file" accept=".yaml,.yml,.json" data-testid="import-file" className="mb-2 text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setImportText(await f.text()); }} />
+          <form className="mb-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (importUrl.trim()) void fetchImport(); }}>
+            <Input type="url" data-testid="import-url" aria-label="Link to a workflow file" className="min-w-0 flex-1 text-sm" placeholder="Or a link to a workflow file (https://…)" value={importUrl} onChange={(e) => setImportUrl(e.target.value)} />
+            <AsyncButton type="button" data-testid="import-fetch" variant="outline" disabled={!importUrl.trim()} onClick={fetchImport}>Fetch</AsyncButton>
+          </form>
+          {meta?.templates_repo && (
+            <p data-testid="import-templates" className="mb-2 text-xs text-slate-500">
+              Looking for a starting point? <a className="underline" href={meta.templates_repo} target="_blank" rel="noreferrer">Browse the workflow templates</a> and paste a template's file link above. Templates are made by the community: read one before you run it; using it is your own responsibility.
+            </p>
+          )}
           <Textarea data-testid="import-yaml" rows={14} className="mono text-xs mb-2" placeholder="Paste a workflow YAML here" value={importText} onChange={(e) => setImportText(e.target.value)} />
           {importErrors.length > 0 && <ul data-testid="import-errors" className="mb-2 list-disc pl-5 text-sm text-red-800">{importErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
           <AsyncButton data-testid="import-load" variant="default" disabled={!importText.trim()} onClick={doImport}>Load onto the canvas</AsyncButton>

@@ -147,7 +147,7 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   const panel = tid(page, "assistant-panel");
   await expect(panel).toBeVisible();
   await expect(tid(page, "nav-assistant")).toHaveAttribute("aria-pressed", "true");
-  await expect(tid(page, "assistant-context")).toHaveText("about chief");
+  await expect(tid(page, "assistant-context")).toHaveText("about Chief");
   await expect(tid(page, "assistant-suggestion-0")).toHaveText("Which runs failed, and why?");
   // A column, not an overlay: the page keeps its layout beside it, and nothing is covered.
   const box = (await panel.boundingBox())!;
@@ -160,7 +160,7 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   // box, and nothing in it is a word — "New" was the only one of each, which made starting a conversation look like the
   // panel's primary action (asked 2026-11-22: "this can be just a text/icon button", then "can we change this to a plus
   // icon button instead?").
-  for (const [id, label] of [["assistant-history", "Past conversations"], ["assistant-new", "New conversation"], ["assistant-close", "Close chief bot"]]) {
+  for (const [id, label] of [["assistant-history", "Past conversations"], ["assistant-new", "New conversation"], ["assistant-close", "Close Chief bot"]]) {
     const chrome = await tid(page, id).evaluate((el) => {
       const cs = getComputedStyle(el);
       const r = el.getBoundingClientRect();
@@ -193,7 +193,7 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   await expect(tid(page, "assistant-context")).toHaveText(`about run #${id}`);
   await expect(tid(page, "assistant-suggestion-1")).toHaveText(`Summarise run #${id} in plain words`);
   await page.goto(srv.url + "/#/runs");
-  await expect(tid(page, "assistant-context")).toHaveText("about chief");
+  await expect(tid(page, "assistant-context")).toHaveText("about Chief");
 
   // A question on the Runs page, then New chat.
   await tid(page, "assistant-question").fill(`what is waiting? ${fake({ text: "Nothing is waiting for you." })}`);
@@ -269,7 +269,7 @@ test("E9.65-1 asked with the canvas, the assistant returns a checked workflow as
     expect(a3.body).toMatchObject({ answer: "Corrected.", change_error: null, cost_usd: 0.02, resumed: false });
     expect(a3.body.change.summary).toEqual(["Workflow settings: description"]);
     const fix = chief.calls().at(-1)!;
-    expect(fix.prompt).toContain("chief did not accept that, so nothing was changed");
+    expect(fix.prompt).toContain("Chief did not accept that, so nothing was changed");
     expect(fix.prompt).toContain("write {{nodes.collector.output}}");
     expect(chief.calls().at(-2)!.prompt).toContain('Workflow "review", not saved yet');
     expect(chief.calls().at(-2)!.prompt).toContain("## Earlier in this conversation");
@@ -369,7 +369,7 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
   await expect(tid(page, "assistant-change")).toHaveCount(2);
   await expect(tid(page, "assistant-undo")).toHaveCount(1);
   await page.goto(srv.url + "/#/runs");
-  await expect(tid(page, "assistant-context")).toHaveText("about chief");
+  await expect(tid(page, "assistant-context")).toHaveText("about Chief");
   await expect(tid(page, "assistant-undo")).toHaveCount(0);
   await expect(tid(page, "assistant-change").first()).toContainText("Open review in the designer");
 });
@@ -476,7 +476,7 @@ test("E15.38-1 in the designer chief bot answers what it is asked and does not t
     expect(plain.body).toMatchObject({ answer: "391. (17 × 23 = 391.)", change: null, change_error: null, schedule: null });
     // And it is told it may answer: the instruction that used to make it refuse is gone.
     const prompt = chief.calls().at(-1)!.prompt;
-    expect(prompt).toContain("You are chief bot");
+    expect(prompt).toContain("You are Chief bot");
     expect(prompt).toContain("about anything else");
     expect(prompt).not.toMatch(/You answer questions about it and, when a change is wanted/);
     // It still has the canvas, so a change asked for is still made in the same session.
@@ -534,8 +534,8 @@ esac
     await expect(tid(page, "setting-bot-model")).toContainText("composer-1");
     await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
     // And its title is chief bot, not "Assistant".
-    await expect(tid(page, "assistant-panel").getByText("chief bot", { exact: false }).first()).toBeVisible();
-    await expect(tid(page, "assistant-panel")).toHaveAttribute("aria-label", "chief bot");
+    await expect(tid(page, "assistant-panel").getByText("Chief bot", { exact: false }).first()).toBeVisible();
+    await expect(tid(page, "assistant-panel")).toHaveAttribute("aria-label", "Chief bot");
   } finally {
     await srv.stop();
   }
@@ -952,7 +952,7 @@ test("E15.114-1 the thinking hint is drawn like the answer, not as a card", asyn
     expect(look.radius, "not a bubble").toBe("0px");
     expect(look.shadow, "and not lifted off the page").toBe("none");
     // And it says what it is doing, which is the only thing a state line must do.
-    await expect(hint).toContainText(/Working on the workflow|Reading what chief has recorded/);
+    await expect(hint).toContainText(/Working on the workflow|Reading what Chief has recorded/);
   } finally {
     await srv.stop();
   }
@@ -991,7 +991,7 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
     // tools or servers, because refining is not a run.
     const call = chief.calls().at(-1)!;
     expect(call.prompt).toContain(`<prompt>\n${rough}\n</prompt>`);
-    expect(call.prompt).toContain("a message a person typed into chief's assistant");
+    expect(call.prompt).toContain("a message a person typed into Chief's assistant");
     expect(call.prompt).toContain("do not invent a workflow name, a run, a time");
     expect(call.prompt).toContain("Keep every template placeholder exactly as written");
     expect(call.prompt).not.toContain("prompt of one step of an automated workflow");

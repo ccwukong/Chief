@@ -25,7 +25,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
     // No `use` block: a tooltip with text, a use case and an example is three sections to open one "?",
   // and this one was reported as "way too much, no one would read this" (2026-11-21). The examples are
   // what a person copies; the prose says the rest.
-  assistant: { text: "Ask in plain words. It answers from what chief has recorded — your workflows, recent runs, waiting gates, and the run you are looking at — and says what went wrong and what to do next. In the designer it builds the workflow on the canvas, and each change can be undone. It has no tools, runs nothing, and never picks a model or grants a script permissions.", example: "What went wrong, and what should I do next?\nWhich runs failed today?\nIn the designer: add a step that collects each person's metrics, then one that writes the review from them." },
+  assistant: { text: "Ask in plain words. It answers from what Chief has recorded — your workflows, recent runs, waiting gates, and the run you are looking at — and says what went wrong and what to do next. In the designer it builds the workflow on the canvas, and each change can be undone. It has no tools, runs nothing, and never picks a model or grants a script permissions.", example: "What went wrong, and what should I do next?\nWhich runs failed today?\nIn the designer: add a step that collects each person's metrics, then one that writes the review from them." },
   "gate-output": { text: [
       "A gate's output is your answer, and its shape is fixed by the gate's kind.",
       "The next step is given it automatically.",
@@ -68,7 +68,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
       "Which servers this step may use, from the CLI that runs it.",
       "Default: every server that CLI is connected to, and the agent decides.",
       "Tick some to restrict it. Tick none to give it no servers.",
-      "chief never adds or signs in to a server — the CLI does.",
+      "Chief never adds or signs in to a server — the CLI does.",
     ].join("\n"), example: "Leave it on \"all\" for a general assistant step.\nRestrict a \"summarise Slack\" step to slack so that it cannot post to GitHub or Jira." },
   agent: { text: [
       "Use a different agent CLI for this step: another account, or a cheaper model for simple work.",
@@ -136,8 +136,8 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   "setting-path-antigravity": { text: "Where the Antigravity program is installed: its command is `agy`. Leave it empty when `agy` can be started by name from a terminal.", example: "/opt/homebrew/bin/agy" },
   "setting-path-opencode": { text: "Where the OpenCode program is installed. Leave it empty when `opencode` can be started by name from a terminal.", example: "/opt/homebrew/bin/opencode" },
   "setting-path-hermes": { text: "Where the Hermes Agent program is installed. Leave it empty when `hermes` can be started by name from a terminal.", example: "/opt/homebrew/bin/hermes" },
-  "setting-path-pin": { text: "A path left empty is looked up on PATH every time a step runs, so you never have to fill these in: an upgrade that moves the program keeps working. This switch writes the path that was found into the fields, for a machine where chief is started with a PATH that does not have the CLIs (a launch item, another user's terminal). Turning it off clears the paths it filled and leaves a path you typed yourself alone.", use: "You start chief from the login item, and doctor says every CLI is missing although they are installed: pin the paths once and they are found from then on.", example: "/opt/homebrew/bin/codex" },
+  "setting-path-pin": { text: "A path left empty is looked up on PATH every time a step runs, so you never have to fill these in: an upgrade that moves the program keeps working. This switch writes the path that was found into the fields, for a machine where Chief is started with a PATH that does not have the CLIs (a launch item, another user's terminal). Turning it off clears the paths it filled and leaves a path you typed yourself alone.", use: "You start Chief from the login item, and doctor says every CLI is missing although they are installed: pin the paths once and they are found from then on.", example: "/opt/homebrew/bin/codex" },
   "setting-warn-usd": { text: "The warning level, in US dollars per run, for workflows that set no budget of their own. Leave empty for none.", example: "2" },
   "setting-max-usd": { text: "The spending limit, in US dollars per run, for workflows that set no budget of their own. At the limit a run stops and asks you. Leave empty for none.", example: "5" },
-  "setting-workspace-dir": { text: "Where workflows that have no working directory of their own get their folder: one subfolder per workflow, created the first time it runs. Leave it empty for the default, .chief/workspace in chief's source folder.", example: "~/code/flows  →  ~/code/flows/daily-slack" },
+  "setting-workspace-dir": { text: "Where workflows that have no working directory of their own get their folder: one subfolder per workflow, created the first time it runs. Leave it empty for the default, ~/.chief/workspace.", example: "~/code/flows  →  ~/code/flows/daily-slack" },
 };

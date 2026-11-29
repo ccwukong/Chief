@@ -1,12 +1,42 @@
 # Changelog
 
-Every version that ships, newest first, with what changed for the person using chief. Internal work (a
+Every version that ships, newest first, with what changed for the person using Chief. Internal work (a
 refactor, a test) is listed only when it changes what the app does or what a run records.
 
 The version is in `packages/desktop/package.json`; the app's About panel reads it from there, and the
 landing page and the release notes take it from the same place.
 
 ## [Unreleased]
+
+## [0.4.5] — 2026-11-29
+
+0.4.4 was withdrawn the day it shipped; everything in it is here.
+
+### Added
+
+- **Workflow templates.** Ready-made workflows now live in a public repository,
+  [chief-workflow-templates](https://github.com/ccwukong/chief-workflow-templates), sorted into
+  Productivity, Engineering, Education, Lifestyle and Research. Anyone can submit one through a pull
+  request, which a maintainer reviews. Templates are made by the community: read one before you run
+  it; using it is your own responsibility.
+- **Import a workflow from a link.** The designer's Import dialog takes a link to a workflow file
+  (paste a template's link and press **Fetch**) as well as a file from your computer or pasted text,
+  and the CLI does the same: `chief workflow import <link>`. A GitHub page link to a file works too.
+  The workflow is shown on the canvas before anything is saved.
+- **The Runs list names each run's input data set.** A new **Input data** column shows the set a run
+  was started from, as it was named then, so renaming or deleting the set later does not change it.
+  A run started without a set shows a dash.
+
+### Changed
+
+- **The product is written "Chief".** The app, Chief bot, the macOS menu bar and the documentation
+  use the capitalised name. The command is still `chief`, and file names and folders are unchanged.
+
+### Fixed
+
+- **The run panel's buttons work in the macOS app.** The ↑/↓ arrows, *Open full page* and × at the
+  top of the run panel did nothing when clicked, because the window's title-bar drag area sat under
+  them. Side panels, dialogs and their backgrounds now take clicks wherever they cover it.
 
 ## [0.4.3] — 2026-11-27
 

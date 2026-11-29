@@ -180,7 +180,7 @@ test("E9.9-3 starting a second server on a port that is taken explains what to d
   try {
     const second = chief.run(["serve", "--port", String(first.port)]);
     expect(second.code).toBe(1);
-    expect(second.stderr.trim()).toBe(`chief: port ${first.port} is already in use by another chief server. Stop that process first (Ctrl+C in its terminal, or find it with: lsof -nP -iTCP:${first.port} -sTCP:LISTEN), or start this one on another port: chief serve --port ${first.port + 1}`);
+    expect(second.stderr.trim()).toBe(`chief: port ${first.port} is already in use by another Chief server. Stop that process first (Ctrl+C in its terminal, or find it with: lsof -nP -iTCP:${first.port} -sTCP:LISTEN), or start this one on another port: chief serve --port ${first.port + 1}`);
     expect(second.stderr).not.toContain("    at ");
     // The first server is unaffected.
     expect((await first.api("GET", "/api/meta")).status).toBe(200);

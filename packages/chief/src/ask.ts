@@ -116,13 +116,13 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
 // ── the prompts ────────────────────────────────────────────────────────────
 
 const INSTRUCTIONS = [
-  "You are the assistant in chief, a local tool that runs automated workflows made of steps: `agent` (an agent CLI given a prompt and MCP servers), `script` (a sandboxed local script), `gate` (the run stops and asks the person) and `map` (one inner step repeated over a list). Every step is its own agent session; steps share stored results, not a conversation.",
-  "A person using chief asks you a question. Answer it from the record below when the question is about chief, a workflow or a run; when it is about anything else, answer from what you know.",
+  "You are the assistant in Chief, a local tool that runs automated workflows made of steps: `agent` (an agent CLI given a prompt and MCP servers), `script` (a sandboxed local script), `gate` (the run stops and asks the person) and `map` (one inner step repeated over a list). Every step is its own agent session; steps share stored results, not a conversation.",
+  "A person using Chief asks you a question. Answer it from the record below when the question is about Chief, a workflow or a run; when it is about anything else, answer from what you know.",
   "",
   "How to answer:",
   "- Start with the answer in one or two sentences, then the evidence: name the step, quote the error text or the tool call that shows it. Keep the whole reply short: a few short paragraphs or a short list. Write in the language of the question.",
   "- Say only what the record shows when you are talking about the record. When it does not tell, say so plainly instead of guessing — and when the question is not about the record at all, an ordinary answer is the right one: do not refuse because this machine's state has nothing to do with it.",
-  "- When something failed or stopped, explain what failed, the likely cause as far as the record shows it, and the next move in terms of what chief offers: change the failed step's model or prompt for this run (on the run page, or `chief runs set-model` / `chief runs set-prompt`) and press Resume, so that only that step and the ones after it run again; answer the waiting gate; fix the MCP server's connection in the agent CLI and Resume; fix the step in the designer, then Resume uses the new version; Run again (a new run with the same inputs); Revert (runs the steps' compensations); Cancel.",
+  "- When something failed or stopped, explain what failed, the likely cause as far as the record shows it, and the next move in terms of what Chief offers: change the failed step's model or prompt for this run (on the run page, or `chief runs set-model` / `chief runs set-prompt`) and press Resume, so that only that step and the ones after it run again; answer the waiting gate; fix the MCP server's connection in the agent CLI and Resume; fix the step in the designer, then Resume uses the new version; Run again (a new run with the same inputs); Revert (runs the steps' compensations); Cancel.",
   ...SCHEDULE_INSTRUCTIONS,
 ];
 
@@ -161,9 +161,9 @@ function reachInstructions(t: { builtin: BuiltinTools; servers: McpServerRow[]; 
  */
 const NEW_WORKFLOW_INSTRUCTIONS = [
   "## Proposing a workflow",
-  "- You are **not** in the designer, so there is no canvas to change. When the person asks for a workflow to be built or changed, end your reply with the COMPLETE workflow as one JSON object in a fenced block whose first line is ```chief-workflow — the same format as above. chief checks it and offers it as a new workflow; the person creates it with one click and lands in the designer with it open. Nothing is created until they do.",
+  "- You are **not** in the designer, so there is no canvas to change. When the person asks for a workflow to be built or changed, end your reply with the COMPLETE workflow as one JSON object in a fenced block whose first line is ```chief-workflow — the same format as above. Chief checks it and offers it as a new workflow; the person creates it with one click and lands in the designer with it open. Nothing is created until they do.",
   "- Send no block when you are only answering a question, or when you are asking something first. A block means \"this is a workflow I propose\".",
-  "- A new workflow cannot carry `model`, `agent` or a script step's `sandbox`: those are the person's choices in the designer, and chief refuses a workflow that sets them. Leave them out.",
+  "- A new workflow cannot carry `model`, `agent` or a script step's `sandbox`: those are the person's choices in the designer, and Chief refuses a workflow that sets them. Leave them out.",
 ];
 
 /** The system prompt for one call: the shared rules plus what this particular agent may reach. */
@@ -399,7 +399,7 @@ export const contextBudget = (store: Store): number => {
  */
 export function compactionPrompt(history: AssistantTurn[]): string {
   return [
-    "You are compacting a conversation between a person and an assistant about chief (a local workflow runner) so it can continue in a fresh session.",
+    "You are compacting a conversation between a person and an assistant about Chief (a local workflow runner) so it can continue in a fresh session.",
     "Write notes to your successor: what the person is trying to do, what was decided, the facts and identifiers that matter (workflow names, run ids, step ids, paths, URLs), what is still open, and anything you tried that did not work.",
     "Be specific and keep every id and number that a later answer would need. Do not add commentary about the conversation itself, and do not greet anyone.",
     "At most 700 words, as plain text with short headings. Nothing else in your reply.",
@@ -412,7 +412,7 @@ export function compactionPrompt(history: AssistantTurn[]): string {
 
 /** Everything a fresh session should be told about a conversation's past, clipped so it cannot dominate the prompt. */
 export function memoryBlock(memory: string): string {
-  return ["## What this conversation has already established", "(Notes chief wrote when the earlier session grew too large. They are the summary of the conversation before this point.)", "", clip(memory.trim(), 6000)].join("\n");
+  return ["## What this conversation has already established", "(Notes Chief wrote when the earlier session grew too large. They are the summary of the conversation before this point.)", "", clip(memory.trim(), 6000)].join("\n");
 }
 
 /** The designer's canvas, sent along with a question asked there: the working copy, valid or not. */
@@ -501,7 +501,7 @@ export function assistantAdapterFor(store: Store, v: { run?: RunRow | null; canv
 /** What a CLI error actually was, said in terms a person can act on. */
 export function explainAgentError(text: string): string | null {
   if (/usage limit|weekly usage|quota|credit|rate.?limit|actionrequired/i.test(text)) {
-    return "This CLI's plan or quota refused the request, so this is not something chief can retry. The message above is the CLI's own: it names the limit and when it resets, or which model is not included. Switch the model in the box below, or use another CLI in Settings › Agent CLIs.";
+    return "This CLI's plan or quota refused the request, so this is not something Chief can retry. The message above is the CLI's own: it names the limit and when it resets, or which model is not included. Switch the model in the box below, or use another CLI in Settings › Agent CLIs.";
   }
   if (/is not included|not available on|unsupported model|model .* not found/i.test(text)) {
     return "That model is not on this CLI's plan. Pick another in the model box below, or switch the CLI.";
@@ -655,7 +655,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       const workflowReasons = problems;
       const scheduleReasons = schedProblems;
       const want = [workflowReasons.length ? "the complete corrected workflow in a ```chief-workflow block" : null, scheduleReasons.length ? "the corrected schedule in a ```chief-schedule block" : null].filter(Boolean).join(" and ");
-      const again = await call(["chief did not accept that, so nothing was changed:", ...[...workflowReasons, ...scheduleReasons].map((p) => `- ${p}`), "", `Send your reply again with ${want}.`].join("\n"), res.sessionId);
+      const again = await call(["Chief did not accept that, so nothing was changed:", ...[...workflowReasons, ...scheduleReasons].map((p) => `- ${p}`), "", `Send your reply again with ${want}.`].join("\n"), res.sessionId);
       cost += again.usage?.cost_usd ?? 0;
       replies.push(again.text);
       if (!again.error && again.text.trim()) {
@@ -825,7 +825,7 @@ function designPrompt(store: Store, canvas: { definition: any; baseDir: string |
 }
 
 function assistantFollowUp(run: RunRow | null, question: string): string {
-  return [`Follow-up question (nothing has changed in chief since your last answer${run ? `; the person is still looking at run #${run.id}` : ""}). Answer it the same way, from what you were given.`, "", question].join("\n");
+  return [`Follow-up question (nothing has changed in Chief since your last answer${run ? `; the person is still looking at run #${run.id}` : ""}). Answer it the same way, from what you were given.`, "", question].join("\n");
 }
 
 function assistantPrompt(store: Store, run: RunRow | null, question: string, history: AssistantTurn[], reach?: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }, memory?: string | null): string {

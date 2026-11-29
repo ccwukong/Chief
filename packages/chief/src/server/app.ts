@@ -7,7 +7,7 @@ import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
-import { addInputSet, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
+import { addInputSet, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
 import { defaultWorkspace } from "../paths.ts";
 import { runProcess } from "../util/proc.ts";
@@ -21,7 +21,7 @@ import { describeInputs, mergeInputs, unansweredInputs, unansweredInputsMessage 
 import { describeCron, minuteKey, nextRun } from "../util/cron.ts";
 
 /** See /api/meta. Keep in step with REQUIRED_API in packages/web/src/app.tsx. */
-export const API_LEVEL = 18;
+export const API_LEVEL = 19;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -117,6 +117,8 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     // Raised whenever the web UI starts to rely on something new in this API. The page compares it
     // with the level it was built for and tells the user to restart an older server.
     api: API_LEVEL,
+    /** Where the predefined workflow templates are: the designer's Import links to it (15.133). */
+    templates_repo: TEMPLATES_REPO,
     // The agent CLIs a person can pick: one turned off in Settings (Providers) is not offered here,
     // so no picker can hand a step a CLI the person has said not to use (task 15.14).
     adapters: enabledProviders(store),
@@ -222,7 +224,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     // metacharacters. Every CLI accepts this shape, and it cannot be read as a flag.
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) throw new EngineError("a server name may use letters, digits, dots, dashes and underscores, and must not start with a dash");
     if (!adapter.mcpWrite) {
-      return c.json({ error: `${adapter.name} has no command for this: its MCP configuration is a file, and chief does not write it` }, 409);
+      return c.json({ error: `${adapter.name} has no command for this: its MCP configuration is a file, and Chief does not write it` }, 409);
     }
     const req: McpWriteRequest = {
       action, name,
@@ -318,6 +320,16 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     let raw: unknown;
     try { raw = parseText(b.yaml); } catch (e: any) { throw new EngineError(`cannot parse: ${e.message}`); }
     return c.json(save(raw, b), 201);
+  });
+  /**
+   * The text of a workflow file behind a link — a template from the templates repository, usually (15.133). Only fetched:
+   * the designer puts it on the canvas, where it is read before anything is saved.
+   */
+  app.post("/api/workflows/fetch", async (c) => {
+    const b = await body(c);
+    if (typeof b.url !== "string" || !b.url.trim()) throw new EngineError("`url` is required");
+    const { text, url } = await fetchWorkflowText(b.url);
+    return c.json({ yaml: text, url });
   });
   app.get("/api/workflows/:name", (c) => {
     const wf = wfOr404(c.req.param("name"));

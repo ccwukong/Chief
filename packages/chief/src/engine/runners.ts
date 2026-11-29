@@ -105,7 +105,7 @@ function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
   const limit = ctx.store.getSetting<number>("output-size-limit", 20_000);
   if (text.length <= limit) return text;
   event(ctx, "output_truncated", { ref, chars: text.length, node_id: nr.node_id }, nr.id);
-  return text.slice(0, limit) + `\n…[truncated by chief: ${text.length - limit} more characters]`;
+  return text.slice(0, limit) + `\n…[truncated by Chief: ${text.length - limit} more characters]`;
 }
 
 /**
@@ -123,7 +123,7 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any): string
     let text = JSON.stringify(value, null, 2);
     if (text.length > limit) {
       event(ctx, "output_truncated", { ref: title, chars: text.length, node_id: nr.node_id }, nr.id);
-      text = text.slice(0, limit) + `\n…[truncated by chief: ${text.length - limit} more characters]`;
+      text = text.slice(0, limit) + `\n…[truncated by Chief: ${text.length - limit} more characters]`;
     }
     parts.push(`### ${title}\n\`\`\`json\n${text}\n\`\`\``);
   };

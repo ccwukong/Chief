@@ -543,6 +543,16 @@ button[aria-busy="true"] { cursor: progress; opacity: 1; }
 :root[data-platform="desktop-mac"] [data-testid="sidenav"] > div:first-child :is(button, a) {
   -webkit-app-region: no-drag;
 }
+/*
+ * Anything drawn over the header must opt out of the drag region (15.131). Electron works the region out
+ * from the DOM, not from what is painted on top, so a right side-panel, a dialog or a backdrop covering
+ * the header strip had its top ~48 px turned into window chrome: the run panel's ↑/↓ buttons, its "Open
+ * full page" and × were dead to the mouse. These are later in the DOM than the header, so their no-drag
+ * is subtracted from it.
+ */
+:root[data-platform="desktop-mac"] :is(.fixed, [role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]) {
+  -webkit-app-region: no-drag;
+}
 @media (min-width: 768px) {
   :root[data-platform="desktop-mac"] [data-testid="sidenav"] {
     padding-top: 2.25rem;

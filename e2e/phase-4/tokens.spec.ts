@@ -154,7 +154,7 @@ edges: [a -> b]
   expect(d.run.status).toBe("completed");
   const prompt = chief.calls()[1].prompt;
   expect(prompt).toContain("small=tiny");
-  expect(prompt).toContain("[truncated by chief: 9700 more characters]");
+  expect(prompt).toContain("[truncated by Chief: 9700 more characters]");
   expect(prompt.indexOf(" END")).toBeLessThan(600);
   const ev = events(chief).filter((e: any) => e.type === "output_truncated");
   expect(ev).toHaveLength(1);

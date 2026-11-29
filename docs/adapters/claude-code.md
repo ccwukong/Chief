@@ -14,17 +14,17 @@ claude -p --output-format stream-json --verbose \
   [--strict-mcp-config --mcp-config '<json>']
 ```
 
-- **Prompt goes on stdin.** With no stdin, the CLI waits 3 s and warns, so chief always pipes the prompt.
+- **Prompt goes on stdin.** With no stdin, the CLI waits 3 s and warns, so Chief always pipes the prompt.
 - `--verbose` is required for `stream-json` in print mode.
 - `--permission-prompts none`: anything that would prompt is denied automatically. Denied calls are
   listed in the result's `permission_denials`.
 - `--disable-slash-commands` keeps skills out of the session.
 - Sessions are stored per working directory, so a resume must use the same `cwd` as the first call.
-  chief stores the node's `cwd` on the node run.
+  Chief stores the node's `cwd` on the node run.
 
 ## Output stream
 
-One JSON object per line. The ones chief reads:
+One JSON object per line. The ones Chief reads:
 
 | `type` / `subtype` | Used for |
 |---|---|
@@ -50,7 +50,7 @@ for the first call and $0.001–0.002 for later ones.
 | Interrupted with SIGINT | 0 | `subtype: error_during_execution`, `is_error: true` |
 | Crash / bad flags | non-zero | none |
 
-chief therefore never relies on the exit code alone: no `result` line, or `is_error: true`, is an
+Chief therefore never relies on the exit code alone: no `result` line, or `is_error: true`, is an
 infrastructure failure (retried once, and never if the node already reported side effects).
 
 ## Resume
@@ -64,18 +64,18 @@ infrastructure failure (retried once, and never if the node already reported sid
 ## Pause
 
 SIGINT to the process group. Observed: the CLI wrote the `result` line within about a second and
-exited 0. chief escalates to SIGKILL after 5 s if the process is still alive.
+exited 0. Chief escalates to SIGKILL after 5 s if the process is still alive.
 
 ## MCP scoping
 
-chief never connects to MCP servers. It tells Claude Code which ones a node may use.
+Chief never connects to MCP servers. It tells Claude Code which ones a node may use.
 
 There are two kinds of server on this machine, and they need different handling:
 
 | Kind | Example | How it is scoped |
 |---|---|---|
-| **Connector** (managed by the claude.ai account) | `claude.ai Slack` | Cannot be passed via `--mcp-config`. chief allows the node's servers with `--allowedTools mcp__<prefix>` and removes every other known server with `--disallowedTools mcp__<prefix>` |
-| **File-configured** (`~/.claude.json`, `.mcp.json`) | a local stdio server | When a node uses only these, chief generates a per-run `--mcp-config` and adds `--strict-mcp-config`, so no other server is loaded at all |
+| **Connector** (managed by the claude.ai account) | `claude.ai Slack` | Cannot be passed via `--mcp-config`. Chief allows the node's servers with `--allowedTools mcp__<prefix>` and removes every other known server with `--disallowedTools mcp__<prefix>` |
+| **File-configured** (`~/.claude.json`, `.mcp.json`) | a local stdio server | When a node uses only these, Chief generates a per-run `--mcp-config` and adds `--strict-mcp-config`, so no other server is loaded at all |
 
 - Tool names are `mcp__<prefix>__<tool>`, where the prefix is the server name with every character
   outside `[A-Za-z0-9_-]` replaced by `_` (`claude.ai Slack` → `mcp__claude_ai_Slack`).
@@ -84,7 +84,7 @@ There are two kinds of server on this machine, and they need different handling:
   same session was denied and reported in `permission_denials`; servers named in
   `--disallowedTools` did not appear in the tool list.
 - Connectors start as `pending` in headless mode and their tools are loaded on demand through the
-  built-in `ToolSearch` tool, so chief always keeps `ToolSearch` available.
+  built-in `ToolSearch` tool, so Chief always keeps `ToolSearch` available.
 - Because of that, the model does not see a connector's tools up front and sometimes answered
   "no Slack tools are available" without trying. The adapter therefore appends a short note to the
   prompt naming the node's servers, their tool prefix and `ToolSearch`. With the note the real-CLI
@@ -92,7 +92,7 @@ There are two kinds of server on this machine, and they need different handling:
 
 ### Where the server list comes from
 
-chief has no MCP configuration. Before every run it asks Claude Code which servers it has and
+Chief has no MCP configuration. Before every run it asks Claude Code which servers it has and
 whether each is connected. Three sources, in this order:
 
 1. **The control protocol (`mcp_status`).** A session started with
@@ -100,23 +100,23 @@ whether each is connected. Three sources, in this order:
    `control_request` lines on stdin without any prompt or model call. The request
    `{"subtype": "mcp_status"}` returns `mcpServers: [{ name, status, scope, config, tools… }]`.
    Servers connect in the background after the session starts, so the first answers can be empty
-   or `pending`. chief repeats the request every 0.5 s until nothing is pending and the list has
+   or `pending`. Chief repeats the request every 0.5 s until nothing is pending and the list has
    stopped changing (measured on 2026-11-10 with 51 connectors: settled after about 4 s as 9
    `connected`, 42 `needs-auth`; five runs in a row gave the same result). It gives up after 12 s.
    The same protocol's `initialize` request returns the account's model list (0.2 s).
 2. **The `init` line of a throw-away session**, if the control request is not supported. It carries
    `mcp_servers: [{ name, status }]`, but it is a snapshot taken at start-up: in about one run out
-   of three it listed **no servers at all**, because they had not loaded yet. chief first used
+   of three it listed **no servers at all**, because they had not loaded yet. Chief first used
    this as its only source, which made the designer show an empty server list. An empty answer
    from this source is therefore never believed.
 3. **`claude mcp list`**, last. It health-checks every server, so it is slow and variable: 15 s
-   once, 12 min 51 s later the same day. chief allows it 20 minutes.
+   once, 12 min 51 s later the same day. Chief allows it 20 minutes.
 
 An answer with no servers is not remembered: it is asked again the next time.
 
 A node's server names are resolved against that list. `needs-auth` and `failed` stop the run
 before any agent call, with that reason. If a server fails later, the agent is instructed to
-finish with `{"status": "mcp_unavailable", "server", "error"}` and chief fails the node with that
+finish with `{"status": "mcp_unavailable", "server", "error"}` and Chief fails the node with that
 error; this only applies to the node's own servers.
 
 ## Built-in tools
@@ -125,7 +125,7 @@ error; this only applies to the node's own servers.
 MCP server from the session (`mcp_servers: []` in the init line), so a node could never reach its
 connectors. This was found by the real-CLI e2e case E2.2-5, not by the first spike.
 
-chief hides built-in tools with `--disallowedTools` instead. The node's `tools` field maps to:
+Chief hides built-in tools with `--disallowedTools` instead. The node's `tools` field maps to:
 
 | `tools:` | Hidden | Allowed without prompting |
 |---|---|---|
@@ -150,8 +150,8 @@ unavailable to the model while the allowed Slack connector still worked.
 
 ## Not used, on purpose
 
-- `--json-schema`: exists, but chief validates output itself so the same contract works for every adapter.
-- `--max-budget-usd`: chief enforces budgets across nodes at the run level.
+- `--json-schema`: exists, but Chief validates output itself so the same contract works for every adapter.
+- `--max-budget-usd`: Chief enforces budgets across nodes at the run level.
 - `--bare`: would skip the keychain, which is where the login lives.
 
 ## Not verified

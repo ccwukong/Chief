@@ -100,7 +100,7 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
     let other = "";
     try {
       const meta = await (await fetch(`http://127.0.0.1:${port}/api/meta`, { signal: AbortSignal.timeout(1500) })).json();
-      if (meta?.adapters) other = " by another chief server";
+      if (meta?.adapters) other = " by another Chief server";
     } catch { /* not a chief server, or not answering */ }
     throw new EngineError(`port ${port} is already in use${other}. Stop that process first (Ctrl+C in its terminal, or find it with: lsof -nP -iTCP:${port} -sTCP:LISTEN), or start this one on another port: chief serve --port ${port + 1}`);
   }
@@ -109,7 +109,7 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
   // CHIEF_SCHEDULER_NOW pins the scheduler's clock (tests only).
   const pinned = process.env.CHIEF_SCHEDULER_NOW ? new Date(process.env.CHIEF_SCHEDULER_NOW) : null;
   startScheduler(store, launch, pinned ? () => pinned : undefined);
-  console.log(`chief is serving on http://127.0.0.1:${actualPort}${assets ? "" : "  (web UI not built: API only)"}`);
+  console.log(`Chief is serving on http://127.0.0.1:${actualPort}${assets ? "" : "  (web UI not built: API only)"}`);
   // Node ends a process on SIGTERM/SIGINT without running its `exit` handlers, and the exit handler in
   // util/proc.ts is what kills the agent CLIs this server started (they run in their own process
   // groups). Leaving through process.exit keeps them from outliving the server; the runs they were

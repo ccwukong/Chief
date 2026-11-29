@@ -16,7 +16,7 @@ import { checkForUpdate, downloadDmg, type Release } from "./update.ts";
 const root = chiefRoot();
 // Electron's profile (cache, cookies, its own preferences) goes under ~/.chief too, not Application Support.
 app.setPath("userData", profileDir(root));
-app.setName("chief");
+app.setName("Chief");
 const log = new Log(logFile(root));
 const WINDOW_KEY = "desktop.window";
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000];
@@ -80,7 +80,7 @@ function visible(b: Rectangle): boolean {
 }
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 900, minWidth: 480, minHeight: 400, show: false, title: "chief", backgroundColor: nativeTheme.shouldUseDarkColors ? PAGE_DARK : PAGE_LIGHT,
+    width: 1360, height: 900, minWidth: 480, minHeight: 400, show: false, title: "Chief", backgroundColor: nativeTheme.shouldUseDarkColors ? PAGE_DARK : PAGE_LIGHT,
     // Frameless inset titlebar on macOS (task 15.130): removes the separate native titlebar strip so the app
     // surface extends to the top edge, with traffic lights centred inside the 72 px left rail.
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 10, y: 12 } } : {}),
@@ -88,7 +88,7 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   const w = win;
-  // The page's own <title> is "chief"; keep the window's title that regardless of the page.
+  // The page's own <title> is "Chief"; keep the window's title that regardless of the page.
   w.on("page-title-updated", (e) => e.preventDefault());
   let timer: NodeJS.Timeout | undefined;
   const later = () => { clearTimeout(timer); timer = setTimeout(() => void saveBounds(), 400); };
@@ -108,7 +108,7 @@ function createWindow() {
   const hideToBackground = () => {
     w.hide();
     void saveBounds();
-    log.note("window closed; chief keeps running in the background (runs and schedules continue until Quit)");
+    log.note("window closed; Chief keeps running in the background (runs and schedules continue until Quit)");
   };
   let leavingFullScreen = false;
   w.on("close", (e) => {
@@ -199,14 +199,14 @@ async function boot(): Promise<boolean> {
     return true;
   }
   sidecar = newSidecar();
-  const slow = setTimeout(() => show(statusPage({ title: "Starting chief…", message: "Starting the chief server.", busy: true })), 1500);
+  const slow = setTimeout(() => show(statusPage({ title: "Starting Chief…", message: "Starting the Chief server.", busy: true })), 1500);
   try {
     await sidecar.start();
   } catch (e) {
     clearTimeout(slow);
     const lines = e instanceof SidecarError ? e.lines : [String((e as Error)?.message ?? e)];
     log.note(`the server did not start: ${(e as Error).message}`);
-    show(statusPage({ title: "chief could not start its server", message: (e as Error).message, lines, logPath: log.file }));
+    show(statusPage({ title: "Chief could not start its server", message: (e as Error).message, lines, logPath: log.file }));
     return false;
   }
   clearTimeout(slow);
@@ -227,7 +227,7 @@ async function recoverFromLoss(lines: string[]) {
   restarting = true;
   try {
     for (const wait of BACKOFF_MS) {
-      show(statusPage({ title: "The chief server stopped", message: `Starting it again in ${wait / 1000} s. Runs that were in progress are marked interrupted and can be resumed.`, lines, logPath: log.file, busy: true }));
+      show(statusPage({ title: "The Chief server stopped", message: `Starting it again in ${wait / 1000} s. Runs that were in progress are marked interrupted and can be resumed.`, lines, logPath: log.file, busy: true }));
       await new Promise((r) => setTimeout(r, wait));
       if (quitting) return;
       sidecar = newSidecar();
@@ -241,7 +241,7 @@ async function recoverFromLoss(lines: string[]) {
         lines = e instanceof SidecarError ? e.lines : [String((e as Error)?.message ?? e)];
       }
     }
-    show(statusPage({ title: "chief could not bring its server back", message: "It stopped and did not start again after several tries.", lines, logPath: log.file }));
+    show(statusPage({ title: "Chief could not bring its server back", message: "It stopped and did not start again after several tries.", lines, logPath: log.file }));
   } finally { restarting = false; }
 }
 /** Bring the window back, from the Dock icon, a second launch or the Dock's own menu. */
@@ -249,7 +249,7 @@ function revealWindow() {
   if (!win) {
     if (!app.isReady()) return;
     createWindow();
-    show(homeUrl() || statusPage({ title: "chief", message: "Starting…", busy: true }));
+    show(homeUrl() || statusPage({ title: "Chief", message: "Starting…", busy: true }));
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -269,7 +269,7 @@ async function confirmAndQuit(): Promise<void> {
       const { response } = await dialog.showMessageBox({
         type: "warning",
         message: `${running} run${running === 1 ? " is" : "s are"} in progress.`,
-        detail: "Quitting stops the chief server and interrupts " + (running === 1 ? "that run" : "those runs") + ". They can be resumed next time; schedules stop until chief runs again.",
+        detail: "Quitting stops the Chief server and interrupts " + (running === 1 ? "that run" : "those runs") + ". They can be resumed next time; schedules stop until Chief runs again.",
         buttons: ["Quit Anyway", "Keep Running"],
         defaultId: 1,
         cancelId: 1,
@@ -331,7 +331,7 @@ async function restartServer() {
   }
   restarting = true;
   try {
-    show(statusPage({ title: "Restarting the chief server…", message: "Stopping the server and starting it again.", busy: true }));
+    show(statusPage({ title: "Restarting the Chief server…", message: "Stopping the server and starting it again.", busy: true }));
     await sidecar?.stop();
   } finally { restarting = false; }
   await boot();
@@ -340,7 +340,7 @@ async function restartServer() {
 /** What a bug report needs: the versions, where the state is, and which page the window shows. */
 function diagnostics(): string {
   return [
-    `chief ${app.getVersion()}`,
+    `Chief ${app.getVersion()}`,
     `Electron ${process.versions.electron}, Node ${process.versions.node}, Chromium ${process.versions.chrome}`,
     `macOS ${process.getSystemVersion()}`,
     `state ${root}`,
@@ -356,13 +356,13 @@ function buildMenu() {
   // `LICENSE` (`Contents/Resources/server/LICENSE`), which is where Apache-2.0 §4 asks for it. A name in
   // a menu adds nothing a licence file does not already say, and the licence is the copy that travels.
   app.setAboutPanelOptions({
-    applicationName: "chief",
+    applicationName: "Chief",
     applicationVersion: version,
     credits: "A local-first workflow orchestrator for agent CLIs. Apache-2.0.",
   });
   const template: MenuItemConstructorOptions[] = [
     {
-      label: "chief",
+      label: "Chief",
       submenu: [
         { role: "about" },
         { type: "separator" },
@@ -418,9 +418,9 @@ function buildMenu() {
   // No window open? The Dock icon is how chief is found and quit (right-click it), which is the whole
   // point of keeping the app running in the background.
   app.dock?.setMenu(Menu.buildFromTemplate([
-    { label: "Open chief", click: () => revealWindow() },
+    { label: "Open Chief", click: () => revealWindow() },
     { type: "separator" },
-    { role: "quit", label: "Quit chief" },
+    { role: "quit", label: "Quit Chief" },
   ]));
 }
 /**
@@ -440,14 +440,14 @@ async function checkForUpdates(opts: { manual?: boolean } = {}): Promise<void> {
   try {
     const release = await checkForUpdate(current, { url: process.env.CHIEF_UPDATE_URL || undefined });
     if (!release) {
-      if (opts.manual) await dialog.showMessageBox({ type: "info", message: `chief ${current} is the newest version.`, detail: "You are up to date.", buttons: ["OK"] });
+      if (opts.manual) await dialog.showMessageBox({ type: "info", message: `Chief ${current} is the newest version.`, detail: "You are up to date.", buttons: ["OK"] });
       return;
     }
-    log.note(`chief ${release.version} is available (this is ${current})`);
+    log.note(`Chief ${release.version} is available (this is ${current})`);
     const { response } = await dialog.showMessageBox({
       type: "info",
-      message: `chief ${release.version} is available.`,
-      detail: `You have ${current}. chief will download the installer and open it: drag chief onto Applications, replacing the old copy. Your workflows, runs and settings stay in ~/.chief and are not touched.`,
+      message: `Chief ${release.version} is available.`,
+      detail: `You have ${current}. Chief will download the installer and open it: drag Chief onto Applications, replacing the old copy. Your workflows, runs and settings stay in ~/.chief and are not touched.`,
       buttons: ["Download and Open", "Later"],
       defaultId: 0,
       cancelId: 1,
@@ -471,10 +471,10 @@ async function offerDownload(release: Release): Promise<void> {
     const err = await shell.openPath(file.path);
     if (err) throw new Error(err);
   } catch (e: any) {
-    log.note(`could not download chief ${release.version}: ${e?.message ?? e}`);
+    log.note(`could not download Chief ${release.version}: ${e?.message ?? e}`);
     await dialog.showMessageBox({
       type: "warning",
-      message: `Could not download chief ${release.version}.`,
+      message: `Could not download Chief ${release.version}.`,
       detail: `${e?.message ?? e}\n\nThe release page opens instead, where the installer can be downloaded by hand.`,
       buttons: ["Open Release Page", "OK"],
       defaultId: 0,
@@ -498,7 +498,7 @@ async function offerDownload(release: Release): Promise<void> {
 // ── lifecycle ──
 if (!app.requestSingleInstanceLock()) {
   // Two windows would be two servers and two schedulers over one database.
-  log.note("another chief window is already open; leaving it to that one");
+  log.note("another Chief window is already open; leaving it to that one");
   app.exit(0);
 } else {
   app.on("second-instance", () => {
@@ -515,11 +515,11 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => { /* macOS keeps the app running; nothing to do */ });
   app.on("activate", () => {
     if (!app.isReady()) return;
-    if (!win) { createWindow(); show(homeUrl() || statusPage({ title: "chief", message: "Starting…", busy: true })); return; }
+    if (!win) { createWindow(); show(homeUrl() || statusPage({ title: "Chief", message: "Starting…", busy: true })); return; }
     revealWindow();
   });
   void app.whenReady().then(async () => {
-    log.note(`chief ${app.getVersion()} starting (Electron ${process.versions.electron}, Node ${process.versions.node}); state in ${root}`);
+    log.note(`Chief ${app.getVersion()} starting (Electron ${process.versions.electron}, Node ${process.versions.node}); state in ${root}`);
     buildMenu();
     watchDownloads();
     watchThemeChanges();

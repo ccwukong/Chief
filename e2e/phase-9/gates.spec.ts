@@ -220,7 +220,7 @@ edges: [a -> b]
   chief.run(["run", "big-ctx"]);
   const b = promptOf(chief, "B next");
   expect(b).toContain('### Result of step "a"');
-  expect(b).toMatch(/…\[truncated by chief: \d+ more characters\]/);
+  expect(b).toMatch(/…\[truncated by Chief: \d+ more characters\]/);
   expect(b.length).toBeLessThan(4000);
   const ev = chief.run(["runs", "tail", "1", "--json"]).stdout.trim().split("\n").map((l) => JSON.parse(l)).filter((e: any) => e.type === "output_truncated");
   expect(ev).toHaveLength(1);

@@ -5,14 +5,14 @@ import "./node-warnings.ts";
 import { writeFileSync } from "node:fs";
 import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "./engine/engine.ts";
 import { defaultWorkspace, expandDir } from "./paths.ts";
-import { addSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, listModels, refreshMcp, runDetail, validateFull } from "./ops.ts";
+import { addSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull } from "./ops.ts";
 import { askAboutRun } from "./ask.ts";
 import { Store } from "./store/store.ts";
 import { TERMINAL_RUN, type RunRow, type Usage } from "./store/types.ts";
 import { parseText, toYaml, validateWorkflow } from "./workflow/load.ts";
 import { setInputPath } from "./workflow/inputs.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const HELP = `chief — local workflow orchestrator for agent CLIs
@@ -21,7 +21,7 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
 
   doctor                                  check CLIs, database and sandbox
   mcp list [--workflow <name>] [--cached]  the MCP servers your agent CLI has right now, in this folder or the workflow's (chief configures none)
-  workflow import <file> [--approve-sandbox] | export <name> [--format yaml|json] [-o file]
+  workflow import <file|https-link> [--approve-sandbox] | export <name> [--format yaml|json] [-o file]
            validate <file|name> | list | approve <name> | rm <name>
            clone <name> [<new-name>]      copy a workflow (not its runs, schedules or approvals)
            archive <name> | unarchive <name>   take it out of every list, keep its runs; rm needs no runs
@@ -153,7 +153,7 @@ async function main(): Promise<number> {
     case "doctor": {
       const d = await doctor(store);
       emit(d, () => [
-        `chief home   ${d.home}`,
+        `Chief home   ${d.home}`,
         `database     ${d.db.path}  (ok, ${d.db.migrations} migration${d.db.migrations === 1 ? "" : "s"}, latest ${d.db.latest})`,
         `schemas      ${Object.entries(d.db.schemas).map(([s, t]) => `${s} (${(t as any[]).length})`).join(", ")}  — one SQLite file, one schema per feature`,
         `sandbox      ${d.sandbox.available ? `ok (${d.sandbox.backend})` : `unavailable: ${d.sandbox.reason}`}  → script nodes ${d.sandbox.script_nodes}`,
@@ -181,7 +181,7 @@ async function main(): Promise<number> {
             ? table([["NAME", "ADAPTER", "STATUS", "NAME IN THE CLI"], ...rows.map((s) => [s.name, s.adapter, s.config?.status ?? "", s.config?.cli_name ?? ""])])
             : "The agent CLIs report no MCP servers here.");
           for (const [a, r] of Object.entries(refreshed ?? {})) if (r.error && r.error !== "CLI not installed") lines.push(`${a}: ${r.error}`);
-          lines.push("", "These are the servers your agent CLI has. chief does not configure MCP servers: add, remove or sign in to them in the CLI (for Claude Code: `claude mcp` or the claude.ai connector settings).");
+          lines.push("", "These are the servers your agent CLI has. Chief does not configure MCP servers: add, remove or sign in to them in the CLI (for Claude Code: `claude mcp` or the claude.ai connector settings).");
           return lines.join("\n");
         });
         return 0;
@@ -191,7 +191,11 @@ async function main(): Promise<number> {
 
     case "workflow": {
       if (sub === "import") {
-        const r = importFile(store, need(rest[0], "file"), { approve: !!args.flags["approve-sandbox"] });
+        // A link (a template's file, 15.133) or a path on disk. A link's workflow gets a folder in the workspace, as in the app.
+        const source = need(rest[0], "file or link");
+        const approve = !!args.flags["approve-sandbox"];
+        const ws = () => expandDir(store.getSetting<string | null>("workspace-dir", null) || defaultWorkspace(), process.cwd());
+        const r = isUrl(source) ? await importUrl(store, source, (name) => join(ws(), name), { approve }) : importFile(store, source, { approve });
         emit({ name: r.workflow.name, version: r.workflow.version, warnings: r.warnings, approvals: r.approvals }, () => {
           const lines = [`imported ${r.workflow.name} (version ${r.workflow.version})`, ...r.warnings.map((w) => `warning: ${w}`)];
           const pending = r.approvals.filter((a) => !a.approved);
@@ -369,7 +373,7 @@ async function main(): Promise<number> {
         if (!run) throw new EngineError(`run ${id} not found`);
         const msgs = store.messages(id, { nodeId: typeof args.flags.node === "string" ? args.flags.node : undefined });
         const limit = args.flags.full ? Infinity : 4000;
-        const who: Record<string, string> = { in: "→ to worker", out: "← from worker", user: "● you", system: "· chief" };
+        const who: Record<string, string> = { in: "→ to worker", out: "← from worker", user: "● you", system: "· Chief" };
         emit(msgs, () => {
           const wf = store.getWorkflow(run.workflow_id);
           const lines = [`Replay of run ${id} (${wf?.name ?? "?"} v${run.workflow_version}, ${run.status}): ${msgs.length} recorded messages${args.flags.node ? ` for node ${args.flags.node}` : ""}`];

@@ -50,7 +50,7 @@ nodes:
     await openStep(page, `${srv.url}/#/runs/${id}`);
     // The boundary is on the page, in words, between the two parts.
     const boundary = tid(page, "node-input-appended");
-    await expect(boundary).toContainText("Appended by chief");
+    await expect(boundary).toContainText("Appended by Chief");
     const order = await page.evaluate(() => {
       const box = document.querySelector('[data-testid="node-input"]')!;
       const mark = document.querySelector('[data-testid="node-input-appended"]')!;

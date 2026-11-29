@@ -116,7 +116,7 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "reason=$reason" >> "$GITHUB_OUTPUT"
           if [ "$build" = "true" ]; then
-            echo "::notice title=Building chief ${version}::${reason}"
+            echo "::notice title=Building Chief ${version}::${reason}"
           else
             echo "::notice title=No new version::${reason}"
           fi
@@ -290,7 +290,7 @@ jobs:
             on { print }
           ' CHANGELOG.md > notes.md || true
           if ! grep -q '[^[:space:]]' notes.md; then
-            echo "chief ${VERSION}, built on $(date -u +%Y-%m-%d)." > notes.md
+            echo "Chief ${VERSION}, built on $(date -u +%Y-%m-%d)." > notes.md
           fi
           printf '\nApple silicon, unsigned: see the README for the one-time `xattr` command.\n' >> notes.md
           cat notes.md
@@ -309,7 +309,7 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
           else
             gh release create "$TAG" "dist/$asset" "dist/$asset.sha256" \
-              --title "chief ${VERSION}" --notes-file notes.md
+              --title "Chief ${VERSION}" --notes-file notes.md
           fi
           gh release view "$TAG" --json tagName,assets -q '.tagName, (.assets[].name)'
           # Old releases are kept until someone removes them on purpose. The download ledger already holds

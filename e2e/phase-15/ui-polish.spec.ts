@@ -45,7 +45,7 @@ test("E15.85-1 the bot panel's × is a glyph: no border, no fill, no shadow, and
     expect(close.text, "no word beside it").toBe("");
     expect([close.w, close.h], "a 32 × 32 target").toEqual([32, 32]);
     // The name is kept where a screen reader and a hover both find it.
-    await expect(tid(page, "assistant-close")).toHaveAttribute("aria-label", "Close chief bot");
+    await expect(tid(page, "assistant-close")).toHaveAttribute("aria-label", "Close Chief bot");
 
     // Still a real control: it closes the panel, and so does Escape.
     await tid(page, "assistant-close").click();

@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="packages/web/public/logo.svg" alt="chief logo" width="96" height="96">
+  <img src="packages/web/public/logo.svg" alt="Chief logo" width="96" height="96">
 </p>
 
-# chief
+# Chief
 
 **Automate any workflow with your own AI agents.**
 
-Stop repeating the same prompts every day. **chief** turns the AI agent subscriptions you already
+Stop repeating the same prompts every day. **Chief** turns the AI agent subscriptions you already
 pay for — **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **OpenCode**, or **Hermes** —
 into repeatable, scheduled workflows that run locally on your machine and pause at human-in-the-loop
 gates for your approval before acting. No cloud account, no extra API keys, no telemetry.
@@ -21,10 +21,10 @@ gates for your approval before acting. No cloud account, no extra API keys, no t
   &nbsp;·&nbsp; <img src="docs/logos/hermes.png" width="18" height="18" alt="Hermes"> <b>Hermes</b>
 </p>
 
-The marks above are the vendors' own, shown to say which CLIs chief drives — see
+The marks above are the vendors' own, shown to say which CLIs Chief drives — see
 [docs/logos](docs/logos/readme.md) for where each came from, and why Codex and Antigravity have none.
 
-![chief demo: describe a workflow to chief bot, run it locally, and answer the Human-in-the-Loop Gate](docs/screenshots/chief-demo.gif)
+![Chief demo: describe a workflow to Chief bot, run it locally, and answer the Human-in-the-Loop Gate](docs/screenshots/chief-demo.gif)
 
 ### What you can automate
 
@@ -36,17 +36,17 @@ workflow, run on a schedule, and paused for your say before anything leaves your
 - **Multi-agent research & specs** — Mix and match subscriptions in one pipeline: let one agent gather codebase context or docs, another draft a spec or weekly brief, and review before saving.
 - **Issue triage & bug investigation** — Pull new GitHub or Jira tickets on a schedule, inspect each one in parallel against your local repo, and queue proposed fixes for your approval.
 
-Describe the workflow to **chief bot** or draw it as a graph of steps. chief runs each step with the
+Describe the workflow to **Chief bot** or draw it as a graph of steps. Chief runs each step with the
 agent CLI you already use (Claude Code, Antigravity or OpenCode; Codex, Cursor and Hermes
 experimentally), waits at the points where you want a say, records everything that was sent and
 received, and tracks what each step cost. A step is whatever agent CLI
 you point it at: the six adapters today are coding agents plus Hermes Agent, and another adapter
 needs nothing in the engine.
 
-- **chief owns** the workflow, the run, a full record of every run, the questions to you (gates),
+- **Chief owns** the workflow, the run, a full record of every run, the questions to you (gates),
   token and cost accounting, and pause, resume and cancel.
 - **The agent CLI owns** model access, connections to other services through MCP servers (Slack,
-  GitHub, Jira, Google Drive, …) and running tools. chief has no MCP configuration of its own: it
+  GitHub, Jira, Google Drive, …) and running tools. Chief has no MCP configuration of its own: it
   uses the servers your CLI is connected to and only tells the CLI which of them a step may use.
 - **Everything is local.** One process and one SQLite file. No cloud service, no account.
 
@@ -60,11 +60,12 @@ needs nothing in the engine.
 
 - [Quick start](#quick-start)
 - [The desktop app (macOS)](#the-desktop-app-macos)
-- [chief bot](#chief-bot)
+- [Chief bot](#chief-bot)
 - [How a workflow is built](#how-a-workflow-is-built)
+- [Workflow templates](#workflow-templates)
 - [The web UI](#the-web-ui)
 - [The command line (in progress)](#the-command-line-in-progress)
-- [Where chief keeps things](#where-chief-keeps-things)
+- [Where Chief keeps things](#where-chief-keeps-things)
 - [MCP servers](#mcp-servers)
 - [Troubleshooting a run](#troubleshooting-a-run)
 - [Safety model](#safety-model)
@@ -78,7 +79,7 @@ needs nothing in the engine.
 You need:
 
 - macOS. Script steps need the macOS sandbox; on Linux and Windows they are disabled.
-- [Node](https://nodejs.org) 22.18 or newer (chief runs TypeScript directly and uses the built-in `node:sqlite`).
+- [Node](https://nodejs.org) 22.18 or newer (Chief runs TypeScript directly and uses the built-in `node:sqlite`).
 - At least one agent CLI, logged in, with the MCP servers you want to use: Claude Code 2.1.300 or
   newer (the default), Antigravity (`agy`), OpenCode, Hermes (`hermes`), Codex or Cursor
   (`cursor-agent`). Pick the
@@ -104,7 +105,7 @@ Then `chief <command>` works from any directory — `chief runs list`, `chief se
 rest of this page writes `chief` for that installed command; from a checkout without it, use
 `npm run chief <command>` instead. `npm run install:cli -- --dir ~/bin` installs it somewhere else.
 
-Open <http://127.0.0.1:8080>: on a fresh install, chief seeds a ready-to-run sample workflow
+Open <http://127.0.0.1:8080>: on a fresh install, Chief seeds a ready-to-run sample workflow
 (`trip-planner`, with a pre-filled sample input data set and zero MCP setup required) so you can try
 a full run — including an interactive human gate — right away, or delete it anytime. To build your
 own, go to **Designer**, press **New workflow** and give it a name, then drag an **Agent** block
@@ -131,7 +132,7 @@ There is a one-page site with the screenshots and the download:
 [ccwukong/chief-site](https://github.com/ccwukong/chief-site), which builds it from this one — the
 version, the newest `.dmg`, the logos and the screenshots here — and deploys it to Cloudflare Pages.
 
-The same chief in a window of its own, for people who would rather not open a terminal. It is not a
+The same Chief in a window of its own, for people who would rather not open a terminal. It is not a
 second implementation: the app starts the same server `chief serve` runs, on the Node that comes with
 Electron, and shows the web UI in a window. You do not need Node installed to use it (script steps
 written in JavaScript or TypeScript still call `node` from your PATH).
@@ -142,7 +143,7 @@ it. Each release is one version, named for it — `chief-0.2.0-apple-silicon.dmg
 automatically when the version in `packages/desktop/package.json` goes up on `main`; raising the
 version is the decision to ship, so a README fix or a refactor ships no new build. Open the file: the
 installer window says **chief — drag to Applications**, shows **chief** on the left and an **Applications**
-shortcut on the right, and draws the sentence and an arrow behind them — drag chief onto the shortcut.
+shortcut on the right, and draws the sentence and an arrow behind them — drag Chief onto the shortcut.
 The app is **not signed or notarized** (that needs an Apple
 Developer account, backlog B.8), so the first time macOS blocks it with *"Apple could not verify 'chief'
 is free of malware that may harm your Mac"*. That warning is expected: it says Apple has not checked
@@ -150,7 +151,7 @@ the app, not that anything is wrong with it. Allow it once, without a terminal:
 
 1. Open the app and let it be blocked, then click **Done**.
 2. **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside
-   chief. The button is there for about an hour after the attempt, and macOS then remembers this copy
+   Chief. The button is there for about an hour after the attempt, and macOS then remembers this copy
    of the app.
 3. Confirm with your password or Touch ID, then **Open**.
 
@@ -177,12 +178,12 @@ An app you build yourself (below) does not carry the flag and opens at once.
   **Help → Reveal Log in Finder**), and **Help → Copy Diagnostics** puts the versions, the paths and
   the page on show on the clipboard for a bug report.
 - **Your agent CLIs are found for you.** Settings › Agent CLIs shows each one as a card: whether
-  chief found it, its version, and a switch. The path is filled in when chief finds the program, so
+  Chief found it, its version, and a switch. The path is filled in when Chief finds the program, so
   there is nothing to type; the field is only there to correct a path or to point at a CLI that was
   not found. A switch that is off removes the CLI from every picker, so a company CLI on a personal
   machine is never offered by accident. (The app also asks your login shell for its environment once,
   so a CLI installed through your shell profile is found when the app is opened from the Finder.)
-- **Schedules fire while chief runs, and chief keeps running.** Closing the window does not quit: the
+- **Schedules fire while Chief runs, and Chief keeps running.** Closing the window does not quit: the
   app stays in the Dock with its server, its schedules and its runs alive until you quit it (⌘Q, or
   right-click the Dock icon). A run in progress keeps going with no window open; reopening from the
   Dock shows the same page. Quitting asks first when a run is in flight.
@@ -193,7 +194,7 @@ An app you build yourself (below) does not carry the flag and opens at once.
   — the one request it makes on its own — and offers it: **Download and Open** fetches the `.dmg` into
   Downloads and opens the installer, so updating is the same drag onto Applications as the first
   install. There is no silent self-replacement: macOS only lets a signed, notarized app update itself,
-  and chief is neither. **Check for Updates…** in the chief menu asks again at any time, and
+  and Chief is neither. **Check for Updates…** in the chief menu asks again at any time, and
   `CHIEF_NO_UPDATE_CHECK=1` stops the launch check. Your workflows, runs and settings are in
   `~/.chief` and are untouched by an update.
 
@@ -206,9 +207,9 @@ npm run build:desktop     # dist/chief.app and dist/chief.dmg
 
 See [docs/desktop.md](docs/desktop.md) for what the build does.
 
-## chief bot
+## Chief bot
 
-**Talk to it and a workflow appears.** The sparkle item in the left rail of every page opens chief bot in a
+**Talk to it and a workflow appears.** The sparkle item in the left rail of every page opens Chief bot in a
 panel of its own beside the page. In the designer, say what the workflow should do — "collect what shipped this week, draft a
 review, let me approve it before it goes out" — and it answers and builds it: the steps, their prompts
 and the arrows appear on the canvas as you talk, so there is nothing to drag around. When a choice is
@@ -221,17 +222,17 @@ it knows your workflows, the recent runs and the gates waiting for you ("which r
 
 It **runs nothing and changes nothing during a run**: it writes workflows and their schedules before a run
 and reads records after one. It can look at the code too — read and search by default, and optionally the
-CLI's MCP servers, both in Settings › chief bot — because "why is this step failing?" is a question about
+CLI's MCP servers, both in Settings › Chief bot — because "why is this step failing?" is a question about
 the repository the step runs in. Every change it makes to a workflow is listed under its answer with Undo.
 
 The design — one CLI process per question, what it is given, the blocks it may return, how a long
 conversation is compacted, and what it deliberately does not have — is in
 [docs/chief-bot.md](docs/chief-bot.md).
 
-**A long conversation does not run out of room.** chief does not keep an agent running — each question is
+**A long conversation does not run out of room.** Chief does not keep an agent running — each question is
 one CLI process, and a follow-up continues the CLI's session — so the conversation's context belongs to the
-CLI. Past a budget (Settings › chief bot, 100k tokens by default, measured from the tokens the CLI reports
-reading), chief has the conversation written down as notes, starts a fresh session with them, and says on
+CLI. Past a budget (Settings › Chief bot, 100k tokens by default, measured from the tokens the CLI reports
+reading), Chief has the conversation written down as notes, starts a fresh session with them, and says on
 that answer that it compacted. Nothing is lost: the notes stay with the conversation.
 
 **Its conversations are kept, and one can be thrown away.** The clock in its header lists past
@@ -243,11 +244,11 @@ A schedule is part of authoring too, and it needs no form: "run this every weekd
 "pause it" or "make it 6pm instead" changes it, and "remove #3" deletes it — quote the number the
 Schedules page shows and it knows which one you mean. The JSON inputs a run needs are part of the
 sentence: "every weekday at 10am for the payments team" writes `{"team": "payments"}` with the
-schedule. chief checks the expression and the workflow's inputs with the same check the Schedules form
+schedule. Chief checks the expression and the workflow's inputs with the same check the Schedules form
 gets, and writes it the same way, so a schedule it wrote behaves exactly like one added by hand — and
 one that would be refused is refused with the reason, before anything is written.
 
-![chief bot building a workflow: the conversation in the panel, the steps it made on the canvas behind it](docs/screenshots/chief-bot.png)
+![Chief bot building a workflow: the conversation in the panel, the steps it made on the canvas behind it](docs/screenshots/chief-bot.png)
 
 ## How a workflow is built
 
@@ -269,10 +270,28 @@ Three things that are easy to get wrong:
   between options, put an `ask` gate after the step that produces them.
 - **A step knows only the results of the steps directly before it**, unless you set it to know all
   earlier steps. A gate's result is your answer.
-- **There is no task database to set up.** chief stores every step's result and passes it on.
+- **There is no task database to set up.** Chief stores every step's result and passes it on.
 
 Writing workflows is covered in [docs/workflow-guide.md](docs/workflow-guide.md). Three examples
 ship in [examples/](examples/); they differ only in where they start (Slack, GitHub, Jira).
+
+## Workflow templates
+
+Ready-made workflows are in a public repository,
+**[chief-workflow-templates](https://github.com/ccwukong/chief-workflow-templates)**, in folders by
+category: Productivity, Engineering, Education, Lifestyle and Research. Each template has its workflow
+file, a README that says what it does, what it needs and who supports it, and a changelog.
+
+To use one, copy the link to its `.yaml` file and, in the **Designer**, choose **Import**, paste the
+link and press **Fetch**; or download the file and choose it there. The workflow is shown on the canvas
+before anything is saved. From the command line: `chief workflow import <link-or-file>`. A GitHub page
+link to the file works as well as its raw link.
+
+Anyone can add a template by pull request, and each one is reviewed before it is merged; the
+repository's [CONTRIBUTING.md](https://github.com/ccwukong/chief-workflow-templates/blob/main/CONTRIBUTING.md)
+has the standard. Templates are made by the community: read one before you run it — its prompts, the
+services each step may use, any script — because using it is your own responsibility
+([disclaimer](https://github.com/ccwukong/chief-workflow-templates/blob/main/DISCLAIMER.md)).
 
 ## The web UI
 
@@ -310,7 +329,7 @@ ship in [examples/](examples/); they differ only in where they start (Slack, Git
   tabs rather than a page of scrolling. The step that is waiting for an answer is the tab that is open,
   and if you are reading another one, a line above says where the question is and takes you to it. A
   gate is answered inside the step that waits. One **record** follows the steps: every message and
-  every event chief itself reported, in one list you can step through. Finished runs can be deleted
+  every event Chief itself reported, in one list you can step through. Finished runs can be deleted
   with the bin in their header, and each row of the list has one too.
 - **When a step fails**, for example because what it read did not fit in the model's context
   window, open it, pick another model or rewrite its prompt, and press **Resume**. Completed steps
@@ -320,19 +339,19 @@ ship in [examples/](examples/); they differ only in where they start (Slack, Git
   version for the steps that have not completed.
   A step that stops to ask you something it cannot resolve can be changed the same way instead of
   answered, and a prompt you already fixed in the designer can be pulled into the run.
-- **chief bot.** The sparkle item in the left rail, which opens a panel beside the page: see [chief bot](#chief-bot) above.
+- **Chief bot.** The sparkle item in the left rail, which opens a panel beside the page: see [Chief bot](#chief-bot) above.
 - **Schedules.** Every cron schedule with the workflow it starts, what its expression means, when it
   last fired and when it fires next, and its inputs. The expression and the inputs are **edited in
   place**: click either, change it, and it saves when you leave the field (Enter saves, Escape puts
   back what is stored) — no Save button, as everywhere. Each row carries its **number** (`#3`), which
-  is what you quote when you ask chief bot to change it: "move #3 to 18:00", "pause #3", "remove #3".
+  is what you quote when you ask Chief bot to change it: "move #3 to 18:00", "pause #3", "remove #3".
   A pause/play glyph switches one on and off, and a bin removes it after asking. Above the form the
-  page says chief bot can do all of this in a sentence, with a link that opens the panel.
-  Schedules fire while chief is running (see the desktop app above; with the CLI it is `chief serve`).
+  page says Chief bot can do all of this in a sentence, with a link that opens the panel.
+  Schedules fire while Chief is running (see the desktop app above; with the CLI it is `chief serve`).
 - **Replay.** Every message of a run, in order, for finding out what happened.
 - **Settings.** The agent CLIs (each with a switch, and its path found for you), the default agent
   CLI, where workflow folders go, **Appearance** (the theme: Light, Dark, System; the text size:
-  Default to Largest; and shadcn's five greys), and **chief bot**: the CLI and model that answer in
+  Default to Largest; and shadcn's five greys), and **Chief bot**: the CLI and model that answer in
   the assistant panel, what it may reach, and how far a conversation may grow before it is
   compacted. Everything saves itself — there is no Save button anywhere in the app.
 - **Notifications.** The bell in the top right corner shows how many gates are waiting for you and
@@ -342,7 +361,7 @@ ship in [examples/](examples/); they differ only in where they start (Slack, Git
 
 **Removing something is always the same bin.** A run, a schedule, a step, a connection, a workflow,
 a conversation: a small bin glyph, grey until you hover it, with the weight in the confirmation that
-names what goes. A filled red bar is never how chief asks to delete — the control that removes
+names what goes. A filled red bar is never how Chief asks to delete — the control that removes
 something should not be the loudest thing on a page about reading it.
 
 A run open in the panel over the list, in the dark theme:
@@ -350,7 +369,7 @@ A run open in the panel over the list, in the dark theme:
 ![A run opened in a panel over the run list, in the dark theme: the diagram above the steps](docs/screenshots/run-dark.png)
 
 The screenshots use made-up data. `node e2e/tools/take-screenshots.mjs` takes them again from a
-throw-away chief with the example workflow and stand-in agent CLIs.
+throw-away Chief with the example workflow and stand-in agent CLIs.
 
 Every edit to an existing workflow, setting, schedule or input data set saves itself — there are no
 Save buttons for edits (the one deliberate exception is creating a brand-new input data set, which
@@ -383,7 +402,7 @@ chief runs replay 1                            # everything that was sent and re
 |---|---|
 | `chief doctor` | Check agent CLIs, database, sandbox |
 | `chief mcp list [--workflow <name>] [--cached]` | The MCP servers your agent CLI has right now, in this folder or a workflow's |
-| `chief workflow import` / `export` / `validate` / `list` / `approve` / `rm` | Manage workflow definitions |
+| `chief workflow import` / `export` / `validate` / `list` / `approve` / `rm` | Manage workflow definitions; `import` takes a file or an `https` link (a [template](#workflow-templates)) |
 | `chief workflow clone <name> [<new-name>]` | Copy a workflow under a new name (default `<name>-copy`), without its runs, schedules or script approvals |
 | `chief run <workflow>` | Start a run (`--input k=v`, `--input a.b=v` for a nested value, `--inputs-json`, `--warn-usd`, `--max-usd`) |
 | `chief runs list [--workflow <name>] [--limit n] [--offset n]` / `show <id>` / `tail <id> [--follow]` | Inspect runs and their event log |
@@ -403,9 +422,9 @@ Add `--json` to any command for machine-readable output. Exit codes of `chief ru
 and `chief gate answer`: 0 when the run completed or is waiting, 1 when it failed, 2 when it was
 cancelled.
 
-## Where chief keeps things
+## Where Chief keeps things
 
-Everything chief persists is in `~/.chief/`, outside any code checkout — the same idea as `~/.claude` or
+Everything Chief persists is in `~/.chief/`, outside any code checkout — the same idea as `~/.claude` or
 `~/.codex`.
 
 ```
@@ -420,7 +439,7 @@ Everything chief persists is in `~/.chief/`, outside any code checkout — the s
 - Cloning, moving or deleting the checkout never touches your workflows. Nothing a run writes can end
   up inside the repository.
 - The desktop application uses the same folder, so it lists the same workflows and runs as `chief serve`.
-- `CHIEF_HOME` points chief at another state folder; its workflow folders are then next to it.
+- `CHIEF_HOME` points Chief at another state folder; its workflow folders are then next to it.
 - A workflow can name its own working directory, and the Workspace directory setting changes where new
   workflows get theirs.
 - **Back it up if you care about the history.** Nothing else holds it, and deleting `~/.chief` deletes
@@ -429,17 +448,17 @@ Everything chief persists is in `~/.chief/`, outside any code checkout — the s
 
 ## MCP servers
 
-chief does not configure MCP servers. Add them, remove them and sign in to them in the agent CLI
+Chief does not configure MCP servers. Add them, remove them and sign in to them in the agent CLI
 itself (Claude Code: `claude mcp` or the connector settings of your claude.ai account; Antigravity:
 `agy mcp`; OpenCode: `opencode mcp` or its `opencode.json`; Hermes: `hermes mcp` or the
 `mcp_servers:` key in `~/.hermes/config.yaml`; Codex: its `config.toml`; Cursor:
 `.cursor/mcp.json`).
 
-- Before every run and every resume, chief asks the CLI which servers it has and whether each is
+- Before every run and every resume, Chief asks the CLI which servers it has and whether each is
   connected. For Claude Code this takes about two seconds.
 - **The servers depend on the folder the agent runs in**: the workflow's working directory, or a
   step's own `cwd`. Claude Code's local-scope servers apply only to the exact folder they were added
-  in, and a `.mcp.json` applies to its folder and those below it. chief asks the CLI in that folder,
+  in, and a `.mcp.json` applies to its folder and those below it. Chief asks the CLI in that folder,
   so a server you add for a workflow's folder (`cd <folder> && claude mcp add …`) is offered for that
   workflow only. The designer says which folder its list is for.
 - By default an agent step may use every server the CLI is connected to, and the agent decides
@@ -478,12 +497,12 @@ The record contains whatever the agents read (for example Slack messages). It st
   their read tools and run in their planning mode, which changes nothing, and **Hermes runs with
   whatever toolsets its own configuration enables** (Hermes has no per-run switch to turn them off;
   see "Limits worth knowing").
-- **Agents ask before writing** when the prompt tells them to: the agent returns a question, chief
+- **Agents ask before writing** when the prompt tells them to: the agent returns a question, Chief
   opens a gate, and your answer resumes the same agent session.
 - **Steps marked `irreversible`** need your confirmation before they run.
 - **Script steps always run in a sandbox.** No network, and file operations only in the step's
   working directory and a scratch directory, unless the step widens this and you approve it.
-  Credentials, chief's own data, shell start-up files and git hooks are never writable. There is no
+  Credentials, Chief's own data, shell start-up files and git hooks are never writable. There is no
   switch to turn the sandbox off. On platforms without a sandbox backend (Linux, Windows) script
   steps are disabled.
 - **Budgets.** A workflow or a run can have a warning level and a hard limit in USD. At the limit
@@ -508,7 +527,7 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **Cost is what the CLI reports.** Claude Code and OpenCode report cost per call. Codex,
   Antigravity and Hermes report tokens only, Cursor reports nothing, so budgets do not limit those
   four.
-- **Schedules need chief running.** The scheduler is inside `chief serve`; the desktop app keeps it
+- **Schedules need Chief running.** The scheduler is inside `chief serve`; the desktop app keeps it
   running after you close the window (until Quit), and closing a terminal that started `chief serve`
   stops it.
 
@@ -530,16 +549,16 @@ npm run site         # the landing page, assembled into site/dist (npm run site:
 ## Changelog
 
 [CHANGELOG.md](CHANGELOG.md) lists every version, newest first, and what changed for the person using
-chief. It is updated with the work, not afterwards: a version is written there in the change that
+Chief. It is updated with the work, not afterwards: a version is written there in the change that
 releases it.
 
 ## License
 
-chief is licensed under the [Apache License, Version 2.0](LICENSE). The terms and the copyright notice
+Chief is licensed under the [Apache License, Version 2.0](LICENSE). The terms and the copyright notice
 are in that file; nothing here repeats them.
 
 **Nothing is guaranteed, and nothing is your fault but your own.** [TERMS.md](docs/terms.md) says that in
-plain words: chief is provided as it is, with no warranty, and the author and contributors are not liable
+plain words: Chief is provided as it is, with no warranty, and the author and contributors are not liable
 for loss arising from using it — lost data, lost work, lost time. It also says what the licence already
 says: nothing in those terms takes away a right Apache-2.0 grants you. The same page is on the site at
 [runchief.dev/terms](https://runchief.dev/terms).
@@ -547,7 +566,7 @@ says: nothing in those terms takes away a right Apache-2.0 grants you. The same 
 In plain words: use it, change it, run it at work, redistribute it, sell support around it. If you
 redistribute it or a modified version, keep the license and the copyright notice, ship the notices of
 the third-party packages it contains, and say what you changed. The Apache license also gives you a
-patent grant from contributors, and it does not grant you the right to use the name "chief" or its logo.
+patent grant from contributors, and it does not grant you the right to use the name "Chief" or its logo.
 
 The third-party notices are **generated by the build**, not kept in the repository: `npm run build`
 writes `THIRD-PARTY-NOTICES.md` from `package-lock.json` next to the bundle, and the desktop app ships

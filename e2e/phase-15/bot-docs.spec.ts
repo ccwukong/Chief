@@ -15,7 +15,7 @@ test("E15.118-1 the chief bot design document names only things that exist, and 
   const readme = read("README.md");
 
   // It is discoverable from the section a person reads about chief bot, not only from the repository tree.
-  const section = readme.slice(readme.indexOf("## chief bot"), readme.indexOf("## How a workflow is built"));
+  const section = readme.slice(readme.indexOf("## Chief bot"), readme.indexOf("## How a workflow is built"));
   expect(section).toContain("[docs/chief-bot.md](docs/chief-bot.md)");
 
   /** Every repository path it names must be there: a design doc that points at a deleted file is a false map. */

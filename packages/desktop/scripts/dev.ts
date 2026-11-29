@@ -44,7 +44,7 @@ const version: string = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8
 const electronVersion: string = JSON.parse(readFileSync(join(root, "node_modules/electron/package.json"), "utf8")).version;
 
 if (process.platform !== "darwin") {
-  console.error("The chief desktop app is macOS only (docs/desktop.md).");
+  console.error("The Chief desktop app is macOS only (docs/desktop.md).");
   process.exit(1);
 }
 for (const [what, file] of [["Electron", electronApp], ["Vite", viteBin], ["the app icon", icon]] as const) {
@@ -158,7 +158,7 @@ async function main(): Promise<void> {
   // The renamed Electron app beside it is kept, since it is rebuilt only when Electron or the icon changes.
   rmSync(appDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
-  writeFileSync(join(appDir, "package.json"), JSON.stringify({ name: "chief", productName: "chief", version, main: "main.cjs", description: "chief for macOS", license: "Apache-2.0" }, null, 2) + "\n");
+  writeFileSync(join(appDir, "package.json"), JSON.stringify({ name: "chief", productName: "Chief", version, main: "main.cjs", description: "Chief for macOS", license: "Apache-2.0" }, null, 2) + "\n");
 
   let firstBuildDone: () => void = () => {};
   const firstBuild = new Promise<void>((res) => { firstBuildDone = res; });

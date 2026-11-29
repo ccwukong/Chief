@@ -104,7 +104,7 @@ export function Schedules() {
     <div className="page-width py-6" data-testid="page-column">
       <h1 className="mb-1 text-xl font-semibold">Schedules</h1>
       <p className="mb-2 text-sm text-slate-600">
-        A schedule starts a workflow at the times a cron expression names. Schedules fire while chief is running: the
+        A schedule starts a workflow at the times a cron expression names. Schedules fire while Chief is running: the
         desktop app keeps running after you close its window, until you quit it.
       </p>
       {/*
@@ -115,9 +115,9 @@ export function Schedules() {
       <div data-testid="schedules-bot-hint" className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
         <span>You can also just ask:</span>
         <span className="italic">{"“run em-daily-operation every weekday at 10:00”"}</span>
-        <span>— chief bot adds, changes, pauses and removes schedules, and each row's number ({<span className="mono">#3</span>}) is how you name the one you mean.</span>
+        <span>— Chief bot adds, changes, pauses and removes schedules, and each row's number ({<span className="mono">#3</span>}) is how you name the one you mean.</span>
         <Button variant="link" size="sm" className="h-auto px-0" data-testid="schedules-ask-bot" type="button"
-          onClick={() => window.dispatchEvent(new CustomEvent("chief:open-assistant"))}>Ask chief bot</Button>
+          onClick={() => window.dispatchEvent(new CustomEvent("chief:open-assistant"))}>Ask Chief bot</Button>
       </div>
 
       <Card className="mb-4">
@@ -183,7 +183,7 @@ export function Schedules() {
       {removing && (
         <Modal title={`Remove the schedule for “${removing.workflow_name}”?`} onClose={() => setRemoving(null)} testid="confirm-schedule-remove">
           <p className="mb-2 text-sm">It will stop firing at <code className="mono">{removing.cron}</code> ({removing.description}). Runs it already started are kept, and removing it cannot be undone.</p>
-          <p className="mb-3 text-sm text-slate-600">To bring it back, add a schedule with the same expression, or ask chief bot to: “schedule {removing.workflow_name} at {removing.cron}”.</p>
+          <p className="mb-3 text-sm text-slate-600">To bring it back, add a schedule with the same expression, or ask Chief bot to: “schedule {removing.workflow_name} at {removing.cron}”.</p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" data-testid="confirm-schedule-remove-keep"  onClick={() => setRemoving(null)}>Keep</Button>
             <AsyncButton data-testid="confirm-schedule-remove-yes" variant="destructive" onClick={remove}>Remove schedule</AsyncButton>
@@ -293,7 +293,7 @@ function ScheduleRow({ r, onSaved, onToggle, onRemove }: {
         <div className="font-medium">{r.workflow_name}</div>
         {/* The id, so a schedule can be named to chief bot instead of described: "pause #3". */}
         <div className="mono text-2xs text-slate-400" data-testid={`schedule-id-${r.id}`}
-          title={'This schedule\'s number: quote it to chief bot ("move #3 to 18:00") and it knows which one you mean.'}>#{r.id}</div>
+          title={'This schedule\'s number: quote it to Chief bot ("move #3 to 18:00") and it knows which one you mean.'}>#{r.id}</div>
       </TableCell>
       <TableCell className="px-3 py-2">
         {/* Editable in place: the expression is the one thing about a schedule that is genuinely typed, and it was the one

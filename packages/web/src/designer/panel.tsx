@@ -125,7 +125,7 @@ export function ModelSelect({ adapter, value, onChange, testid, saySource = true
     else if (!modelCache.has(adapter)) modelCache.set(adapter, get(url));
     modelCache.get(adapter)!.then((r) => live && setList(r)).catch((e) => {
       modelCache.delete(adapter);
-      if (live) setList({ models: [], failed: true, note: `The model list could not be read from the chief server (${e?.message ?? "no answer"}). If the server was started before this page was built, restart chief serve.` });
+      if (live) setList({ models: [], failed: true, note: `The model list could not be read from the Chief server (${e?.message ?? "no answer"}). If the server was started before this page was built, restart chief serve.` });
     });
     return () => { live = false; };
   }, [adapter, tries]);

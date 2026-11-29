@@ -16,7 +16,7 @@ imports neither the engine nor the web UI: it starts the server as a program and
 | `src/locations.ts`, `src/log.ts` | `~/.chief/logs/chief.log` and Electron's profile in `~/.chief/desktop` |
 | `scripts/build.ts` | Stages the app and, with `--package`, makes `dist/chief.app` and `dist/chief.dmg` |
 | `scripts/dev.ts` | `npm run dev:desktop`: Vite with hot reload, the server under `node --watch`, and the app relaunched when the main process changes |
-| `scripts/dev-bundle.ts` | The bundle a development run opens: a clone of `Electron.app` renamed chief, with chief's icon and an ad-hoc signature, so the menu bar and the Dock say chief (macOS takes both from the bundle, never from `app.setName`) |
+| `scripts/dev-bundle.ts` | The bundle a development run opens: a clone of `Electron.app` renamed chief, with Chief's icon and an ad-hoc signature, so the menu bar and the Dock say chief (macOS takes both from the bundle, never from `app.setName`) |
 | `scripts/make-icon.ts` | Renders `assets/icon.icns` from the web UI's logo (run again only when the logo changes) |
 | `scripts/render-dmg-background.ts` | Renders `assets/dmg-background.png` from `assets/dmg-background.html` (run again only when the words change) |
 | `assets/dmg-background.html` | The installer window's background, at the window's own size (600×400): *Drag chief into Applications* above the two icons, an arrow between them |
@@ -32,13 +32,13 @@ saves the `.dmg` to `~/Downloads` and opens it, so the installer window appears 
 same drag onto Applications as a first install. Nothing in `~/.chief` is touched.
 
 **It does not install itself, on purpose.** Electron's `autoUpdater` is Squirrel.Mac on macOS, and
-Squirrel checks the running app's signature against a Developer ID before applying an update; chief is
+Squirrel checks the running app's signature against a Developer ID before applying an update; Chief is
 signed ad hoc (`codesign --force --deep --sign -`, no identity), so Squirrel would refuse. A silent
 updater therefore needs an Apple Developer ID certificate and notarization first — an unsigned app that
 replaced itself behind the signature check would not be an updater, it would be a hole. Until then the
 check offers the installer, which is honest about what the app can do.
 
-This one request per launch is the only traffic chief makes that is not the agent CLI's own. The
+This one request per launch is the only traffic Chief makes that is not the agent CLI's own. The
 landing page and the README say so.
 
 ## Build
@@ -183,7 +183,7 @@ Three processes, and each picks up its own kind of change:
 
 In this mode the window shows the Vite page (`CHIEF_DESKTOP_DEV_URL`) and starts no sidecar of its
 own: the development loop owns the server. The Vite proxy reaches it as `127.0.0.1:8080` with its own
-`Host` and `Origin`, so the server's guard accepts writes made from the page. The window is chief's
+`Host` and `Origin`, so the server's guard accepts writes made from the page. The window is Chief's
 own bundle (`dist/desktop-dev/chief.app`, "The name and the icon" above), so the menu bar, the Dock
 and the About panel are the ones a release shows. The mode is development only: `npm run
 build:desktop` and the packaged app are unchanged.

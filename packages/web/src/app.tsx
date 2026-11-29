@@ -13,7 +13,7 @@ import { Button } from "./components/ui/button";
 import { Separator } from "./components/ui/separator";
 
 /** The API level this page was built for (see API_LEVEL in the server). */
-const REQUIRED_API = 18;
+const REQUIRED_API = 19;
 
 /**
  * The rail's destinations, in Figma's order: the working pages, then a divider, then the settings at the bottom.
@@ -234,7 +234,7 @@ export function App() {
         <Button variant="outline" className="p-1.5" data-testid="nav-menu" aria-label="Open the navigation" aria-expanded={menuOpen} aria-controls="sidenav" onClick={() => setMenuOpen(true)}>
           <Icon name="menu" />
         </Button>
-        <a href="#/runs" className="text-lg font-bold tracking-tight">chief</a>
+        <a href="#/runs" className="text-lg font-bold tracking-tight">Chief</a>
         <a href={gatesHref} data-testid="gates-badge-bar" data-count={badgeCount} data-no-agent={noAgent || undefined} className={`ml-auto rounded px-2 py-1 text-xs font-semibold ${gatesTone}`}>{gatesText}</a>
       </header>
       {menuOpen && <div data-testid="nav-backdrop" className="fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setMenuOpen(false)} />}
@@ -243,8 +243,8 @@ export function App() {
         className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-surface transition-transform md:static md:z-auto md:translate-x-0 md:transition-[width] ${menuOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"} ${collapsed ? "md:w-[72px]" : "md:w-52"}`}>
         {/* The brand, and in the top right corner the icon button that collapses (or, on narrow windows, closes) the sidebar. */}
         <div className={`flex items-center justify-between gap-2 py-3 pl-5 pr-3 ${collapsed ? "md:flex-col md:px-0" : ""}`}>
-          <a href="#/runs" className="flex items-center gap-2 py-1 text-lg font-bold tracking-tight" data-testid="brand" title="chief">
-            <img src="/logo.svg" alt="" data-testid="brand-logo" className="h-7 w-7 shrink-0 rounded-md" /><span className={label}>chief</span>
+          <a href="#/runs" className="flex items-center gap-2 py-1 text-lg font-bold tracking-tight" data-testid="brand" title="Chief">
+            <img src="/logo.svg" alt="" data-testid="brand-logo" className="h-7 w-7 shrink-0 rounded-md" /><span className={label}>Chief</span>
           </a>
           <Button variant="outline" className="p-1.5 md:hidden" data-testid="nav-close" aria-label="Close the navigation" title="Close the navigation" onClick={() => setMenuOpen(false)}>
             <Icon name="close" className="h-4 w-4" />
@@ -263,7 +263,7 @@ export function App() {
               bubble never gives (asked 2026-11-22). */}
           <RailItem text="Chief" icon={<Sparkle />} testid="nav-assistant" collapsed={collapsed}
             captionTestid="nav-assistant-caption" active={assistantOpen} pressed={assistantOpen} aria-controls="assistant-panel"
-            title="chief bot" onClick={() => setAssistantOpen(!assistantOpen)} />
+            title="Chief bot" onClick={() => setAssistantOpen(!assistantOpen)} />
           {/* And another rule above Settings, which sits at the foot of the list. */}
           <Separator className={RAIL_RULE} data-testid="rail-rule-settings" />
           <RailItem text={SETTINGS[1]} icon={<Icon name="settings" className="h-[18px] w-[18px]" />}
@@ -288,24 +288,24 @@ export function App() {
           <div data-testid="no-agent-cli" role="alert" data-found={found.length} className="border-b border-red-300 bg-red-50 py-2 text-sm text-red-900">
             <div className="page-width">
               {found.length ? <>
-                <b>Every agent CLI is switched off, so chief cannot run a workflow.</b>{" "}
+                <b>Every agent CLI is switched off, so Chief cannot run a workflow.</b>{" "}
                 {agentList(found)} {found.length === 1 ? "was" : "were"} found on this machine, so this is not an
                 installation problem.{" "}
               </> : <>
-                <b>No agent CLI is set up, so chief cannot run a workflow.</b> A step needs one of the agent CLIs
+                <b>No agent CLI is set up, so Chief cannot run a workflow.</b> A step needs one of the agent CLIs
                 (Claude Code, Codex, Cursor, Antigravity, OpenCode, Hermes) installed.{" "}
               </>}
               <a data-testid="no-agent-cli-settings" className="underline font-medium" href="#/settings">
                 Open Settings › Agent CLIs
               </a>{" "}
-              {found.length ? "to switch one on." : "to see what chief looked for."} You can still draw a workflow
+              {found.length ? "to switch one on." : "to see what Chief looked for."} You can still draw a workflow
               and read its runs.
             </div>
           </div>
         )}
         {stale && (
           <div data-testid="stale-server" role="alert" className="border-b border-red-300 bg-red-50 py-2 text-sm text-red-900">
-            <div className="page-width"><b>The chief server that is running is older than this page.</b> Some things will not work (for example model lists and autosave) until you restart it: stop <code>chief serve</code> and start it again, then reload.</div>
+            <div className="page-width"><b>The Chief server that is running is older than this page.</b> Some things will not work (for example model lists and autosave) until you restart it: stop <code>chief serve</code> and start it again, then reload.</div>
           </div>
         )}
         <main className="min-h-0 flex-1 overflow-auto" data-testid={`page-${page}`}>
@@ -366,7 +366,7 @@ function Notifications({ waiting, noAgent, found, route }: { waiting: { id: numb
               <div className="mt-0.5 line-clamp-2 text-slate-800">
                 {found.length
                   ? `${agentList(found)} ${found.length === 1 ? "was" : "were"} found. Switch one on in Settings › Agent CLIs.`
-                  : "None is installed. Open Settings › Agent CLIs to see what chief looked for."}
+                  : "None is installed. Open Settings › Agent CLIs to see what Chief looked for."}
               </div>
             </a>
           )}

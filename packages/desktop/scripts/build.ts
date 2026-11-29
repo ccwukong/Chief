@@ -34,7 +34,7 @@ await build({
   entryPoints: [join(pkg, "src/main.ts")], bundle: true, platform: "node", format: "cjs", target: "node22",
   outfile: join(stage, "app/main.cjs"), external: ["electron"], sourcemap: false,
 });
-writeFileSync(join(stage, "app/package.json"), JSON.stringify({ name: "chief", productName: "chief", version, main: "main.cjs", description: "chief for macOS", license: "Apache-2.0" }, null, 2) + "\n");
+writeFileSync(join(stage, "app/package.json"), JSON.stringify({ name: "chief", productName: "Chief", version, main: "main.cjs", description: "Chief for macOS", license: "Apache-2.0" }, null, 2) + "\n");
   cpSync(bundle, join(stage, "server/chief.mjs"));
   cpSync(join(dist, "migrations"), join(stage, "server/migrations"), { recursive: true });
   // The licence files sit beside the bundle in dist/ (the server build writes them there); the app ships

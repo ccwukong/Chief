@@ -252,7 +252,7 @@ function Appearance() {
           </Field>
         </div>
         <div className="min-w-0">
-          <Field label="Text size" hint="Applies to the whole app: prose, tables and code alike. Default is the size chief ships with.">
+          <Field label="Text size" hint="Applies to the whole app: prose, tables and code alike. Default is the size Chief ships with.">
             <Select data-testid="setting-font-size"  value={scale} onChange={(e) => void choose({ scale: e.target.value as TextScale })}>
               {(Object.keys(TEXT_SCALES) as TextScale[]).map((k) => <option key={k} value={k}>{SCALE_NAMES[k]}</option>)}
             </Select>
@@ -356,12 +356,12 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
   const shown = adapter === "auto" || offered.some((p) => p.name === adapter);
   const options = enabled.length ? enabled : offered;
   const modelHint = adapter === "auto"
-    ? `Following the page. Its models come from ${AGENT_LABEL[listAdapter] ?? listAdapter}, chief's default CLI.`
+    ? `Following the page. Its models come from ${AGENT_LABEL[listAdapter] ?? listAdapter}, Chief's default CLI.`
     : `from ${AGENT_LABEL[adapter] ?? adapter}`;
 
   return (
     <Card className="mb-5" data-testid="bot-settings">
-      <h2 className="mb-1 text-sm font-semibold">chief bot</h2>
+      <h2 className="mb-1 text-sm font-semibold">Chief bot</h2>
       <p className="mb-3 text-sm text-slate-500">The assistant in the panel beside every page. It answers with an agent CLI, never with an API key of its own.</p>
       {error && <p data-testid="bot-settings-error" className="mb-2 text-sm text-red-700">{error}</p>}
       <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -395,7 +395,7 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
             <option value="all">Every connected server</option>
           </Select>
         </Field>
-        <Field label="Compact a conversation after" hint="Tokens the CLI reports reading for the session. Past this, chief has the conversation summarised and continues from the notes.">
+        <Field label="Compact a conversation after" hint="Tokens the CLI reports reading for the session. Past this, Chief has the conversation summarised and continues from the notes.">
           <Input data-testid="setting-bot-context-budget" inputMode="numeric" value={budget} disabled={!loaded}
             onChange={(e) => setBudget(e.target.value)}
             onBlur={(e) => {
@@ -407,7 +407,7 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
         </Field>
       </div>
       {/* The safety model, said once where the controls are, rather than in a tooltip nobody opens. */}
-      <p className="mt-2 text-xs text-slate-500">chief never writes MCP configuration itself: the servers are the CLI's, and its own settings decide which of them the bot may call.</p>
+      <p className="mt-2 text-xs text-slate-500">Chief never writes MCP configuration itself: the servers are the CLI's, and its own settings decide which of them the bot may call.</p>
     </Card>
   );
 }
@@ -476,7 +476,7 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
         <h2 className="text-sm font-semibold">Agent CLIs</h2>
         <AsyncButton data-testid="providers-check" variant="outline" busy={checking || loading} onClick={checkAgain}>Check again</AsyncButton>
       </div>
-      <p className="mb-3 text-sm text-slate-600">chief looks for each of these on your machine and fills in its path. Switch on the ones you want to use; a switched-off CLI is not offered in the designer or as a default.</p>
+      <p className="mb-3 text-sm text-slate-600">Chief looks for each of these on your machine and fills in its path. Switch on the ones you want to use; a switched-off CLI is not offered in the designer or as a default.</p>
       <ErrorBox error={error} testid="providers-error" />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="provider-cards">
         {(providers ?? []).map((p) => (
@@ -510,8 +510,8 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
                 onBlur={(e) => void savePath(chosen.name, e.target.value)} />
               <span className="mt-1 block text-sm text-slate-600" data-testid={`provider-path-hint-${chosen.name}`}>
                 {chosen.found
-                  ? "Found on your machine; chief uses this path. Change it only if it is the wrong program."
-                  : "chief could not find this CLI. Install it (a one-time command in its own documentation), or paste the path to the program here."}
+                  ? "Found on your machine; Chief uses this path. Change it only if it is the wrong program."
+                  : "Chief could not find this CLI. Install it (a one-time command in its own documentation), or paste the path to the program here."}
               </span>
             </label>
             {chosen.found && chosen.version && <p className="mt-2 text-sm text-slate-600">Version {chosen.version}{chosen.ok ? "" : ` · ${chosen.note ?? "needs a newer version"}`}</p>}

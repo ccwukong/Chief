@@ -1,7 +1,7 @@
 # Codex adapter — non-interactive contract
 
 **Status: not verified against a real CLI.** The Codex CLI is not installed on the machine where
-chief was built (2026-11-10), so this adapter was written from OpenAI's published documentation and
+Chief was built (2026-11-10), so this adapter was written from OpenAI's published documentation and
 is tested only against a fake CLI (`e2e/fixtures/fake-codex.ts`) that reproduces the documented
 events. Spike 0.2 stays blocked until Codex is installed; the first step then is to run the `@real`
 case E7.1-3 and correct this page.
@@ -19,7 +19,7 @@ codex exec [resume <thread-id>] --json --skip-git-repo-check \
 
 - The prompt is sent on stdin (`-`).
 - `--json` makes stdout a JSON Lines stream.
-- `--skip-git-repo-check` because chief's working directories are not always git repositories.
+- `--skip-git-repo-check` because Chief's working directories are not always git repositories.
 
 ## Output stream (from the documentation)
 
@@ -44,15 +44,15 @@ the JSON repair turn, and resume after pause.
 ## MCP scoping
 
 Codex keeps servers in `[mcp_servers.<name>]` tables of `~/.codex/config.toml` (or `$CODEX_HOME`).
-chief reads that file for discovery; it does not run `codex mcp list`.
+Chief reads that file for discovery; it does not run `codex mcp list`.
 
-For each run, chief passes `-c mcp_servers.<name>.enabled=true|false` for every known server, so
+For each run, Chief passes `-c mcp_servers.<name>.enabled=true|false` for every known server, so
 only the node's servers are enabled.
 
 ## Built-in tools
 
 Codex has its own sandbox, read-only by default. A node with `tools: default` or an explicit tool
-list gets `--sandbox workspace-write`; otherwise the default is kept. chief's `allowed-tools`,
+list gets `--sandbox workspace-write`; otherwise the default is kept. Chief's `allowed-tools`,
 `disallowed-tools` and `permission-mode` fields are Claude Code concepts and are ignored here.
 
 ## Not verified

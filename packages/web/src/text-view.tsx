@@ -147,8 +147,8 @@ export function TextSection({ label, text, testid, markdown = false, empty = "(n
                     so the numbered output contract read as if the author had written it (asked 2026-11-22: "it looks like
                     appended by chief system itself, why is this needed?"). It is appended — and this is where. */}
                 <div data-testid={`${testid}-appended`} className="my-3 border-t border-dashed border-slate-300 pt-2 text-2xs font-semibold uppercase tracking-wide text-slate-500"
-                  title="chief adds this to every agent prompt so it gets a machine-readable result: the JSON contract, the steps before this one, and the MCP servers it may use. The step's own prompt is above.">
-                  Appended by chief, not by the step
+                  title="Chief adds this to every agent prompt so it gets a machine-readable result: the JSON contract, the steps before this one, and the MCP servers it may use. The step's own prompt is above.">
+                  Appended by Chief, not by the step
                 </div>
                 {body(tail)}
               </>

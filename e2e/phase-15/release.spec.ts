@@ -345,7 +345,7 @@ test("E15.26-2 the download is named for its version and the Mac it is for, and 
   // that version's own changelog section.
   expect(release).toContain('gh release create "$TAG"');
   expect(release).toContain("--title");
-  expect(release).toContain("chief ${VERSION}");
+  expect(release).toContain("Chief ${VERSION}");
   expect(release).toContain("notes.md");
   expect(release).toContain("CHANGELOG.md");
   // Nothing is pruned silently: no step runs a delete, and the workflow only says how to do it by hand.

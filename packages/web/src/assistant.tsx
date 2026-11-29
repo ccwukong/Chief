@@ -204,7 +204,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
     : ["Which runs failed, and why?", "What is waiting for me?", "What do my workflows do?"];
   /** The choices the latest answer offers, until the next message is sent. */
   const offered = !pending && turns.at(-1)?.role === "assistant" ? turns.at(-1)!.meta?.options ?? null : null;
-  const context = inDesigner ? (designing ? `designing ${designing}` : "designing a new workflow") : runId != null ? `about run #${runId}` : "about chief";
+  const context = inDesigner ? (designing ? `designing ${designing}` : "designing a new workflow") : runId != null ? `about run #${runId}` : "about Chief";
 
   if (!open) return null;
   return (
@@ -213,7 +213,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
           agent reads as part of chief rather than as a bubble over it. Full width under 768 px, where there is no
           room for two columns. */}
       <aside id="assistant-panel" data-testid="assistant-panel" data-run={runId ?? ""} data-designing={designing ?? undefined}
-        role="complementary" aria-label="chief bot"
+        role="complementary" aria-label="Chief bot"
         className="fixed inset-0 z-40 flex min-h-0 w-full shrink-0 flex-col border-r border-slate-200 bg-surface md:static md:z-auto md:w-[380px]">
           {/* `relative`: the conversation dropdown is anchored to this row and floats over the conversation rather than
               pushing it down (asked 2026-11-22: *"can we have a dropdown list to select the chat session history instead of
@@ -224,7 +224,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                 (2026-11-22 — "too many chief icons everywhere when the agent mode is open"). */}
             {/* No "?" here: the panel is the whole feature, and what it can reach and what it has said are controls
                 and content in the panel itself. Asked 2026-11-22: "remove this". */}
-            <span className="text-sm font-semibold">chief bot</span>
+            <span className="text-sm font-semibold">Chief bot</span>
             <span data-testid="assistant-context" className={`truncate rounded-full px-2 py-0.5 text-2xs ${inDesigner ? "bg-purple-100 text-purple-900" : runId != null ? "bg-accent text-primary" : "bg-slate-100 text-slate-600"}`} title={inDesigner ? "The assistant is given the workflow on the canvas and can build and change it" : runId != null ? "The assistant is given this run's full record" : "The assistant is given your workflows, recent runs and waiting gates"}>
               {context}
             </span>
@@ -255,7 +255,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
               </AsyncButton>
               {/* The × is a glyph too, and now nothing in this header is boxed (asked 2026-11-22: "this can be just a
                   text/icon button"). */}
-              <Button variant="ghost" className="h-8 w-8 px-0 text-slate-600 hover:bg-slate-100 hover:text-slate-900" type="button" data-testid="assistant-close" aria-label="Close chief bot" onClick={() => setOpen(false)}>
+              <Button variant="ghost" className="h-8 w-8 px-0 text-slate-600 hover:bg-slate-100 hover:text-slate-900" type="button" data-testid="assistant-close" aria-label="Close Chief bot" onClick={() => setOpen(false)}>
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
               </Button>
             </div>
@@ -296,8 +296,8 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
             {turns.length === 0 && !pending && (
               <div className="text-sm text-slate-600" data-testid="assistant-empty">
                 {inDesigner
-                  ? <p>Tell me what the workflow should do, or what to change, and I'll build it on the canvas — and ask me anything else while you work: a question about chief, a run, or something you want to look up. I can also add or change a schedule for it ("every weekday at 9am"). Every change I make can be undone here. I run nothing and choose no models.</p>
-                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}. I answer from what chief has recorded; I have no tools and change nothing.</p>}
+                  ? <p>Tell me what the workflow should do, or what to change, and I'll build it on the canvas — and ask me anything else while you work: a question about Chief, a run, or something you want to look up. I can also add or change a schedule for it ("every weekday at 9am"). Every change I make can be undone here. I run nothing and choose no models.</p>
+                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}. I answer from what Chief has recorded; I have no tools and change nothing.</p>}
               </div>
             )}
             {turns.map((t, i) => t.role === "user" ? (
@@ -352,10 +352,10 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                   </div>
                 )}
                 {t.meta?.proposal_error && (
-                  <div data-testid="assistant-proposal-error-box" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>That workflow was not accepted.</b> chief did not take what I wrote:{"\n"}{t.meta.proposal_error}</div>
+                  <div data-testid="assistant-proposal-error-box" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>That workflow was not accepted.</b> Chief did not take what I wrote:{"\n"}{t.meta.proposal_error}</div>
                 )}
                 {t.meta?.change_error && (
-                  <div data-testid="assistant-change-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>The canvas was not changed.</b> chief did not accept the workflow I wrote:{"\n"}{t.meta.change_error}</div>
+                  <div data-testid="assistant-change-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>The canvas was not changed.</b> Chief did not accept the workflow I wrote:{"\n"}{t.meta.change_error}</div>
                 )}
                 {t.meta?.schedule && (
                   // Teal for a schedule that is now there, amber for one that is now gone: a delete is the one of the three
@@ -377,12 +377,12 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                   </div>
                 )}
                 {t.meta?.schedule_error && (
-                  <div data-testid="assistant-schedule-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>No schedule was written.</b> chief did not accept what I asked for:{"\n"}{t.meta.schedule_error}</div>
+                  <div data-testid="assistant-schedule-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>No schedule was written.</b> Chief did not accept what I asked for:{"\n"}{t.meta.schedule_error}</div>
                 )}
                 {/* Said where it happened, in words: a conversation that suddenly answers from a fresh session looks like
                     it forgot things, and this is the line that explains why it did not (task 15.98). */}
                 {t.meta?.compacted_from ? (
-                  <div data-testid="assistant-compacted" className="mb-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-600" title="The conversation outgrew the CLI's session, so chief had it summarised and started a fresh session with those notes. Nothing was thrown away.">
+                  <div data-testid="assistant-compacted" className="mb-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-600" title="The conversation outgrew the CLI's session, so Chief had it summarised and started a fresh session with those notes. Nothing was thrown away.">
                     Context compacted · started from notes ({Math.round(t.meta.compacted_from / 1000)}k tokens)
                   </div>
                 ) : null}
@@ -396,7 +396,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                     white bubble with a border. It is a state of the conversation, not a message someone sent, and a filled
                     box above a plain answer read as a third participant (asked 2026-11-23: *"no white background needed for
                     chief bot's thinking hints"*). */}
-                <div data-testid="assistant-thinking" className="mr-8 flex items-center gap-2 border-l-2 border-slate-200 px-2 py-1 text-sm text-slate-500"><Spinner /> {inDesigner ? "Working on the workflow…" : "Reading what chief has recorded…"}</div>
+                <div data-testid="assistant-thinking" className="mr-8 flex items-center gap-2 border-l-2 border-slate-200 px-2 py-1 text-sm text-slate-500"><Spinner /> {inDesigner ? "Working on the workflow…" : "Reading what Chief has recorded…"}</div>
               </>
             )}
           </div>

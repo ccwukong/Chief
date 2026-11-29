@@ -59,7 +59,7 @@ test("E15.32-2 an expression chief will not accept is refused once, corrected in
     expect(a.body.schedule).toMatchObject({ cron: "0 9 * * *" });
     // The correction was asked for in the conversation, with the reason the engine gave, and the block to use.
     const fix = chief.calls().at(-1)!;
-    expect(fix.prompt).toContain("chief did not accept that");
+    expect(fix.prompt).toContain("Chief did not accept that");
     expect(fix.prompt).toContain("invalid cron expression");
     expect(fix.prompt).toContain("chief-schedule block");
     // One schedule exists, and it is the corrected one: the refused expression never reached the store.

@@ -157,7 +157,7 @@ refer to nodes that run before it. Very large values are cut off in prompts (set
 ## How steps share what they found
 
 Every agent step runs as its own session. Steps do not share a conversation or a memory. What
-they share is the **result** of each step, which chief stores in its database as JSON, in whatever
+they share is the **result** of each step, which Chief stores in its database as JSON, in whatever
 shape the step returned. You do not define a schema for it (an `output-schema` is optional and
 only there when you want to insist on a shape).
 
@@ -211,16 +211,16 @@ Run the agent CLI with a prompt.
 | `permission-mode` | Claude Code permission mode |
 | `cwd` | Working directory (default: the directory of the workflow file) |
 | `timeout` | For example `10m`. Default 30 minutes |
-| `irreversible` | `true` if the node does something that cannot be undone. chief asks before running it; `confirm: false` skips that question |
+| `irreversible` | `true` if the node does something that cannot be undone. Chief asks before running it; `confirm: false` skips that question |
 
-chief appends a short contract to every prompt. The agent must finish with a JSON block, list the
+Chief appends a short contract to every prompt. The agent must finish with a JSON block, list the
 writes it performed in `side_effects`, and return a question instead of writing when the prompt
 tells it to ask first. You do not need to repeat any of that in your prompt.
 
 ### Agent CLIs
 
 `agent:` on the workflow or on a node picks the CLI; the `default-adapter` setting applies
-otherwise. They behave the same towards chief (sessions, gates, pause and resume) and differ
+otherwise. They behave the same towards Chief (sessions, gates, pause and resume) and differ
 in what the CLI itself allows:
 
 | `agent` | CLI | `mcp:` restriction | `tools: none` / `read-only` | `tools: default` or a list | Cost reported |
@@ -370,7 +370,7 @@ Every script runs sandboxed. By default it:
   directory (`$TMPDIR`);
 - can read most of the disk, but not credentials and secrets (`~/.ssh`, `~/.aws`, the agent CLIs'
   own folders such as `~/.claude`, `~/.gemini` and `~/.local/share/opencode`, keychains, …) or
-  chief's own data;
+  Chief's own data;
 - sees only `PATH`, `HOME`, `TMPDIR` and `LANG` from the environment.
 
 A node can widen this:
@@ -389,7 +389,7 @@ nodes:
 
 - A workflow with a widened node must be approved before it runs: `chief workflow approve <name>`.
   The approval is tied to the script's content, so changing the script asks again.
-- Some paths can never be granted: credentials, chief's data, shell start-up files,
+- Some paths can never be granted: credentials, Chief's data, shell start-up files,
   `~/Library/LaunchAgents`, `.git/hooks` and `.git/config`, and anything outside your home directory.
 - `sandbox` accepts only those three keys. There is no way to turn the sandbox off.
 - On Linux and Windows there is no sandbox backend yet, so script nodes are disabled there.
@@ -520,7 +520,7 @@ gate.
 In the app, open **Schedules**: the same list with each expression in words, its next run, and
 buttons to add, disable and remove one. The expression and the inputs are edited **in the list** —
 click, change, and it saves when you leave the field — and each row's `#3` is the schedule's number,
-which is what you quote to chief bot ("move #3 to 18:00", "pause #3", "remove #3"). chief bot writes
+which is what you quote to Chief bot ("move #3 to 18:00", "pause #3", "remove #3"). Chief bot writes
 schedules too, including the JSON inputs a run needs: *"run daily-slack every weekday at 10am for the
 payments team"* is a schedule with `{"team": "payments"}`, checked like one added by hand. Or from a
 terminal:
@@ -530,9 +530,9 @@ chief schedule add daily-slack "30 8 * * 1-5"    # weekdays at 08:30, local time
 chief serve                                       # schedules fire while this runs
 ```
 
-Schedules fire while chief runs. The desktop app keeps running after you close its window, until
+Schedules fire while Chief runs. The desktop app keeps running after you close its window, until
 you quit it, so a schedule on your laptop works with no window open; a `chief serve` started in a
 terminal stops with that terminal.
 
-A scheduled run stops at its first gate like any other; chief shows a macOS notification when a
+A scheduled run stops at its first gate like any other; Chief shows a macOS notification when a
 gate is waiting (setting `notify`).

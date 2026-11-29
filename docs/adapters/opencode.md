@@ -31,12 +31,12 @@ Every line has `type`, `timestamp`, `sessionID` and a `part`.
 | `step_finish` (`part.reason`, `part.tokens`, `part.cost`) | Usage per step. `reason: "tool-calls"` means another step follows; any other reason (`stop`) ends the turn |
 | `error` (`error.name`, `error.data.message`) | Failure |
 
-`tokens` has `input`, `output`, `reasoning` and `cache.{read,write}`. chief adds them up over the
+`tokens` has `input`, `output`, `reasoning` and `cache.{read,write}`. Chief adds them up over the
 steps and counts reasoning as output. **`cost` is in USD** (0 for free models), so budgets do
 limit OpenCode nodes. The result is the text of the last step that wrote any.
 
 A bad model gives an `error` event (`UnknownError`, "Unexpected server error…") and no
-`step_finish`. chief fails the node with the message.
+`step_finish`. Chief fails the node with the message.
 
 ## Resume
 
@@ -48,11 +48,11 @@ first turn's context.
 - **Discovery:** `opencode debug config` prints the resolved configuration for the folder (global
   `~/.config/opencode/opencode.json[c]` merged with the project's `opencode.json`), and its `mcp`
   map gives the servers. `opencode mcp list` connects to each server and prints its status
-  (`connected`, `failed` with the error on the next line, `disabled`), which chief keeps with the
+  (`connected`, `failed` with the error on the next line, `disabled`), which Chief keeps with the
   server.
 - **Per-run scoping:** OpenCode merges the JSON in `OPENCODE_CONFIG_CONTENT` over its own
   configuration, deep-merging each server's entry (checked with `opencode debug config`). For a
-  node restricted with `mcp:`, chief sets `{"mcp":{"<other>":{"enabled":false}}}` for every server
+  node restricted with `mcp:`, Chief sets `{"mcp":{"<other>":{"enabled":false}}}` for every server
   the node did not choose, for that process only. An `OPENCODE_CONFIG_CONTENT` that is already set
   is kept and merged. A node that is not restricted gets no override. The run record shows the
   override in front of the command line.
@@ -65,6 +65,6 @@ first turn's context.
 
 - Whether the `plan` agent may call MCP tools that write (OpenCode's default permission for MCP
   tools is to allow).
-- The behaviour on SIGINT (pause). The fake CLI covers chief's side.
-- The exact wording of the "needs authentication" status in `opencode mcp list`. chief matches any
+- The behaviour on SIGINT (pause). The fake CLI covers Chief's side.
+- The exact wording of the "needs authentication" status in `opencode mcp list`. Chief matches any
   status that starts with "needs".

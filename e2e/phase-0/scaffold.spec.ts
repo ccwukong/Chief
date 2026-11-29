@@ -119,7 +119,7 @@ test("E0.6-1 mcp list shows the servers the agent CLI has right now", ({ chief }
   expect(chief.mcpReads()).toEqual({ control: 1, probes: 0, lists: 0 });
   const text = chief.run(["mcp", "list"]).stdout;
   expect(text).toMatch(/slack\s+claude-code\s+connected\s+claude\.ai Slack/);
-  expect(text).toContain("chief does not configure MCP servers");
+  expect(text).toContain("Chief does not configure MCP servers");
 });
 
 test("E0.6-2 chief has no commands to add, remove or discover MCP servers", ({ chief }) => {
