@@ -23,7 +23,7 @@ test("E9.68-1 several runs at once: the plan says what runs in parallel, and the
     "spawns a fresh CLI process",
     "waiting_gate",
     "owner_pid",
-    "No global cap",
+    "A cap since 17.6",
   ]) expect(plain, claim).toContain(claim);
   for (const f of ["server/app.ts", "server/scheduler.ts", "engine/engine.ts", "util/proc.ts"]) {
     expect(section, f).toContain(f);

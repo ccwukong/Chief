@@ -19,7 +19,7 @@ hermes chat -q "<prompt>" --format stream-json \
 
 - **The prompt is an argument**, as the CLI documents for `-q`. Chief passes it as one argv entry
   without a shell, so nothing in it is interpreted. The run record keeps the flags and records the
-  prompt in its own row, exactly as the Cursor adapter does; it is not duplicated in the command line.
+  prompt in its own row, exactly as the Grok Build adapter does; it is not duplicated in the command line.
 - `--format stream-json` requires `-q`, implies `--quiet`, and rejects `--tui`. Chief passes it on
   every call, including a resumed one.
 - `-m/--model` is passed only when the step names a model.
@@ -77,7 +77,7 @@ and manages them with `hermes mcp`. Chief parses that file with the `yaml` packa
 the CLI for the list and never writes to it. `url` is shown as the target for a remote server;
 `command` plus `args` for a stdio one. `enabled: false` (or `disabled: true`) is shown as disabled.
 
-**Scoping is by instruction only**, as for Cursor and Antigravity. The CLI documents no flag that
+**Scoping is by instruction only**, as for Grok Build and Antigravity. The CLI documents no flag that
 names the servers one run may use (`-t/--toolsets` enables toolsets, not servers, and `--safe-mode`
 disables *all* customizations including MCP servers and requires an explicit model). So Chief tells
 the node in the prompt which servers it may use, or that it may use none. A Hermes step could still

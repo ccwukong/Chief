@@ -6,7 +6,6 @@ drives; that is the only thing they are used for, and each belongs to its vendor
 | File | CLI | Where it came from |
 |---|---|---|
 | `claude.svg` | Claude Code | [Simple Icons](https://simpleicons.org) (`claude`), CC0 1.0. The mark is Claude's; the tile around it is ours |
-| `cursor.svg` | Cursor | Simple Icons (`cursor`), CC0 1.0 |
 | `opencode.svg` | OpenCode | Simple Icons (`opencode`), CC0 1.0 |
 | `hermes.png` | Hermes | NousResearch/hermes-agent, the app's own icon (`apps/bootstrap-installer/src-tauri/icons/128x128.png`), MIT |
 | `antigravity.svg` | Google Antigravity | [antigravity.google/press](https://antigravity.google/press/) — the official press kit's "Icon – Full Color" (`antigravity-icon__full-color.svg`), which exists to be used when saying what works with the product |
@@ -17,9 +16,11 @@ are the vendors' and are not licensed by it. Using a mark to say truthfully that
 product is the usual nominative use, and it stops there: no logo here is used to suggest a vendor
 endorses chief, and the tiles are neutral so a mark never borrows a brand's colour scheme.
 
-## Every mark now comes from the vendor
+## Every mark comes from the vendor, and one CLI has none
 
-There is no CLI in the strip without one. Each was taken from a source the vendor publishes for this use,
+**Grok Build is in the strip by name only.** It took Cursor's place (task 15.137), and `cursor.svg` went with
+it. Simple Icons has no Grok or xAI drawing and no xAI asset published for this use was found on 2026-12-01,
+so there is no file to commit; when xAI publishes one, add it as described below. Every other mark was taken from a source the vendor publishes for this use,
 and the two that needed extra care are recorded here:
 
 - **Codex / OpenAI** — [brand kit](https://openai.com/brand/), whose usage terms permit a third party to

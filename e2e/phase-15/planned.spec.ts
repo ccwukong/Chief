@@ -27,6 +27,3 @@ test("E15.6-2 the LaunchAgent recipe loads a server that outlives its shell", ()
   test.skip(true, "Phase 15 is planned, not built (dev plan §7, task 15.6)");
 });
 
-test("E15.7-1 a failed or completed run notifies when nothing is watching, unless notify is off", () => {
-  test.skip(true, "Phase 15 is planned, not built (dev plan §7, task 15.7)");
-});

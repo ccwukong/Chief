@@ -16,7 +16,7 @@ import { Checkbox } from "../components/ui/checkbox";
 const ADD_SERVERS: Record<string, string> = {
   "claude-code": "claude mcp",
   codex: "the [mcp_servers.*] tables in ~/.codex/config.toml",
-  cursor: "~/.cursor/mcp.json",
+  "grok-build": "the [mcp_servers.*] tables in ~/.grok/config.toml (grok mcp)",
   antigravity: "~/.gemini/config/mcp_config.json",
   opencode: "its own configuration (opencode debug config shows what it resolved)",
   hermes: "the mcp_servers: key in ~/.hermes/config.yaml (hermes mcp)",
@@ -314,6 +314,150 @@ function GateFields({ node, change, adapter }: { node: any; change: Change; adap
   );
 }
 
+/**
+ * A wait step (task 17.1): how often to look, for how long, what "it happened" means, and the one step that looks.
+ */
+function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, p }: { node: any; change: Change; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[]; p: string }) {
+  const check = node.check ?? { type: "agent", prompt: "" };
+  const changeCheck: Change = (patch) => change({ check: { ...check, ...patch } });
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <Txt label="Check every" help="every" testid={`${p}every`} value={node.every} onChange={(v) => change({ every: v })} placeholder="15m" />
+        <Txt label="Stop waiting after" help="deadline" testid={`${p}deadline`} value={node.deadline} onChange={(v) => change({ deadline: v })} placeholder="3d" />
+      </div>
+      <Txt label="It has happened when" help="wait-until" testid={`${p}until`} value={node.until} onChange={(v) => change({ until: v })} placeholder="{{check.output.done}}"
+        hint="One value from the check's result. The run goes on when it is true; otherwise Chief checks again later." />
+      <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">The check (it runs each time, and starts clean each time)</div>
+      <Field label="Checked by" help="check">
+        <Select data-testid={`${p}check-type`} value={check.type ?? "agent"}
+          onChange={(e) => change({ check: e.target.value === "script" ? { type: "script", run: "" } : { type: "agent", prompt: "" } })}>
+          <option value="agent">an agent</option>
+          <option value="script" disabled={!scriptsEnabled}>a script{scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
+        </Select>
+      </Field>
+      {check.type === "script" ? <ScriptFields node={check} change={changeCheck} p={`${p}check-`} /> : <AgentFields node={check} change={changeCheck} servers={servers} p={`${p}check-`} adapter={adapter} adapters={adapters} />}
+    </>
+  );
+}
+
+/** A step that runs another workflow (task 17.2). The names come from the server, so a typo is not a way to fail a run. */
+function CallFields({ node, change, p }: { node: any; change: Change; p: string }) {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => { get("/api/workflows").then((r: any) => setNames((Array.isArray(r) ? r : r?.workflows ?? []).map((w: any) => w.name))).catch(() => { /* the field is still a text box */ }); }, []);
+  return (
+    <>
+      <Field label="Workflow to run" help="call-workflow">
+        <Select data-testid={`${p}workflow`} value={node.workflow ?? ""} onChange={(e) => change({ workflow: e.target.value })}>
+          <option value="">choose a workflow…</option>
+          {[...new Set([...(node.workflow ? [node.workflow] : []), ...names])].map((n) => <option key={n} value={n}>{n}</option>)}
+        </Select>
+      </Field>
+      <Field label="Its inputs" help="call-inputs">
+        <JsonField testid={`${p}inputs`} value={node.inputs ?? {}} onChange={(v) => change({ inputs: v })} rows={4} placeholder={'{ "ticket": "{{item.key}}" }'} />
+      </Field>
+      <label className="mb-2 flex items-center gap-2 text-sm">
+        <Checkbox data-testid={`${p}detach`} checked={!!node.detach} onCheckedChange={(v) => change({ detach: !!v, ...(v ? {} : { key: undefined }) })} />
+        Start it and go on without waiting for it <Help id="detach" />
+      </label>
+      {node.detach && <Txt label="Start it only once per" help="call-key" testid={`${p}key`} value={node.key} onChange={(v) => change({ key: v })} placeholder="review-{{item.key}}"
+        hint="A name for this piece of work. If a run was already started under the same name, no second one is started." />}
+    </>
+  );
+}
+
+/**
+ * A loop's own fields and its steps (task 16.9). The steps are a short ordered list, not a graph of their own: they run
+ * top to bottom, then the loop asks whether it is done. One step is open at a time, so the panel stays a form and not a
+ * second canvas.
+ */
+function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
+  const steps: any[] = node.nodes ?? [];
+  const [open, setOpen] = useState(0);
+  const setSteps = (next: any[]) => change({ nodes: next });
+  const patch = (i: number): Change => (p) => setSteps(steps.map((s, k) => (k === i ? { ...s, ...p } : s)));
+  const taken = new Set(steps.map((s) => s.id));
+  const add = (type: "agent" | "gate" | "script" | "wait" | "workflow") => {
+    let id: string = type === "gate" ? "verdict" : type === "agent" ? "step" : type === "wait" ? "wait" : type === "workflow" ? "run" : "check", k = 2;
+    while (taken.has(id)) id = `${id.replace(/-\d+$/, "")}-${k++}`;
+    const made = type === "agent" ? { id, type, prompt: "" } : type === "script" ? { id, type, run: "" }
+      : type === "wait" ? { id, type, every: "15m", deadline: "3d", until: "{{check.output.done}}", check: { type: "agent", prompt: "" } }
+      : type === "workflow" ? { id, type, workflow: "", inputs: {} } : { id, type, kind: "approve", value: steps.length ? `{{round.${steps[steps.length - 1].id}.output}}` : "" };
+    setSteps([...steps, made]);
+    setOpen(steps.length);
+  };
+  const move = (i: number, by: number) => {
+    const next = [...steps];
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    setSteps(next);
+    setOpen(i + by);
+  };
+  const first = steps[0]?.id ?? "<step>";
+  return (
+    <>
+      <Txt label="Done when" help="until" testid="node-until" value={node.until} onChange={(v) => change({ until: v })} placeholder="{{round.verdict.output.approved}}"
+        hint="One value from this round. The loop ends when it is true; otherwise the steps run again." />
+      <Field label="At most this many rounds" help="max-rounds">
+        <Input type="number" min={1} max={50} data-testid="node-max-rounds" value={node["max-rounds"] ?? 5} onChange={(e) => change({ "max-rounds": Math.max(1, Number(e.target.value) || 1) })} />
+      </Field>
+      <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">Steps of one round, in order</div>
+      <p className="mb-2 text-xs text-slate-600">
+        A step reads this round with {`{{round.${first}.output}}`} and the round before with {`{{previous.${first}.output}}`} — which is empty in round 1.
+      </p>
+      <ol className="space-y-2" data-testid="loop-steps">
+        {steps.map((s, i) => (
+          <li key={i} className="rounded border border-slate-300" data-testid={`loop-step-${i}`}>
+            <div className="flex items-center gap-1 px-2 py-1.5">
+              <Button variant="ghost" size="sm" className="h-7 min-w-0 flex-1 justify-start gap-2 px-1" data-testid={`loop-step-open-${i}`} aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
+                <span className="text-slate-500">{i + 1}.</span>
+                <span className="truncate font-medium">{s.id || "(no id)"}</span>
+                <span className="rounded bg-slate-200 px-1.5 text-2xs font-semibold uppercase text-slate-800">{s.type === "gate" ? `${s.kind} gate` : s.type}</span>
+              </Button>
+              <Button variant="ghost" size="icon-sm" data-testid={`loop-step-up-${i}`} aria-label={`Move ${s.id} earlier`} title="Move earlier" disabled={i === 0} onClick={() => move(i, -1)}>↑</Button>
+              <Button variant="ghost" size="icon-sm" data-testid={`loop-step-down-${i}`} aria-label={`Move ${s.id} later`} title="Move later" disabled={i === steps.length - 1} onClick={() => move(i, 1)}>↓</Button>
+              <TrashButton testid={`loop-step-remove-${i}`} size="sm" label={`Remove step ${s.id} from the loop`} disabled={steps.length === 1} title={steps.length === 1 ? "A loop needs at least one step" : `Remove “${s.id}” from the loop`}
+                onClick={() => { setSteps(steps.filter((_, k) => k !== i)); setOpen(-1); }} />
+            </div>
+            {open === i && (
+              <div className="border-t border-slate-200 px-2 pb-2 pt-3">
+                <Txt label="Id (lower-case kebab-case)" testid="loop-step-id" value={s.id} onChange={(v) => patch(i)({ id: v })}
+                  hint={`Read in this loop as {{round.${s.id || "<id>"}.output}}; after the loop as {{nodes.${node.id}.output.last.${s.id || "<id>"}}}.`} />
+                {s.type === "agent" && (
+                  <>
+                    <AgentFields node={s} change={patch(i)} servers={servers} p="loop-step-" adapter={adapter} adapters={adapters} />
+                    <Field label="From round 2 on" help="session">
+                      <Select data-testid="loop-step-session" value={s.session ?? "continue"} onChange={(e) => patch(i)({ session: e.target.value })}>
+                        <option value="continue">continue its own conversation (it remembers its last answer)</option>
+                        <option value="fresh">start clean each round (an independent second look)</option>
+                      </Select>
+                    </Field>
+                  </>
+                )}
+                {s.type === "script" && <ScriptFields node={s} change={patch(i)} p="loop-step-" />}
+                {s.type === "wait" && <WaitFields node={s} change={patch(i)} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} p="loop-step-" />}
+                {s.type === "workflow" && <CallFields node={s} change={patch(i)} p="loop-step-" />}
+                {s.type === "gate" && (
+                  <>
+                    <GateFields node={s} change={patch(i)} adapter={adapter} />
+                    {s.kind === "approve" && <p className="text-xs text-slate-600" data-testid="loop-gate-note">In a loop this gate has a third answer, <b>Ask for changes</b>: what you write goes to the next round as {`{{previous.${s.id}.output.text}}`}, and <code>approved</code> is false.</p>}
+                  </>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" data-testid="loop-add-agent" onClick={() => add("agent")}>Add an agent step</Button>
+        <Button variant="outline" size="sm" data-testid="loop-add-gate" onClick={() => add("gate")}>Add a gate</Button>
+        {scriptsEnabled && <Button variant="outline" size="sm" data-testid="loop-add-script" onClick={() => add("script")}>Add a script</Button>}
+        <Button variant="outline" size="sm" data-testid="loop-add-wait" onClick={() => add("wait")}>Add a wait</Button>
+        <Button variant="outline" size="sm" data-testid="loop-add-workflow" onClick={() => add("workflow")}>Run a workflow</Button>
+      </div>
+    </>
+  );
+}
+
 export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, adapter, adapters }: { node: NodeDef; change: Change; onDelete: () => void; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
   const inner = node.node ?? {};
   const changeInner: Change = (patch) => change({ node: { ...inner, ...patch } });
@@ -332,9 +476,12 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
       {node.type === "agent" && <AgentFields node={node} change={change} servers={servers} p="node-" adapter={adapter} adapters={adapters} />}
       {node.type === "script" && <ScriptFields node={node} change={change} p="node-" />}
       {node.type === "gate" && <GateFields node={node} change={change} adapter={adapter} />}
-      {node.type === "map" && (
+      {node.type === "wait" && <WaitFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} p="node-" />}
+      {node.type === "workflow" && <CallFields node={node} change={change} p="node-" />}
+      {node.type === "loop" && <LoopFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} />}
+      {node.type === "for-each" && (
         <>
-          <Txt label="Over (the list to fan out on)" help="over" testid="node-over" value={typeof node.over === "string" ? node.over : JSON.stringify(node.over ?? "")} onChange={(v) => change({ over: v })} placeholder="{{nodes.choose.output.selected}}" />
+          <Txt label="Over (the list to go through)" help="over" testid="node-over" value={typeof node.over === "string" ? node.over : JSON.stringify(node.over ?? "")} onChange={(v) => change({ over: v })} placeholder="{{nodes.choose.output.selected}}" />
           <div className="grid grid-cols-3 gap-2">
             <Txt label="Mode" help="mode" testid="node-mode" value={node.mode} onChange={(v) => change({ mode: v })} placeholder="sequential" hint="sequential, parallel or a template" />
             <Field label="Max parallel" help="max-parallel"><Input type="number" min={1} data-testid="node-max-parallel"  value={node["max-parallel"] ?? 3} onChange={(e) => change({ "max-parallel": Number(e.target.value) || 1 })} /></Field>
@@ -342,17 +489,21 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
               <Select data-testid="node-on-error"  value={node["on-error"] ?? "fail"} onChange={(e) => change({ "on-error": e.target.value })}><option value="fail">fail</option><option value="continue">continue</option></Select>
             </Field>
           </div>
-          <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">Inner node (runs once per item; use {"{{item}}"})</div>
+          <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">The step that runs once per item (it reads the item as {"{{item}}"})</div>
           <Field label="Inner node type" help="inner-type">
             <Select data-testid="inner-type"  value={inner.type ?? "agent"}
-              onChange={(e) => change({ node: e.target.value === "script" ? { type: "script", run: "" } : { type: "agent", prompt: "", mcp: [] } })}>
+              onChange={(e) => change({ node: e.target.value === "script" ? { type: "script", run: "" } : e.target.value === "workflow" ? { type: "workflow", workflow: "", inputs: {} } : { type: "agent", prompt: "", mcp: [] } })}>
               <option value="agent">agent</option>
               <option value="script" disabled={!scriptsEnabled}>script{scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
+              <option value="workflow">run a workflow</option>
             </Select>
           </Field>
-          {inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
+          {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
         </>
       )}
+      {/* Every kind of step can be made optional (task 17.5): one value, and the step is skipped unless it is true. */}
+      <Txt label="Only run when (optional)" help="when" testid="node-when" value={node.when} onChange={(v) => change({ when: v })} placeholder="{{nodes.plan.output.deploy}}"
+        hint="Leave empty to always run. With a value, the step is skipped unless that value is true, and the steps after it go on." />
     </div>
   );
 }

@@ -116,7 +116,7 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
 // ── the prompts ────────────────────────────────────────────────────────────
 
 const INSTRUCTIONS = [
-  "You are the assistant in Chief, a local tool that runs automated workflows made of steps: `agent` (an agent CLI given a prompt and MCP servers), `script` (a sandboxed local script), `gate` (the run stops and asks the person) and `map` (one inner step repeated over a list). Every step is its own agent session; steps share stored results, not a conversation.",
+  "You are the assistant in Chief, a local tool that runs automated workflows made of steps: `agent` (an agent CLI given a prompt and MCP servers), `script` (a sandboxed local script), `gate` (the run stops and asks the person), `for-each` (one inner step repeated over a list; older workflows wrote it `map`) `loop` (a short sequence of steps repeated in rounds until a value says it is done), `wait` (one check repeated on a timer until something outside Chief has happened; between checks the run is parked and costs nothing) and `workflow` (another workflow run as one step, as a run of its own). Any step may have `when`, which skips it unless a value is true. Every step is its own agent session; steps share stored results, not a conversation.",
   "A person using Chief asks you a question. Answer it from the record below when the question is about Chief, a workflow or a run; when it is about anything else, answer from what you know.",
   "",
   "How to answer:",
@@ -194,7 +194,7 @@ function clip(s: string, n: number): string {
 }
 const j = (v: unknown) => (v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
-function describeRun(store: Store, run: RunRow): string {
+export function describeRun(store: Store, run: RunRow): string {
   const wf = store.getWorkflow(run.workflow_id);
   const out: string[] = ["## Run", "", `Run #${run.id} of workflow "${wf?.name ?? run.workflow_id}" (version ${run.workflow_version}). Status: ${run.status}.`];
   if (run.error) out.push(`Run error: ${run.error}`);
@@ -205,8 +205,9 @@ function describeRun(store: Store, run: RunRow): string {
   if (inputs && Object.keys(inputs).length) out.push("Inputs the run ran with:", "```json", clip(j(inputs), LIMIT.inputs), "```");
   out.push("", "## The workflow's steps, as drawn", "");
   for (const n of def.nodes ?? []) {
-    const inner = n.type === "map" ? n.node : n;
-    const bits = [n.type === "map" ? `map over ${j(n.over)} (${n.mode ?? "sequential"}), inner step: ${inner?.type ?? "?"}` : n.type];
+    const inner = n.type === "for-each" ? n.node : n;
+    const bits = [n.type === "for-each" ? `for each item of ${j(n.over)} (${n.mode ?? "sequential"}), inner step: ${inner?.type ?? "?"}` : n.type === "loop" ? `loop: repeats ${(n.nodes ?? []).map((s: any) => `${s.id} (${s.type})`).join(" → ")} until ${j(n.until)}, at most ${n["max-rounds"] ?? 5} rounds` : n.type === "wait" ? `wait: checks every ${n.every ?? "15m"} with a ${n.check?.type ?? "?"} step until ${j(n.until)}, for at most ${n.deadline}` : n.type === "workflow" ? `${n.detach ? "starts" : "runs"} the workflow ${j(n.workflow)}${n.key ? `, once per ${j(n.key)}` : ""}` : n.type];
+    if (n.when) bits.push(`only when ${j(n.when)}`);
     if (n.type === "gate") bits.push(`kind ${n.kind}`);
     if (inner?.model) bits.push(`model ${inner.model}`);
     if (inner?.agent) bits.push(`agent CLI ${inner.agent}`);
@@ -377,8 +378,8 @@ const COMPACT_TURNS = 40;
 /**
  * How large a resumed conversation may get before chief compacts it, in tokens as the CLI reports them.
  *
- * A default, and a setting: `assistant-context-budget`. 100k is below Claude's window and above what `cursor-agent` will
- * hold, so a conversation is compacted before either CLI has to refuse. Measured against the last answer's
+ * A default, and a setting: `assistant-context-budget`. 100k is below Claude's window and above what a CLI
+ * with no compaction will hold, so a conversation is compacted before any CLI has to refuse. Measured against the last answer's
  * `input_tokens`, which is what the CLI actually read — not against a model's window, which chief does not know.
  */
 const DEFAULT_CONTEXT_BUDGET = 100_000;
@@ -391,7 +392,7 @@ export const contextBudget = (store: Store): number => {
  * Write the conversation's memory: a compact, dated summary of everything before `through`, made by asking the CLI.
  *
  * **Why chief does this rather than the CLI.** A resumed session's context is the CLI's own; chief cannot see into it or
- * trim it. Claude Code compacts its own session, but `cursor-agent` has none and refuses outright once it is full — so a
+ * trim it. Claude Code compacts its own session, but not every CLI does (`cursor-agent`, where this was found, refused outright once it was full) — so a
  * conversation that outgrows a session is only survivable if chief can start a *fresh* one, and a fresh one needs to know
  * what came before. That is this: one call with no session and no tools, and the last exchange of the conversation.
  *

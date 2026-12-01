@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, test } from "../helpers";
+import { expect, fake, showInput, test } from "../helpers";
 
 /**
  * Task 15.89: what a run's page says about a step's prompt and its JSON.
@@ -19,7 +19,10 @@ async function openStep(page: Page, url: string) {
   await page.setViewportSize({ width: 1400, height: 950 });
   await page.goto(url);
   await expect(tid(page, "sidenav")).toBeVisible();
-  await page.locator('[data-testid^="node-run-"]').first().click();
+  // A finished run opens with its last step's details shown, and the input folded under the result (16.2).
+  const row = page.locator('[data-testid^="node-run-"]').first();
+  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  await showInput(page);
   await expect(tid(page, "node-input")).toBeVisible();
 }
 

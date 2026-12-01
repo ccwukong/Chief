@@ -98,13 +98,20 @@ test("E6.2-1 the app shell navigates between pages without console errors", asyn
   page.on("pageerror", (e) => problems.push(String(e)));
   await page.goto(srv.url + "/");
   for (const p of ["designer", "settings", "runs"]) {
-    await tid(page, `nav-${p}`).click();
+    // Settings is a rail item; the designer and the runs are views of Workflows, chosen on its tab strip, which
+    // Settings does not draw — so from there the way back is the rail item first.
+    if (p === "settings") await tid(page, "nav-settings").click();
+    else {
+      if (!(await tid(page, "workflows-tabs").count())) await tid(page, "nav-workflows").click();
+      await tid(page, `workflows-tab-${p}`).click();
+      await expect(tid(page, `workflows-tab-${p}`)).toHaveAttribute("aria-current", "page");
+    }
     await expect(tid(page, `page-${p}`)).toBeVisible();
-    await expect(tid(page, `nav-${p}`)).toHaveAttribute("aria-current", "page");
+    await expect(tid(page, p === "settings" ? "nav-settings" : "nav-workflows")).toHaveAttribute("aria-current", "page");
     expect(page.url()).toContain(`#/${p}`);
   }
   await expect(tid(page, "canvas")).toBeHidden();
-  await tid(page, "nav-designer").click();
+  await tid(page, "workflows-tab-designer").click();
   await expect(tid(page, "canvas")).toBeVisible();
   await expect(tid(page, "gates-badge")).toHaveText("0 gates waiting");
   await page.waitForTimeout(300);
@@ -308,6 +315,7 @@ nodes:
   let id = await startRun(srv, "appr");
   await page.goto(`${srv.url}/#/runs/${id}`);
   await expect(tid(page, "gate-message")).toHaveText("Send this?");
+  await tid(page, "gate-edit").click(); // 16.3: the proposal is shown for reading, and the box to edit it is one click away
   await expect(tid(page, "gate-value")).toHaveValue("Hello team");
   await tid(page, "gate-value").fill("Hello everyone");
   await tid(page, "gate-approve").click();
@@ -336,6 +344,7 @@ nodes:
   await page.goto(`${srv.url}/#/runs/${id}`);
   await expect(page.locator('[data-reason="needs_input"]')).toBeVisible();
   await expect(tid(page, "gate-message")).toHaveText("Post this review?");
+  await tid(page, "gate-edit").click(); // 16.3: the proposal is shown for reading, and the box to edit it is one click away
   await expect(tid(page, "gate-value")).toHaveValue(/"body": "LGTM"/);
   await tid(page, "gate-value").fill('{"body": "Please split this PR"}');
   await tid(page, "gate-text").fill("be kind");
@@ -359,7 +368,8 @@ edges: [work -> feedback]
   let id = await startRun(srv, "fb");
   await page.goto(`${srv.url}/#/runs/${id}`);
   await expect(tid(page, "gate-message")).toHaveText("How did it go?");
-  await expect(tid(page, "gate-summary")).toContainText('"done": 2');
+  // Read as a result is read (16.3): the field by its name, not the JSON text.
+  await expect(tid(page, "gate-summary").locator('[data-reading-field="done"]')).toContainText("2");
   await tid(page, "gate-text").fill("looks good");
   await tid(page, "gate-option-redo").click();
   await expect(tid(page, "run-status")).toHaveText("completed");
@@ -590,7 +600,7 @@ edges: [plan -> ok, ok -> each]
   await tid(page, "import-load").click();
   await expect(tid(page, "import-modal")).toHaveCount(0);
   for (const n of ["plan", "ok", "each"]) await expect(tid(page, `flow-node-${n}`)).toBeVisible();
-  await expect(tid(page, "flow-node-each")).toHaveAttribute("data-node-type", "map");
+  await expect(tid(page, "flow-node-each")).toHaveAttribute("data-node-type", "for-each");
   await expect(page.locator(".react-flow__edge")).toHaveCount(2);
   await wfTab(page);
   await expect(tid(page, "wf-name")).toHaveValue("imported");
@@ -689,7 +699,7 @@ test("E6.5-8 without a sandbox backend the Script entry is greyed out and cannot
   await expect(tid(page, "canvas-empty")).toBeVisible();
   // Other blocks still work, and a map cannot pick a script inner node either.
   await dropFromPalette(page, "palette-map", 300, 200);
-  await expect(tid(page, "flow-node-map")).toBeVisible();
+  await expect(tid(page, "flow-node-for-each")).toBeVisible();
   await expect(tid(page, "inner-type").locator('option[value="script"]')).toBeDisabled();
   // Settings says the same.
   await tid(page, "nav-settings").click();
@@ -707,7 +717,7 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await expect(tid(page, "setting-notify")).toBeChecked();
 
   // One path field per agent CLI, in the provider cards: each card shows its own (task 15.14).
-  for (const a of ["claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"]) {
+  for (const a of ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]) {
     await expect(tid(page, `provider-${a}`)).toBeVisible();
     await tid(page, `provider-${a}`).click();
     await expect(tid(page, `setting-${a}-path`)).toBeVisible();

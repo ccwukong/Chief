@@ -3,8 +3,7 @@ import { dbPath } from "../paths.ts";
 import { migrations } from "./migrations/index.ts";
 import type {
   AssistantThreadRow, EventRow, GateRow, McpServerRow, NodeRunRow, NodeRunStatus, RunRow, RunStatus,
-  MessageDirection, MessageRow, ScheduleRow, InputSetRow, SideEffectRow, WorkflowRow, AssistantRow,
-} from "./types.ts";
+  MessageDirection, MessageRow, ScheduleRow, InputSetRow, SideEffectRow, TakeawayRow, WorkflowRow, AssistantRow, PatternsRow } from "./types.ts";
 
 const MAX_MESSAGE_CHARS = 2_000_000;
 /** A definition without its name and the canvas positions of its nodes (neither changes what runs). */
@@ -24,6 +23,11 @@ function parseRow<T>(row: any): T {
     if (k.endsWith("_json")) out[k.slice(0, -5)] = p(v as string | null);
     else out[k] = v;
   }
+  // A for-each step was written `map` until 16.5. What is stored is left as it was written — a record is not rewritten,
+  // and an older Chief reading the same database still finds the word it knows — and it is read here as `for-each`,
+  // the one place every row passes through.
+  if (out.node_type === "map") out.node_type = "for-each";
+  if (Array.isArray(out.definition?.nodes)) for (const n of out.definition.nodes) if (n?.type === "map") n.type = "for-each";
   return out as T;
 }
 
@@ -230,13 +234,21 @@ export class Store {
   }
 
   // ── runs ────────────────────────────────────────────────────────────────
-  createRun(wf: WorkflowRow, inputs: any, budget: any, parentRunId: number | null = null, startFrom: string | null = null, fromInputSet: { id: number; name: string } | null = null): RunRow {
+  createRun(wf: WorkflowRow, inputs: any, budget: any, parentRunId: number | null = null, startFrom: string | null = null, fromInputSet: { id: number; name: string } | null = null, link: { callerRunId?: number | null; callerNodeRunId?: number | null; detached?: boolean; key?: string | null; queued?: boolean } = {}): RunRow {
     const id = this.insert(
-      "INSERT INTO run__runs (workflow_id, workflow_version, definition_json, base_dir, inputs_json, budget_json, parent_run_id, start_from, input_set_id, input_set_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [wf.id, wf.version, j(wf.definition), wf.base_dir, j(inputs ?? {}), j(budget ?? null), parentRunId, startFrom, fromInputSet?.id ?? null, fromInputSet?.name ?? null, now()],
+      "INSERT INTO run__runs (workflow_id, workflow_version, definition_json, base_dir, inputs_json, budget_json, parent_run_id, start_from, input_set_id, input_set_name, caller_run_id, caller_node_run_id, detached, run_key, queued, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [wf.id, wf.version, j(wf.definition), wf.base_dir, j(inputs ?? {}), j(budget ?? null), parentRunId, startFrom, fromInputSet?.id ?? null, fromInputSet?.name ?? null, link.callerRunId ?? null, link.callerNodeRunId ?? null, link.detached ? 1 : 0, link.key ?? null, link.queued ? 1 : 0, now()],
     );
     return this.getRun(id)!;
   }
+  /** The run a caller already started for this piece of work, if any (17.2). */
+  runByKey(workflowId: number, key: string): RunRow | null { return this.one("SELECT * FROM run__runs WHERE workflow_id = ? AND run_key = ? ORDER BY id DESC LIMIT 1", [workflowId, key]); }
+  /** Runs started by a `workflow` step of this run. */
+  calledRuns(callerId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE caller_run_id = ? ORDER BY id", [callerId]); }
+  /** Runs waiting for the server to start them, oldest first. */
+  queuedRuns(): RunRow[] { return this.all("SELECT * FROM run__runs WHERE queued = 1 AND status = 'pending' ORDER BY id"); }
+  /** Finished runs of a workflow, newest first: what `keep-runs` prunes from. */
+  finishedRuns(workflowId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE workflow_id = ? AND status IN ('completed', 'cancelled') ORDER BY id DESC", [workflowId]); }
   getRun(id: number): RunRow | null { return this.one("SELECT * FROM run__runs WHERE id = ?", [id]); }
   /** Runs, newest first, optionally only those of one workflow; `offset` skips the newest ones. */
   listRuns(limit = 50, workflowId?: number, offset = 0): (RunRow & { workflow_name: string })[] {
@@ -260,7 +272,10 @@ export class Store {
     const marks = ids.map(() => "?").join(",");
     this.db.transaction(() => {
       for (const t of ["run__messages", "run__events", "run__side_effects", "run__gates", "run__node_runs"]) this.db.run(`DELETE FROM ${t} WHERE run_id IN (${marks})`, ids);
+      // What a person kept from a run outlives it, and says that its source is gone (16.11).
+      this.db.run(`UPDATE digest__takeaways SET source_deleted_at = ? WHERE run_id IN (${marks}) AND source_deleted_at IS NULL`, [now(), ...ids]);
       this.db.run(`UPDATE run__runs SET parent_run_id = NULL WHERE parent_run_id IN (${marks})`, ids);
+      this.db.run(`UPDATE run__runs SET caller_run_id = NULL, caller_node_run_id = NULL WHERE caller_run_id IN (${marks})`, ids);
       this.db.run(`DELETE FROM run__runs WHERE id IN (${marks})`, ids);
     }).immediate();
   }
@@ -270,10 +285,10 @@ export class Store {
   /** Replace the definition a run follows (a step changed while the run is stopped). */
   updateRunDefinition(id: number, definition: unknown) { this.db.run("UPDATE run__runs SET definition_json = ? WHERE id = ?", [j(definition), id]); }
   childRuns(parentId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE parent_run_id = ? ORDER BY id", [parentId]); }
-  updateRun(id: number, patch: Partial<Record<"status" | "requested_action" | "owner_pid" | "error" | "started_at" | "finished_at" | "tokens_in" | "tokens_out" | "cost_usd", any>> & { budget?: any }) {
+  updateRun(id: number, patch: Partial<Record<"status" | "requested_action" | "owner_pid" | "error" | "started_at" | "finished_at" | "tokens_in" | "tokens_out" | "cost_usd" | "queued", any>> & { budget?: any; worktree?: any }) {
     const sets: string[] = []; const vals: any[] = [];
     for (const [k, v] of Object.entries(patch)) {
-      if (k === "budget") { sets.push("budget_json = ?"); vals.push(j(v)); } else { sets.push(`${k} = ?`); vals.push(v); }
+      if (k === "budget") { sets.push("budget_json = ?"); vals.push(j(v)); } else if (k === "worktree") { sets.push("worktree_json = ?"); vals.push(j(v)); } else { sets.push(`${k} = ?`); vals.push(v); }
     }
     if (!sets.length) return;
     this.db.run(`UPDATE run__runs SET ${sets.join(", ")} WHERE id = ?`, [...vals, id]);
@@ -350,6 +365,60 @@ export class Store {
     return this.all("SELECT * FROM run__side_effects WHERE run_id = ? ORDER BY id", [filter.runId]);
   }
   markReverted(sideEffectId: number) { this.db.run("UPDATE run__side_effects SET reverted_at = ? WHERE id = ?", [now(), sideEffectId]); }
+
+  // ── takeaways ───────────────────────────────────────────────────────────
+  getTakeaway(runId: number): TakeawayRow | null { return this.one("SELECT * FROM digest__takeaways WHERE run_id = ?", [runId]); }
+  takeawayById(id: number): TakeawayRow | null { return this.one("SELECT * FROM digest__takeaways WHERE id = ?", [id]); }
+  /** Start (or restart) a run's takeaway. The person's own note is kept: regenerating rewrites the reading, not them. */
+  beginTakeaway(v: { run_id: number; workflow_id: number | null; workflow_name: string }): TakeawayRow {
+    const t = now();
+    this.db.run(
+      `INSERT INTO digest__takeaways (run_id, workflow_id, workflow_name, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)
+       ON CONFLICT(run_id) DO UPDATE SET status = 'pending', error = NULL, updated_at = excluded.updated_at`,
+      [v.run_id, v.workflow_id, v.workflow_name, t, t]);
+    return this.getTakeaway(v.run_id)!;
+  }
+  finishTakeaway(runId: number, v: { body?: any; error?: string | null; adapter?: string | null; model?: string | null; usage?: any }) {
+    this.db.run("UPDATE digest__takeaways SET status = ?, body_json = COALESCE(?, body_json), error = ?, adapter = ?, model = ?, usage_json = ?, updated_at = ? WHERE run_id = ?",
+      [v.error ? "failed" : "ready", v.body === undefined ? null : j(v.body), v.error ?? null, v.adapter ?? null, v.model ?? null, v.usage === undefined ? null : j(v.usage), now(), runId]);
+  }
+  setTakeawayNote(id: number, note: string) { this.db.run("UPDATE digest__takeaways SET note = ?, updated_at = ? WHERE id = ?", [note, now(), id]); }
+  deleteTakeaway(id: number) { this.db.run("DELETE FROM digest__takeaways WHERE id = ?", [id]); }
+  private takeawayWhere(v: { workflow?: string; q?: string }): { sql: string; params: any[] } {
+    const parts: string[] = [], params: any[] = [];
+    if (v.workflow) { parts.push("workflow_name = ?"); params.push(v.workflow); }
+    if (v.q?.trim()) { parts.push("(body_json LIKE ? OR note LIKE ? OR workflow_name LIKE ?)"); const like = `%${v.q.trim().replace(/[%_]/g, " ")}%`; params.push(like, like, like); }
+    return { sql: parts.length ? `WHERE ${parts.join(" AND ")}` : "", params };
+  }
+  listTakeaways(v: { workflow?: string; q?: string; limit: number; offset: number }): TakeawayRow[] {
+    const w = this.takeawayWhere(v);
+    return this.all(`SELECT * FROM digest__takeaways ${w.sql} ORDER BY id DESC LIMIT ? OFFSET ?`, [...w.params, v.limit, v.offset]);
+  }
+  countTakeaways(v: { workflow?: string; q?: string } = {}): number {
+    const w = this.takeawayWhere(v);
+    return (this.db.query(`SELECT COUNT(*) AS n FROM digest__takeaways ${w.sql}`).get(...w.params) as any).n as number;
+  }
+  // ── patterns across runs (16.14) ────────────────────────────────────────
+  /** The newest reading, whatever its state, and the newest one that succeeded (shown while a new one is written). */
+  latestPatterns(): PatternsRow | null { return this.one("SELECT * FROM digest__patterns ORDER BY id DESC LIMIT 1"); }
+  latestReadyPatterns(): PatternsRow | null { return this.one("SELECT * FROM digest__patterns WHERE status = 'ready' ORDER BY id DESC LIMIT 1"); }
+  beginPatterns(covers: number[], through: number): PatternsRow {
+    const t = now();
+    const id = this.insert("INSERT INTO digest__patterns (status, covers_json, through_takeaway_id, created_at, updated_at) VALUES ('pending', ?, ?, ?, ?)", [j(covers), through, t, t]);
+    return this.one("SELECT * FROM digest__patterns WHERE id = ?", [id])!;
+  }
+  finishPatterns(id: number, v: { body?: any; error?: string | null; adapter?: string | null; model?: string | null; usage?: any }) {
+    this.db.run("UPDATE digest__patterns SET status = ?, body_json = ?, error = ?, adapter = ?, model = ?, usage_json = ?, updated_at = ? WHERE id = ?",
+      [v.error ? "failed" : "ready", v.body === undefined ? null : j(v.body), v.error ?? null, v.adapter ?? null, v.model ?? null, v.usage === undefined ? null : j(v.usage), now(), id]);
+  }
+  /** Ready takeaways newer than a given one: what a reading has not seen yet. */
+  takeawaysSince(takeawayId: number): number { return (this.db.query("SELECT COUNT(*) AS n FROM digest__takeaways WHERE status = 'ready' AND id > ?").get(takeawayId) as any).n as number; }
+  readyTakeaways(limit: number): TakeawayRow[] { return this.all("SELECT * FROM digest__takeaways WHERE status = 'ready' ORDER BY id DESC LIMIT ?", [limit]); }
+
+  /** The newest finished takeaway of the same workflow before this run: what "new since last time" is measured against. */
+  previousTakeaway(workflowName: string, beforeRunId: number): TakeawayRow | null {
+    return this.one("SELECT * FROM digest__takeaways WHERE workflow_name = ? AND run_id < ? AND status = 'ready' ORDER BY run_id DESC LIMIT 1", [workflowName, beforeRunId]);
+  }
 
   // ── events ──────────────────────────────────────────────────────────────
   /** Called for every event once it is stored (`chief serve` prints them in its terminal). */

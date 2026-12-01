@@ -1,5 +1,5 @@
 /**
- * Shared scripting for the fake Codex, Cursor, Antigravity and OpenCode CLIs. Same `<fake>{"turns":[…]}</fake>` directive,
+ * Shared scripting for the fake Codex, Grok Build, Antigravity and OpenCode CLIs. Same `<fake>{"turns":[…]}</fake>` directive,
  * session state and invocation log as fake-claude.ts (which stays self-contained).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

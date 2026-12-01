@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_CURSOR, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showStep, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns } from "../helpers";
+import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -85,7 +85,7 @@ const importYaml = async (page: Page, yaml: string) => {
 test("E9.1-2 the web UI has no backlog", async ({ boot, page }) => {
   const srv = await boot();
   await page.goto(srv.url + "/");
-  await expect(tid(page, "nav-runs")).toBeVisible();
+  await expect(tid(page, "nav-workflows")).toBeVisible();
   await expect(tid(page, "nav-backlog")).toHaveCount(0);
   await expect(page.getByText(/backlog/i)).toHaveCount(0);
   await page.goto(srv.url + "/#/backlog");
@@ -260,6 +260,7 @@ edges: [pick -> ok, ok -> fb, fb -> end]
   await expect(tid(page, "gate-priority-cutoff")).toHaveValue("P1");
   await tid(page, "gate-select-submit").click();
 
+  await tid(page, "gate-edit").click(); // 16.3: the proposal is shown for reading, and the box to edit it is one click away
   await expect(tid(page, "gate-value")).toHaveValue("Original announcement text");
   await tid(page, "gate-value").fill("A long, carefully edited announcement\nthat took a while to write.");
   await tid(page, "gate-text").fill("please keep the second line");
@@ -391,7 +392,7 @@ edges: [first -> second, second -> third]
 });
 
 test("E9.5-4 the model is chosen from a dropdown filled by the node's agent CLI", async ({ chief, boot, page }) => {
-  const srv = await boot({ env: { CHIEF_CURSOR_BIN: FAKE_CURSOR } });
+  const srv = await boot({ env: { CHIEF_GROK_BIN: FAKE_GROK } });
   await page.goto(srv.url + "/#/designer");
   await drop(page, "palette-agent", 320, 180);
   const model = tid(page, "node-model");
@@ -419,12 +420,12 @@ test("E9.5-4 the model is chosen from a dropdown filled by the node's agent CLI"
 
   // Another agent CLI, another list.
   await wfTab(page);
-  await tid(page, "wf-agent").selectOption("cursor");
+  await tid(page, "wf-agent").selectOption("grok-build");
   await flowNode(page, "a").click();
-  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "cursor");
+  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "grok-build");
   await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
-  const cursor = await tid(page, "node-model").locator("option").evaluateAll((os) => os.map((o) => [(o as HTMLOptionElement).value, o.textContent]));
-  expect(cursor).toEqual([["", "CLI default"], ["auto", "auto"], ["gpt-5", "gpt-5"], ["sonnet-4.5", "sonnet-4.5"], ["haiku", "haiku (not offered by cursor)"]]);
+  const grok = await tid(page, "node-model").locator("option").evaluateAll((os) => os.map((o) => [(o as HTMLOptionElement).value, o.textContent]));
+  expect(grok).toEqual([["", "CLI default"], ["grok-build", "grok-build"], ["grok-build-fast", "grok-build-fast"], ["grok-code-1", "grok-code-1"], ["haiku", "haiku (not offered by grok-build)"]]);
   // A CLI that is not installed offers nothing but its default, and says why.
   await wfTab(page);
   await tid(page, "wf-agent").selectOption("codex");
@@ -572,7 +573,7 @@ test("E9.7-2 canvas changes to an existing workflow update the workflow itself a
   await blocked(page);
   expect((await storedDraft(page, srv, "designer:flow"))!.nodes[0].prompt ?? "").toBe("");
   expect((await srv.api("GET", "/api/workflows/flow")).body.definition.nodes[0].prompt).toBe("first");
-  await tid(page, "nav-runs").click();
+  await tid(page, "workflows-tab-runs").click();
   await tid(page, "workflow-panel-flow").click();
   // The note is about the runs list, so it is shown there (15.126).
   await tid(page, "runs-tab-runs").click();
@@ -583,7 +584,7 @@ test("E9.7-2 canvas changes to an existing workflow update the workflow itself a
   await tid(page, "node-prompt").fill("first, edited");
   await saved(page, "flow", 2);
   expect(await storedDraft(page, srv, "designer:flow")).toBeUndefined();
-  await tid(page, "nav-runs").click();
+  await tid(page, "workflows-tab-runs").click();
   // The column still has "flow" chosen, and the note is gone once the workflow is valid again (15.126).
   await expect(tid(page, "workflow-panel-flow")).toHaveAttribute("data-selected", "true");
   await tid(page, "runs-tab-runs").click();
@@ -682,26 +683,26 @@ test("E9.9-1 the page says so when the server behind it is older", async ({ boot
 });
 
 test("E9.9-2 a node can use another agent CLI, and its model list follows", async ({ chief, boot, page }) => {
-  const srv = await boot({ env: { CHIEF_CURSOR_BIN: FAKE_CURSOR } });
+  const srv = await boot({ env: { CHIEF_GROK_BIN: FAKE_GROK } });
   await page.goto(srv.url + "/#/designer");
   const values = () => tid(page, "node-model").locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
 
   await drop(page, "palette-agent", 320, 120);
-  await tid(page, "node-id").fill("with-cursor");
+  await tid(page, "node-id").fill("with-grok");
   await tid(page, "node-prompt").fill("one");
   await expect(tid(page, "node-agent")).toHaveValue("");
-  await expect(tid(page, "node-agent").locator("option")).toHaveText(["workflow’s (claude-code)", "claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"]);
+  await expect(tid(page, "node-agent").locator("option")).toHaveText(["workflow’s (claude-code)", "claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]);
   await expect(tid(page, "node-model")).toHaveAttribute("data-count", "3");
   expect(await values()).toEqual(["", "opus", "sonnet", "haiku"]);
   await tid(page, "node-model").selectOption("opus");
 
-  // Switching the node to Cursor: Cursor's models, and the Claude model no longer applies.
-  await tid(page, "node-agent").selectOption("cursor");
-  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "cursor");
+  // Switching the node to Grok Build: its own models, and the Claude model no longer applies.
+  await tid(page, "node-agent").selectOption("grok-build");
+  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "grok-build");
   await expect(tid(page, "node-model")).toHaveAttribute("data-count", "3");
-  expect(await values()).toEqual(["", "auto", "gpt-5", "sonnet-4.5"]);
+  expect(await values()).toEqual(["", "grok-build", "grok-build-fast", "grok-code-1"]);
   await expect(tid(page, "node-model")).toHaveValue("");
-  await tid(page, "node-model").selectOption("gpt-5");
+  await tid(page, "node-model").selectOption("grok-build-fast");
 
   // Another node keeps the workflow's CLI.
   await drop(page, "palette-agent", 320, 380);
@@ -715,13 +716,13 @@ test("E9.9-2 a node can use another agent CLI, and its model list follows", asyn
   await tid(page, "wf-base-dir").fill(chief.dir);
   await saved(page, "mixed", 1);
   const nodes = (await srv.api("GET", "/api/workflows/mixed")).body.definition.nodes;
-  expect(nodes[0]).toMatchObject({ id: "with-cursor", agent: "cursor", model: "gpt-5" });
+  expect(nodes[0]).toMatchObject({ id: "with-grok", agent: "grok-build", model: "grok-build-fast" });
   expect(nodes[1]).toMatchObject({ id: "with-claude", model: "haiku" });
   expect(nodes[1].agent).toBeUndefined();
   // And that is what runs: each node is handed to its own CLI with its own model.
   const id = (await srv.api("POST", "/api/runs", { workflow: "mixed" })).body.run.id;
   await chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === "completed");
-  expect(chief.calls().map((c) => [c.cli ?? "claude", c.argv[c.argv.indexOf("--model") + 1]])).toEqual([["cursor", "gpt-5"], ["claude", "haiku"]]);
+  expect(chief.calls().map((c) => [c.cli ?? "claude", c.argv[c.argv.indexOf("--model") + 1]])).toEqual([["grok-build", "grok-build-fast"], ["claude", "haiku"]]);
 });
 
 test("E9.10-1 there is no Save button: a workflow built in the designer exists as soon as it is valid", async ({ chief, boot, page }) => {
@@ -931,7 +932,7 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await shows("on-error", "continue: finish the others");
 
   // New-run form and Settings.
-  await tid(page, "nav-runs").click();
+  await tid(page, "workflows-tab-runs").click();
   await openInputSetPanel(page);
   await shows("new-run-inputs", "What this run is about");
   await tid(page, "nav-settings").click();
@@ -941,7 +942,7 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   // not a copy of the first CLI's (what they all used to say: task 15.12).
   await expect(tid(page, "providers")).toBeVisible();
   await page.waitForTimeout(1200); // the CLIs are looked for (one `--version` each)
-  const BINARY: Record<string, string> = { "claude-code": "claude", codex: "codex", cursor: "cursor-agent", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+  const BINARY: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
   for (const adapter of Object.keys(BINARY)) {
     await tid(page, `provider-${adapter}`).click();
     const id = `setting-path-${adapter}`;
@@ -1053,14 +1054,14 @@ test("E9.14-2 the node panel: all connected servers by default, or only the ones
 });
 
 test("E9.15-1 the server list says which agent CLI is connected to which server", async ({ chief, boot, page }) => {
-  // Codex, Cursor, Antigravity and OpenCode each with their own servers, next to Claude Code's.
+  // Codex, Grok Build, Antigravity and OpenCode each with their own servers, next to Claude Code's.
   mkdirSync(chief.env.CODEX_HOME, { recursive: true });
   writeFileSync(join(chief.env.CODEX_HOME, "config.toml"), '[mcp_servers.github]\nurl = "https://api.githubcopilot.com/mcp"\n\n[mcp_servers.old_thing]\ncommand = "old"\nenabled = false\n');
-  mkdirSync(chief.env.CURSOR_CONFIG_HOME, { recursive: true });
-  writeFileSync(join(chief.env.CURSOR_CONFIG_HOME, "mcp.json"), JSON.stringify({ mcpServers: { linear: { url: "https://mcp.linear.app/mcp" } } }));
+  mkdirSync(chief.env.GROK_HOME, { recursive: true });
+  writeFileSync(join(chief.env.GROK_HOME, "config.toml"), '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n');
   writeFileSync(chief.env.FAKE_AGY_MCP, JSON.stringify({ mcpServers: { files: { command: "npx", args: ["files-mcp"] } } }));
   writeFileSync(chief.env.OPENCODE_CONFIG, JSON.stringify({ mcp: { context7: { type: "local", command: ["npx", "c7"] }, broken: { type: "remote", url: "https://x.invalid", fake_status: "failed" } } }));
-  const srv = await boot({ env: { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_CURSOR_BIN: FAKE_CURSOR, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE } });
+  const srv = await boot({ env: { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_GROK_BIN: FAKE_GROK, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE } });
   await page.goto(srv.url + "/#/designer");
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true", { timeout: 20_000 });
   const rows = (agent: string) => tid(page, `palette-mcp-agent-${agent}`).locator("[data-status]").evaluateAll((els) => els.map((e) => [e.getAttribute("data-testid")!.replace("palette-mcp-", ""), e.getAttribute("data-status"), e.getAttribute("data-agent")]));
@@ -1071,16 +1072,16 @@ test("E9.15-1 the server list says which agent CLI is connected to which server"
   expect(await rows("claude-code")).toEqual([["atlassian", "connected", "claude-code"], ["github-custom", "connected", "claude-code"], ["google-drive", "connected", "claude-code"], ["slack", "connected", "claude-code"], ["notion", "needs-auth", "claude-code"]]);
   await expect(tid(page, "palette-mcp-agent-name-codex")).toHaveText("Codex");
   expect(await rows("codex")).toEqual([["github", "configured", "codex"], ["old-thing", "disabled", "codex"]]);
-  await expect(tid(page, "palette-mcp-agent-name-cursor")).toHaveText("Cursor");
-  expect(await rows("cursor")).toEqual([["linear", "configured", "cursor"]]);
+  await expect(tid(page, "palette-mcp-agent-name-grok-build")).toHaveText("Grok Build");
+  expect(await rows("grok-build")).toEqual([["linear", "configured", "grok-build"]]);
   await expect(tid(page, "palette-mcp-agent-name-antigravity")).toHaveText("Antigravity");
   expect(await rows("antigravity")).toEqual([["files", "configured", "antigravity"]]);
   await expect(tid(page, "palette-mcp-agent-name-opencode")).toHaveText("OpenCode");
   // OpenCode reports a live status: a failed server is listed as not connected.
   expect(await rows("opencode")).toEqual([["context7", "connected", "opencode"], ["broken", "failed", "opencode"]]);
   // The groups are in a fixed order, and each row's tooltip names its agent.
-  expect(await page.locator('[data-testid^="palette-mcp-agent-name-"]').allTextContents()).toEqual(["Claude Code", "Codex", "Cursor", "Antigravity", "OpenCode"]);
-  await expect(tid(page, "palette-mcp-agent-cursor").locator('[data-testid="palette-mcp-linear"]')).toHaveAttribute("title", /linear \(Cursor\): configured/);
+  expect(await page.locator('[data-testid^="palette-mcp-agent-name-"]').allTextContents()).toEqual(["Claude Code", "Codex", "Grok Build", "Antigravity", "OpenCode"]);
+  await expect(tid(page, "palette-mcp-agent-grok-build").locator('[data-testid="palette-mcp-linear"]')).toHaveAttribute("title", /linear \(Grok Build\): configured/);
 
   // A node is offered, and marked against, the servers of the agent that runs it.
   const used = (agent: string) => tid(page, `palette-mcp-agent-${agent}`).locator('[data-used="true"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!.replace("palette-mcp-", "")));
@@ -1098,9 +1099,9 @@ test("E9.15-1 the server list says which agent CLI is connected to which server"
   await expect(tid(page, "node-mcp-slack")).toHaveCount(0);
   await tid(page, "node-mcp-github").check();
   expect(await used("codex")).toEqual(["github"]);
-  await tid(page, "node-agent").selectOption("cursor");
+  await tid(page, "node-agent").selectOption("grok-build");
   await tid(page, "node-mcp-all").check();
-  expect(await used("cursor")).toEqual(["linear"]);
+  expect(await used("grok-build")).toEqual(["linear"]);
   expect(await used("codex")).toEqual([]);
 });
 
@@ -1110,7 +1111,7 @@ test("E9.15-2 an agent CLI that is not installed is shown as such", async ({ boo
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true", { timeout: 20_000 });
   await expect(tid(page, "palette-mcp-agent-name-claude-code")).toHaveText("Claude Code");
   await expect(tid(page, "palette-mcp-agent-codex")).toHaveText("Codex: no servers (not installed)");
-  await expect(tid(page, "palette-mcp-agent-cursor")).toHaveText("Cursor: no servers (not installed)");
+  await expect(tid(page, "palette-mcp-agent-grok-build")).toHaveText("Grok Build: no servers (not installed)");
   await expect(tid(page, "palette-mcp-agent-antigravity")).toHaveText("Antigravity: no servers (not installed)");
   await expect(tid(page, "palette-mcp-agent-opencode")).toHaveText("OpenCode: no servers (not installed)");
   await expect(tid(page, "palette-mcp-agent-hermes")).toHaveText("Hermes: no servers (not installed)");
@@ -1138,12 +1139,12 @@ edges: [summarise -> double, double -> confirm, confirm -> each]
   // Agent: the prompt as it was sent, and the result, visible without opening anything.
   const a = await idOf("summarise");
   await expect(tid(page, `node-in-${a}`)).toContainText("Summarise the incident for the on-call team.");
-  await expect(tid(page, `node-out-${a}`)).toContainText('"summary": "Database failover at 03:12"');
+  await expect(tid(page, `node-out-${a}`)).toContainText("Summary: Database failover at 03:12"); // a readable preview, not JSON (16.2)
   await expect(tid(page, `node-io-${a}`)).toContainText("Input: prompt sent to the agent");
   // Script: what it received on stdin, and what it printed.
   const s = await idOf("double");
   await expect(tid(page, `node-in-${s}`)).toContainText('"n": 21');
-  await expect(tid(page, `node-out-${s}`)).toContainText('"doubled": 42');
+  await expect(tid(page, `node-out-${s}`)).toContainText("Doubled: 42");
   await expect(tid(page, `node-io-${s}`)).toContainText("Input: sent to the script");
   // Gate: what you were asked; no output yet.
   const g = await idOf("confirm");
@@ -1151,16 +1152,17 @@ edges: [summarise -> double, double -> confirm, confirm -> each]
   await expect(tid(page, `node-in-${g}`)).toContainText("Database failover at 03:12");
   await expect(tid(page, `node-out-${g}`)).toHaveText("(waiting for your answer)");
 
+  await tid(page, "gate-edit").click(); // 16.3: the proposal is shown for reading, and the box to edit it is one click away
   await tid(page, "gate-value").fill("Database failover at 03:12, resolved.");
   await tid(page, "gate-approve").click();
   await expect(tid(page, "run-status")).toHaveText("completed");
-  await expect(tid(page, `node-out-${g}`)).toContainText('"value": "Database failover at 03:12, resolved."');
+  await expect(tid(page, `node-out-${g}`)).toContainText("Value: Database failover at 03:12, resolved.");
   // Map children each show their own item, in the map's own tab (a child has no tab of its own).
   await showStep(page, "each");
   const c0 = await idOf("each-item", "0"), c1 = await idOf("each-item", "1");
   await expect(tid(page, `node-in-${c0}`)).toContainText("handle alpha");
   await expect(tid(page, `node-in-${c1}`)).toContainText("handle beta");
-  await expect(tid(page, `node-out-${c1}`)).toContainText('"handled": true');
+  await expect(tid(page, `node-out-${c1}`)).toContainText("Handled: yes");
 
   // The compact view is cut short; clicking the node shows the full input, the answer and the output.
   await showStep(page, "summarise");
@@ -1274,7 +1276,7 @@ test("E9.18-1 everything clickable shows the hand cursor", async ({ chief, boot,
   await page.goto(srv.url + "/#/designer");
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
   await wfTab(page);
-  for (const id of ["nav-runs", "nav-settings", "gates-badge", "btn-new", "btn-run", "btn-import", "wf-picker", "wf-agent"]) expect(await cursor(id), id).toBe("pointer");
+  for (const id of ["nav-workflows", "nav-settings", "gates-badge", "btn-new", "btn-run", "btn-import", "wf-picker", "wf-agent"]) expect(await cursor(id), id).toBe("pointer");
   expect(await cursorOf('[data-testid="palette-mcp-unavailable"] summary')).toBe("pointer");
   // Not clickable now: "not allowed". Text fields and draggable blocks keep their own cursors.
   expect(await cursor("btn-export")).toBe("not-allowed");
@@ -1286,7 +1288,9 @@ test("E9.18-1 everything clickable shows the hand cursor", async ({ chief, boot,
   expect(await cursorOf('label:has([data-testid="node-mcp-all"])')).toBe("pointer");
   expect(await cursor("node-prompt")).toBe("text");
 
-  await tid(page, "nav-runs").click();
+  await tid(page, "workflows-tab-runs").click();
+  // The Runs tab opens on the runs list; New input data set is on the Input data tab.
+  await tid(page, "runs-tab-input-sets").click();
   for (const id of ["new-run-new", "workflow-panel-all", "runs-tab-runs"]) expect(await cursor(id), id).toBe("pointer");
   await gotoRuns(page, srv.url);
   await expect(tid(page, "run-row-1")).toBeVisible();
@@ -1336,11 +1340,12 @@ test("E9.19-2 the panel says what a step knows about earlier steps, and the run 
   // Run it: on the run page the node shows the author's prompt; its details show the result that was added.
   await tid(page, "btn-run").click();
   await expect(tid(page, "run-status")).toHaveText("completed");
-  await showStep(page, "act");
+  await showStepClosed(page, "act"); // the last step of a finished run opens with its details shown (16.2)
   const id = await page.locator('[data-testid^="node-run-"][data-node-id="act"]').getAttribute("data-testid").then((t) => t!.replace("node-run-", ""));
   await expect(tid(page, `node-in-${id}`)).toHaveText("Do the first one.");
   await tid(page, `node-io-${id}`).click();
   await expect(tid(page, "node-input")).toContainText("Results of earlier steps of this workflow");
+  await showInput(page); // the input is folded under the result (16.2)
   // The prompt exactly as sent is in the raw view (the formatted one turns ### into a heading).
   await tid(page, "node-input-raw").click();
   await expect(tid(page, "node-input")).toContainText('### Result of step "find"');
@@ -1370,7 +1375,7 @@ test("E9.20-2 the run page shows the text a step wrote besides its result", asyn
 
   // The node says there is more than its result, and how much.
   await showStep(page, "plan"); // `id()` left the view on the last step it named
-  await expect(tid(page, `node-out-${plan}`)).toContainText('"task_count": 8');
+  await expect(tid(page, `node-out-${plan}`)).toContainText("Task count: 8"); // a readable preview, not JSON (16.2)
   await expect(tid(page, `node-reply-note-${plan}`)).toContainText(`also wrote ${prose.length} characters of text besides its result`);
   await showStep(page, "quick");
   await expect(tid(page, `node-reply-note-${quick}`)).toHaveCount(0);
@@ -1387,6 +1392,7 @@ test("E9.20-2 the run page shows the text a step wrote besides its result", asyn
   // The next step received it.
   await showStep(page, "quick");
   await page.locator(`[data-testid="node-run-${quick}"]`).click();
+  await showInput(page); // the input is folded under the result (16.2)
   await tid(page, "node-input-raw").click();
   await expect(tid(page, "node-input")).toContainText('### What step "plan" wrote besides its result');
   await expect(tid(page, "node-input")).toContainText("T8: task number 8, link https://example.test/task/8");
@@ -1511,13 +1517,15 @@ test("E9.23-1 a sidebar on the left replaces the top bar", async ({ chief, boot,
     expect(side.y, path).toBe(0);
     expect(side.height, path).toBe(900);
     // Brand at the top, the items stacked under it.
-    const brand = await box("brand"), runs = await box("nav-runs"), designer = await box("nav-designer"), settings = await box("nav-settings");
-    expect(brand.y, path).toBeLessThan(runs.y);
-    expect(runs.y, path).toBeLessThan(designer.y);
-    expect(designer.y, path).toBeLessThan(settings.y);
-    expect(Math.abs(runs.x - settings.x), path).toBeLessThan(1);
-    for (const b of [brand, runs, designer, settings]) expect(b.x + b.width, path).toBeLessThanOrEqual(side.width);
-    await expect(tid(page, `nav-${key}`)).toHaveAttribute("aria-current", "page");
+    const brand = await box("brand"), workflows = await box("nav-workflows"), library = await box("nav-library"), settings = await box("nav-settings");
+    expect(brand.y, path).toBeLessThan(workflows.y);
+    expect(workflows.y, path).toBeLessThan(library.y);
+    expect(library.y, path).toBeLessThan(settings.y);
+    expect(Math.abs(workflows.x - settings.x), path).toBeLessThan(1);
+    for (const b of [brand, workflows, library, settings]) expect(b.x + b.width, path).toBeLessThanOrEqual(side.width);
+    // The runs and the designer are views of Workflows: the rail marks Workflows, and the tab strip marks the view.
+    await expect(tid(page, key === "settings" ? "nav-settings" : "nav-workflows")).toHaveAttribute("aria-current", "page");
+    if (key !== "settings") await expect(tid(page, `workflows-tab-${key}`)).toHaveAttribute("aria-current", "page");
     // The notification center is in the top right corner (9.47), in a slim bar above the page.
     const header = await box("app-header"), badge = await box("gates-badge");
     expect(header.y, path).toBe(0);
@@ -1526,7 +1534,12 @@ test("E9.23-1 a sidebar on the left replaces the top bar", async ({ chief, boot,
     expect(1400 - (badge.x + badge.width), path).toBeLessThan(24);
     const main = await box(`page-${key}`);
     expect(main.x, path).toBeGreaterThanOrEqual(side.width - 1);
+    // The page starts under that bar. On a Workflows view the three tabs are inside the bar, not in a row under it.
     expect(Math.abs(main.y - header.height), path).toBeLessThan(2);
+    if (key !== "settings") {
+      const tabs = await box("workflows-tabs");
+      expect(tabs.y + tabs.height, path).toBeLessThanOrEqual(header.height + 1);
+    }
   }
 
   // The designer canvas fills the rest of the window.
@@ -1718,16 +1731,22 @@ test("E9.28-1 the sidebar is the icon rail, on every page and after a reload", a
   await expect(tid(page, "sidenav")).toHaveAttribute("data-collapsed", "true");
   await expect(tid(page, "nav-collapse"), "there is no expand control").toHaveCount(0);
   expect(await width("sidenav")).toBe(72);
-  await expect(tid(page, "nav-runs-caption"), "the name is drawn, not only announced").toBeVisible();
-  expect((await tid(page, "nav-runs-caption").boundingBox())!.height, "one line").toBeLessThan(16);
+  await expect(tid(page, "nav-workflows-caption"), "the name is drawn, not only announced").toBeVisible();
+  expect((await tid(page, "nav-workflows-caption").boundingBox())!.height, "one line").toBeLessThan(16);
   await expect(tid(page, "brand")).toHaveText("Chief");
   await expect(tid(page, "gates-badge")).toHaveAttribute("data-count", "0");
 
   // The same on every page, and the page keeps the rest of the window.
   for (const key of ["designer", "settings", "runs"]) {
-    await tid(page, `nav-${key}`).click();
+    // The designer and the runs are views of Workflows, chosen on its tab strip; Settings has no strip, so from
+    // there the rail item comes first.
+    if (key === "settings") await tid(page, "nav-settings").click();
+    else {
+      if (!(await tid(page, "workflows-tabs").count())) await tid(page, "nav-workflows").click();
+      await tid(page, `workflows-tab-${key}`).click();
+    }
     await expect(tid(page, `page-${key}`)).toBeVisible();
-    await expect(tid(page, `nav-${key}`)).toHaveAttribute("aria-current", "page");
+    await expect(tid(page, key === "settings" ? "nav-settings" : "nav-workflows")).toHaveAttribute("aria-current", "page");
     expect(await width("sidenav")).toBe(72);
     expect(await width(`page-${key}`), `${key} fills the rest`).toBeGreaterThan(1200);
   }
@@ -1778,7 +1797,7 @@ test("E9.28-2 on a phone-sized window the sidebar becomes a menu and no page scr
   await expect(tid(page, "sidenav")).toHaveAttribute("data-open", "true");
   await expect.poll(async () => (await side()).x).toBe(0);
   await expect(tid(page, "nav-backdrop")).toBeVisible();
-  await expect(tid(page, "nav-runs")).toContainText("Runs");
+  await expect(tid(page, "nav-workflows")).toContainText("Workflows");
   await tid(page, "nav-settings").click();
   await expect(tid(page, "page-settings")).toBeVisible();
   await expect(tid(page, "sidenav")).toHaveAttribute("data-open", "false");
@@ -2033,6 +2052,7 @@ test("E9.31-1 recorded text on the run page is readable in full, with markdown f
   expect(JSON.parse(copied).items).toHaveLength(80);
 
   // The prompt is markdown too: formatted, with the same switch.
+  await showInput(page); // the input is folded under the result (16.2)
   await expect(tid(page, "node-input").getByRole("heading", { name: "Plan the day" })).toBeVisible();
   await tid(page, "node-input-raw").click();
   await expect(tid(page, "node-input")).toContainText("## Plan the day");
@@ -2044,10 +2064,11 @@ test("E9.31-1 recorded text on the run page is readable in full, with markdown f
   await expect(tid(page, "node-input-raw")).toHaveCount(0);
   await expect(tid(page, "node-input")).toHaveAttribute("data-lang", "json");
   await expect(tid(page, "node-input").locator('[data-json="key"]').first()).toHaveText('"message"');
-  // The row previews are coloured too (and the row is in the plan's own tab).
+  // The row's preview is a few readable lines, not JSON (16.2) — and the row is in the plan's own tab.
   await tid(page, "node-details-hide").click();
   await showStep(page, "plan");
-  await expect(tid(page, `node-out-${plan}`).locator('[data-json="key"]').first()).toHaveText('"status"');
+  await expect(tid(page, `node-out-${plan}`)).toContainText("a long task title number 1");
+  await expect(tid(page, `node-out-${plan}`).locator("[data-json]")).toHaveCount(0);
 });
 
 test("E9.32-2 the workspace directory setting is empty by default and shows the default", async ({ chief, boot, page }) => {
@@ -2067,7 +2088,8 @@ test("E9.32-2 the workspace directory setting is empty by default and shows the 
   expect((await srv.api("GET", "/api/meta")).body.workspace_dir).toBe(workspace);
 
   // The designer offers <default workspace>/<name> as a new workflow's folder.
-  await tid(page, "nav-designer").click();
+  await tid(page, "nav-workflows").click();
+  await tid(page, "workflows-tab-designer").click();
   await wfTab(page);
   await tid(page, "wf-name").fill("fresh-flow");
   await expect(tid(page, "wf-base-dir")).toHaveAttribute("placeholder", `${workspace}/fresh-flow`);
@@ -2421,7 +2443,10 @@ test("E9.45-1 JSON on the run page is shown parsed by default, with a switch to 
   await page.locator('[data-testid^="node-run-"][data-node-id="plan"]').click();
   const out = tid(page, "node-output");
 
-  // Parsed by default: names beside values, numbered items, real line breaks, a clickable link, folding.
+  // The reading view is the default now (16.1, case E16.1-1); Parsed is one of three views, one click away.
+  await expect(out).toHaveAttribute("data-view", "reading");
+  await tid(page, "node-output-parsed").click();
+  // Parsed: names beside values, numbered items, real line breaks, a clickable link, folding.
   await expect(out).toHaveAttribute("data-view", "parsed");
   await expect(tid(page, "node-output-parsed")).toHaveAttribute("aria-pressed", "true");
   const summary = out.locator('[data-json-field="summary"] [data-json="text"]');
@@ -2467,8 +2492,9 @@ test("E9.45-2 JSON cut off by the size limit is shown as text, without a Parsed 
   await srv.api("POST", "/api/runs", { workflow: "big" });
   await page.goto(srv.url + "/#/runs/1");
   await expect(tid(page, "run-status")).toHaveText("completed");
-  await showStep(page, "b");
+  await showStepClosed(page, "b"); // the last step of a finished run opens with its details shown (16.2)
   await page.locator('[data-testid^="node-run-"][data-node-id="b"]').click();
+  await showInput(page); // the input is folded under the result (16.2)
   await tid(page, "node-input-raw").click();
   await expect(tid(page, "node-input")).toContainText("truncated by Chief");
   await expect(tid(page, "node-input-parsed")).toHaveCount(0);
@@ -2497,11 +2523,15 @@ test("E9.46-1 the designer bar has the workflow dropdown, New workflow and Clone
   expect(nw.x, "New workflow is next to the picker").toBeLessThan(b.x + b.width / 2);
   await expect(tid(page, "btn-new")).toContainText("New workflow");
   await expect(tid(page, "btn-new").locator("svg")).toHaveCount(1);
-  // One row: the bar is in the app's top row, left of the notification bell; nothing else sits above the canvas.
+  // One row: the Workflows tabs and the bar are in the app's top row, left of the notification bell, and nothing else
+  // sits above the canvas.
   await expect(tid(page, "app-header").getByTestId("designer-bar")).toBeVisible();
   const [header, bell] = [(await tid(page, "app-header").boundingBox())!, (await tid(page, "gates-badge").boundingBox())!];
   expect(clone.x + clone.width).toBeLessThanOrEqual(bell.x);
   expect(Math.abs((picker.y + picker.height / 2) - (bell.y + bell.height / 2))).toBeLessThan(4);
+  const strip = (await tid(page, "workflows-tabs").boundingBox())!;
+  await expect(tid(page, "app-header").getByTestId("workflows-tabs")).toBeVisible();
+  expect(strip.x + strip.width, "the tabs come before the workflow picker").toBeLessThanOrEqual(picker.x);
   expect(Math.abs((await tid(page, "palette").boundingBox())!.y - (header.y + header.height))).toBeLessThan(2);
   // The workflow's settings, Run and YAML are in the side panel. The budget fields are not while
   // budgets are hidden (task 15.24).
@@ -2637,7 +2667,7 @@ test("E9.50-1 the building blocks share one tooltip, on the column's heading, th
   }).toPass({ timeout: 15_000 });
 
   // It says what each of the four kinds is, and keeps the example (its shape is E15.47-1's subject).
-  for (const part of ["Agent", "Script", "Gate", "Map"]) await expect(tid(page, "help-text-blocks")).toContainText(part);
+  for (const part of ["Agent", "Script", "Gate", "For each", "Loop"]) await expect(tid(page, "help-text-blocks")).toContainText(part);
   await expect(tid(page, "help-text-blocks")).toContainText("Example");
   await expect(tid(page, "help-example-blocks")).toContainText("filter-owned.py");
   await page.keyboard.press("Escape");
@@ -2923,7 +2953,7 @@ test("E9.59-1 on a laptop-sized window the designer gives the canvas the room: i
   await expect(tid(page, "validation-errors")).toBeVisible();
   await expect(tid(page, "designer-status")).toContainText("Not runnable yet");
   // The other pages draw the same rail (one state, 15.70).
-  await tid(page, "nav-runs").click();
+  await tid(page, "workflows-tab-runs").click();
   await expect(tid(page, "sidenav")).toHaveAttribute("data-collapsed", "true");
 });
 
@@ -2987,7 +3017,7 @@ test("E9.60-1 a run opens in a panel over the run list, with its own address, ke
 
   // Escape and the close button close it: it slides out to the right, then it is gone; the list is as it was.
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/#\/runs$/);
+  await expect(page).toHaveURL(/#\/runs(\?tab=runs)?$/);
   await expect(tid(page, "run-panel")).toHaveCount(0);
   await tid(page, "run-row-1").click();
   // The ✕ is a glyph, not a fourth bordered control in the panel's strip: prev, next and "Open full page" are actions,
@@ -3515,7 +3545,7 @@ test("E15.47-1 a tooltip is scanned, not read: short lines, rendered as lines", 
   scannable("blocks", await shape("blocks"));
   // One line per kind, so a list of four things reads as four things.
   const blocks = await shape("blocks");
-  for (const part of ["Agent —", "Script —", "Gate —", "Map —"]) expect(blocks.lines.join("\n")).toContain(part);
+  for (const part of ["Agent —", "Script —", "Gate —", "For each —", "Loop —"]) expect(blocks.lines.join("\n")).toContain(part);
 
   // The same disease was in the step panel: a paragraph each, on the screen a person is in.
   await tid(page, "palette-agent").dragTo(tid(page, "canvas"));
@@ -3534,9 +3564,9 @@ test("E15.49-1 a workflow that asks for nothing still starts, and every action i
   chief.importWorkflow("name: takes-none\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'PLAIN' }\n");
   const srv = await boot();
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(srv.url + "/#/runs");
+  await page.goto(srv.url + "/#/runs?tab=input-data");
 
-  // With nothing open the page is its input data list, and the way in is one button.
+  // With nothing open the Input data tab is its list, and the way in is one button.
   await expect(tid(page, "new-run-new")).toBeVisible();
   await tid(page, "new-run-new").click();
   const start = (await tid(page, "input-set-start").boundingBox())!;
@@ -3663,7 +3693,7 @@ test("E15.55-1 Settings › MCP servers lists them read-only and shows each CLI'
 
   // Every CLI chief knows has a card, including one that is not installed: "why is Codex not here?" is a
   // question the list answers (its `data-why` says so rather than showing an empty list with no reason).
-  for (const agent of ["claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"]) {
+  for (const agent of ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]) {
     await expect(tid(page, `settings-mcp-agent-${agent}`), agent).toBeVisible();
   }
 
@@ -3676,10 +3706,10 @@ test("E15.55-1 Settings › MCP servers lists them read-only and shows each CLI'
   await tid(page, "settings-mcp-how-summary-claude-code").click();
   await expect(tid(page, "settings-mcp-add-claude-code-0")).toContainText("claude mcp add");
   await expect(tid(page, "settings-mcp-where-claude-code")).toContainText("claude mcp");
-  // Cursor has no add command at all, and the card must not pretend otherwise: it shows mcp.json.
-  await tid(page, "settings-mcp-how-summary-cursor").click();
-  await expect(tid(page, "settings-mcp-add-cursor-snippet")).toContainText("mcpServers");
-  await expect(tid(page, "settings-mcp-note-cursor")).toContainText("cannot add one");
+  // Chief runs no add command for Grok Build, and the card must not pretend otherwise: it shows config.toml.
+  await tid(page, "settings-mcp-how-summary-grok-build").click();
+  await expect(tid(page, "settings-mcp-add-grok-build-snippet")).toContainText("[mcp_servers.files]");
+  await expect(tid(page, "settings-mcp-note-grok-build")).toContainText("Chief does not run it");
   // Codex is a config file, so its card is a TOML block.
   await tid(page, "settings-mcp-how-summary-codex").click();
   await expect(tid(page, "settings-mcp-add-codex-snippet")).toContainText("[mcp_servers.");
@@ -3714,7 +3744,7 @@ test("E15.56-1 an MCP command is run from a box you can edit, and its output is 
   await expect(tid(page, "settings-mcp-command-claude-code")).toBeVisible();
   await expect(tid(page, "settings-mcp-command-antigravity")).toBeVisible();
   await expect(tid(page, "settings-mcp-command-codex")).toHaveCount(0);
-  await expect(tid(page, "settings-mcp-command-cursor")).toHaveCount(0);
+  await expect(tid(page, "settings-mcp-command-grok-build")).toHaveCount(0);
 
   // It arrives filled with the CLI's own command and the values left as placeholders to type over.
   const line = tid(page, "mcp-command-line-claude-code");
@@ -3802,11 +3832,11 @@ test("E15.57-1 sign-in is offered only where a server is not connected, sign-out
     expect(JSON.stringify(drafts.body)).not.toContain("SECRET");
   }
 
-  // A CLI that cannot sign out shows no Log out: Cursor's only command is `disable`, a different act
-  // (found 2026-11-21: offering it as "logout" would quietly disable the server instead).
+  // A CLI with no sign-in command of its own is offered neither: Grok Build documents `grok mcp list|add|remove|doctor`
+  // and nothing that signs in to a server, so the page shows no Log in and no Log out beside its servers.
   const meta = (await srv.api("GET", "/api/meta")).body;
-  expect(meta.mcp_auth).toContain("cursor");
-  expect(meta.mcp_logout).not.toContain("cursor");
+  expect(meta.mcp_auth).not.toContain("grok-build");
+  expect(meta.mcp_logout).not.toContain("grok-build");
 });
 
 test("E15.60-1 a connector row shows its status and nothing else: no control, and no claim about signing in", async ({ chief, boot, page }) => {

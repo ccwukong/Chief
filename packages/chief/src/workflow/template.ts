@@ -29,10 +29,18 @@ export function collectRefs(value: unknown): TemplateRef[] {
   return [];
 }
 
+/**
+ * Marks a result that stands for "nothing was produced yet" — a loop step's result in the round before round 1. Any
+ * field read from it, at any depth, is empty text rather than an error, so a prompt can always mention the round
+ * before (`{{previous.reply.output.result.said}}`), whatever shape that step's result has.
+ */
+export const NOTHING_YET = Symbol("nothing yet");
+
 export function lookup(scope: any, path: string[]): { found: boolean; value: any } {
   let cur = scope;
   for (const seg of path) {
     if (cur == null || typeof cur !== "object") return { found: false, value: undefined };
+    if ((cur as any)[NOTHING_YET] && !Object.prototype.hasOwnProperty.call(cur, seg)) return { found: true, value: "" };
     if (Array.isArray(cur)) {
       if (!/^\d+$/.test(seg)) return { found: false, value: undefined };
       cur = cur[Number(seg)];

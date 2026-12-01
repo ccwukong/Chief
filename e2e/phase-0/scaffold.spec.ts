@@ -33,9 +33,9 @@ test("E0.2-1 Codex adapter notes exist", () => {
   expect(readFileSync(join(ROOT, "docs/adapters/codex.md"), "utf8")).toMatch(/not verified/i);
 });
 
-test("E0.3-1 Cursor adapter notes exist", () => {
-  test.skip(!existsSync(join(ROOT, "docs/adapters/cursor.md")), "task 0.3 is blocked: cursor-agent is not installed");
-  expect(readFileSync(join(ROOT, "docs/adapters/cursor.md"), "utf8")).toMatch(/not verified/i);
+test("E0.3-1 Grok Build adapter notes exist", () => {
+  test.skip(!existsSync(join(ROOT, "docs/adapters/grok-build.md")), "task 0.3 is blocked: grok is not installed");
+  expect(readFileSync(join(ROOT, "docs/adapters/grok-build.md"), "utf8")).toMatch(/not verified/i);
 });
 
 test("E0.4-1 --help lists the commands", ({ chief }) => {

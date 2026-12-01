@@ -1,4 +1,4 @@
-import { availableAdapters, resolveServers } from "../adapters/index.ts";
+import { availableAdapters, resolveServers, unknownAdapter } from "../adapters/index.ts";
 import { providerChosenOff } from "../providers.ts";
 import { agentFolder } from "../paths.ts";
 import { resolveSandbox, sandboxStatus } from "../sandbox/sandbox.ts";
@@ -6,7 +6,10 @@ import type { Store } from "../store/store.ts";
 import type { GateRow, RunRow } from "../store/types.ts";
 import { TERMINAL_NODE, TERMINAL_RUN } from "../store/types.ts";
 import { isAlive, killOrphan } from "../util/proc.ts";
-import { executableNodes, predecessors, topoOrder } from "../workflow/load.ts";
+import { executableNodes, leafSteps, predecessors, topoOrder } from "../workflow/load.ts";
+import { createWorktree, removeWorktree } from "../worktree.ts";
+import { expandDir } from "../paths.ts";
+import { render } from "./context.ts";
 import type { Workflow } from "../workflow/schema.ts";
 import { buildScope, event, getRun, now, type Ctx } from "./context.ts";
 import { defaultAdapter, execNode, widenedScripts } from "./runners.ts";
@@ -17,16 +20,30 @@ import { isAbsolute, join, resolve } from "node:path";
 
 export class EngineError extends Error {}
 
+/** The folder a workflow's steps are about: the repository it names, or its own folder. Its MCP servers are read there. */
+export const workFolder = (wf: Workflow, baseDir: string) => (wf.repo ? expandDir(wf.repo.path, baseDir) : baseDir);
+
 const makeCtx = (store: Store, run: RunRow): Ctx => ({
-  store, runId: run.id, def: run.definition as Workflow, baseDir: run.base_dir ?? process.cwd(), changes: 0, retryFailed: false,
+  store, runId: run.id, def: run.definition as Workflow,
+  // A run with a copy of a repository works in the copy; the servers its steps may use are the repository's own.
+  baseDir: run.worktree?.dir ?? run.base_dir ?? process.cwd(),
+  mcpDir: run.worktree ? run.worktree.repo : undefined,
+  changes: 0, retryFailed: false,
 });
 
 /**
  * Checks that depend on this machine rather than on the definition alone:
  * MCP servers known, sandbox backend present, sandbox paths legal, widened scripts approved.
  */
-export function preflight(store: Store, wf: Workflow, baseDir: string, workflowId: number | null): { errors: string[]; warnings: string[] } {
+export function preflight(store: Store, wf: Workflow, ownDir: string, workflowId: number | null): { errors: string[]; warnings: string[] } {
   const errors: string[] = [], warnings: string[] = [];
+  const baseDir = workFolder(wf, ownDir);
+  for (const { top, node } of leafSteps(wf)) {
+    if (node.type !== "workflow") continue;
+    const target = store.getWorkflow(node.workflow);
+    if (!target) errors.push(`node "${top.id}": workflow "${node.workflow}" not found`);
+    else if (target.archived_at) errors.push(`node "${top.id}": workflow "${node.workflow}" is archived`);
+  }
   const ctxLike = { def: wf, store } as Ctx;
   const sb = sandboxStatus();
   for (const { top, node } of executableNodes(wf)) {
@@ -35,7 +52,7 @@ export function preflight(store: Store, wf: Workflow, baseDir: string, workflowI
     for (const spec of specs) {
       if (spec.type === "agent") {
         const adapter = defaultAdapter(ctxLike, spec);
-        if (!availableAdapters().includes(adapter)) { errors.push(`node "${top.id}": unknown agent adapter "${adapter}" (available: ${availableAdapters().join(", ")})`); continue; }
+        if (!availableAdapters().includes(adapter)) { errors.push(`node "${top.id}": ${unknownAdapter(adapter)}`); continue; }
         // A provider turned off in Settings is not offered anywhere; a workflow that still names one
         // says why, instead of failing at the CLI (task 15.14).
         if (providerChosenOff(store, adapter)) { errors.push(`node "${top.id}": the agent CLI "${adapter}" is turned off in Settings (Providers)`); continue; }
@@ -58,9 +75,18 @@ export const describeWidening = (sb: any) =>
   [sb?.network ? "network" : null, sb?.write?.length ? `write: ${sb.write.join(", ")}` : null, sb?.env?.length ? `env: ${sb.env.join(", ")}` : null].filter(Boolean).join("; ");
 
 /** Create a run. The caller then calls `driveRun`. */
-export function startRun(store: Store, workflowName: string, inputs: Record<string, unknown> = {}, budget: { "warn-usd"?: number; "max-usd"?: number } | null = null, parentRunId: number | null = null, startFrom: string | null = null, fromInputSet: { id: number; name: string } | null = null): RunRow {
+export function startRun(store: Store, workflowName: string, inputs: Record<string, unknown> = {}, budget: { "warn-usd"?: number; "max-usd"?: number } | null = null, parentRunId: number | null = null, startFrom: string | null = null, fromInputSet: { id: number; name: string } | null = null, link: { callerRunId?: number | null; callerNodeRunId?: number | null; detached?: boolean; key?: string | null; queued?: boolean } = {}): RunRow {
   const wf = store.getWorkflow(workflowName);
   if (!wf) throw new EngineError(`workflow "${workflowName}" not found`);
+  // A workflow that runs a workflow that runs the first one would never end. Checked where the run is made, along the
+  // chain of callers, because that chain is only known then.
+  const chain: string[] = [];
+  for (let up = link.callerRunId ? store.getRun(link.callerRunId) : null; up; up = up.caller_run_id ? store.getRun(up.caller_run_id) : null) {
+    chain.push(store.getWorkflow(up.workflow_id)?.name ?? `#${up.id}`);
+    if (chain.length > 8) break;
+  }
+  if (chain.includes(wf.name)) throw new EngineError(`"${wf.name}" would run inside itself (${[...chain].reverse().join(" → ")} → ${wf.name})`);
+  if (chain.length > 8) throw new EngineError(`workflows are nested more than 8 deep (${[...chain].reverse().join(" → ")})`);
   // One place, so every way in is covered: the API, `chief run`, a rerun and a schedule. A schedule of an archived
   // workflow is already skipped by the scheduler, but a rerun must not quietly revive one (task 15.2).
   if (wf.archived_at) throw new EngineError(`workflow "${wf.name}" is archived. Unarchive it to run it.`);
@@ -74,7 +100,7 @@ export function startRun(store: Store, workflowName: string, inputs: Record<stri
   if (missing.length) throw new EngineError(missingInputsMessage(`run "${wf.name}"`, missing, merged));
   // The working directory is created when a run first needs it (the designer does not create it while a path is being typed).
   if (wf.base_dir) { try { mkdirSync(wf.base_dir, { recursive: true }); } catch { /* a node that needs it reports the problem */ } }
-  const run = store.createRun(wf, inputs, budget && Object.keys(budget).length ? budget : null, parentRunId, startFrom, fromInputSet);
+  const run = store.createRun(wf, inputs, budget && Object.keys(budget).length ? budget : null, parentRunId, startFrom, fromInputSet, link);
   store.addEvent(run.id, "run_created", { workflow: wf.name, version: wf.version, inputs, ...(fromInputSet ? { input_set_id: fromInputSet.id, input_set_name: fromInputSet.name } : {}) });
   store.addMessage(run.id, { direction: "user", kind: "run_input", content: JSON.stringify(merged, null, 2), meta: { workflow: wf.name, version: wf.version, budget } });
   return run;
@@ -126,13 +152,32 @@ export function rerunRun(store: Store, runId: number, from?: string | null): Run
   return run;
 }
 
+/**
+ * The run's copy of a repository is removed when the run is over, unless the workflow keeps it. The run's own state
+ * never waits on it, but whoever drove the run does (`driveRun` awaits `cleanups`): `chief run` in a terminal exits
+ * as soon as the run is over, and a removal still under way then was left half done (found by running E17.4-1).
+ */
+const cleanups = new Set<Promise<void>>();
+function dropWorktree(store: Store, runId: number) {
+  const run = store.getRun(runId);
+  if (!run?.worktree || (run.definition as Workflow)?.repo?.keep) return;
+  const p: Promise<void> = removeWorktree(run.worktree).catch(() => { /* a folder left behind is found by `git worktree prune` */ }).finally(() => { cleanups.delete(p); });
+  cleanups.add(p);
+}
+
 function cancelNow(ctx: Ctx, reason = "cancelled") {
+  // The runs this one started and is waiting for end with it.
+  for (const child of ctx.store.calledRuns(ctx.runId)) {
+    if (child.detached || TERMINAL_RUN.includes(child.status)) continue;
+    try { requestCancel(ctx.store, child.id); } catch { /* already over */ }
+  }
   for (const nr of ctx.store.nodeRuns(ctx.runId)) {
     if (!TERMINAL_NODE.includes(nr.status)) ctx.store.updateNodeRun(nr.id, { status: "cancelled", finished_at: now() });
   }
   ctx.store.cancelGates(ctx.runId);
   ctx.store.updateRun(ctx.runId, { status: "cancelled", requested_action: null, finished_at: now(), error: reason });
   event(ctx, "run_cancelled", { reason });
+  dropWorktree(ctx.store, ctx.runId);
 }
 
 /** One pass over the DAG in dependency order: every node whose predecessors completed gets a chance to move. */
@@ -202,12 +247,14 @@ function finalize(ctx: Ctx) {
     ctx.store.updateRun(ctx.runId, { status: "failed", error: `node "${failed.node_id}": ${failed.error}`, finished_at: now() });
     return event(ctx, "run_failed", { node_id: failed.node_id, error: failed.error });
   }
-  if (ctx.store.gates({ runId: ctx.runId, status: "waiting" }).length) {
+  // Waiting on a person, on the clock (a `wait` step's gate), or on a run this one started that is itself waiting.
+  if (ctx.store.gates({ runId: ctx.runId, status: "waiting" }).length || ctx.store.nodeRuns(ctx.runId).some((n) => n.node_type === "workflow" && n.status === "waiting_gate")) {
     ctx.store.updateRun(ctx.runId, { status: "waiting_gate" });
     return event(ctx, "run_waiting", {});
   }
   if (tops.every((t) => t?.status === "completed")) {
     ctx.store.updateRun(ctx.runId, { status: "completed", finished_at: now(), error: null });
+    dropWorktree(ctx.store, ctx.runId);
     return event(ctx, "run_completed", {});
   }
   if (ctx.store.nodeRuns(ctx.runId).some((n) => n.status === "interrupted")) {
@@ -222,11 +269,33 @@ function finalize(ctx: Ctx) {
  * Advance a run until it completes, fails, is paused or cancelled, or waits on a gate.
  * All state is in the database, so any process may call this; only one at a time owns a run.
  */
+/** Runs this process is driving right now: one loop per run, whoever asks (a gate answer, the clock, a calling run). */
+const driving = new Set<number>();
+
 export async function driveRun(store: Store, runId: number, opts: { retryFailed?: boolean } = {}): Promise<RunRow> {
+  if (driving.has(runId)) return store.getRun(runId)!;
   if (!store.claimRun(runId, process.pid, isAlive)) return store.getRun(runId)!;
+  driving.add(runId);
   try {
     let run = store.getRun(runId)!;
     if (!["pending", "running", "waiting_gate"].includes(run.status)) return run;
+    if (run.queued) store.updateRun(runId, { queued: 0 });
+    // The run's own copy of the repository, made once, before its first step (task 17.4).
+    const repo = (run.definition as Workflow).repo;
+    if (repo && !run.worktree) {
+      try {
+        const scope = { inputs: mergeInputs((run.definition as Workflow).inputs, run.inputs) };
+        const branch = repo.branch === undefined ? undefined : String(render({ store, runId } as Ctx, null, repo.branch, scope)).trim();
+        const wt = await createWorktree({ ...repo, branch }, run.base_dir ?? process.cwd(), runId);
+        store.updateRun(runId, { worktree: wt });
+        store.addEvent(runId, "worktree_created", wt);
+        run = store.getRun(runId)!;
+      } catch (e: any) {
+        store.updateRun(runId, { status: "failed", error: String(e?.message ?? e), finished_at: now() });
+        store.addEvent(runId, "run_failed", { error: String(e?.message ?? e) });
+        return store.getRun(runId)!;
+      }
+    }
     const ctx = makeCtx(store, run);
     ctx.retryFailed = !!opts.retryFailed;
     if (run.status === "pending") event(ctx, "run_started", {});
@@ -245,7 +314,17 @@ export async function driveRun(store: Store, runId: number, opts: { retryFailed?
       if (ctx.changes === 0 && !getRun(ctx).requested_action) { finalize(ctx); break; }
     }
   } finally {
+    driving.delete(runId);
     store.releaseRun(runId, process.pid);
+  }
+  await Promise.allSettled([...cleanups]);
+  // A run started by a step of another run: when it ends or blocks while that step is parked on it, the caller is
+  // driven again, so it sees what happened. A caller that is running is already in its own loop and looks for itself.
+  const ended = store.getRun(runId)!;
+  if (ended.caller_run_id && !ended.detached) {
+    const caller = store.getRun(ended.caller_run_id);
+    const step = ended.caller_node_run_id ? store.getNodeRun(ended.caller_node_run_id) : null;
+    if (caller?.status === "waiting_gate" && step?.status === "waiting_gate" && ended.status !== "waiting_gate" && !ownedLive(caller)) await driveRun(store, caller.id);
   }
   // A feedback gate answered with "restart" queued a follow-up run.
   for (const child of store.childRuns(runId)) if (child.status === "pending") await driveRun(store, child.id);
@@ -261,6 +340,11 @@ export function requestPause(store: Store, runId: number): RunRow {
   if (TERMINAL_RUN.includes(run.status) || run.status === "paused" || run.status === "reverting") throw new EngineError(`run ${runId} is ${run.status}; nothing to pause`);
   if (run.status === "running" && ownedLive(run)) store.updateRun(runId, { requested_action: "pause" });
   else { store.updateRun(runId, { status: "paused", requested_action: null }); store.addEvent(runId, "run_paused", {}); }
+  // The runs it started and is waiting for are paused with it: the work is one piece.
+  for (const child of store.calledRuns(runId)) {
+    if (child.detached || TERMINAL_RUN.includes(child.status) || child.status === "paused") continue;
+    try { requestPause(store, child.id); } catch { /* nothing to pause */ }
+  }
   return store.getRun(runId)!;
 }
 
@@ -277,8 +361,13 @@ export function resumeRun(store: Store, runId: number): { run: RunRow; retryFail
 export function requestCancel(store: Store, runId: number): RunRow {
   const run = mustRun(store, runId);
   if (TERMINAL_RUN.includes(run.status)) throw new EngineError(`run ${runId} is already ${run.status}`);
-  if (run.status === "running" && ownedLive(run)) store.updateRun(runId, { requested_action: "cancel" });
-  else cancelNow(makeCtx(store, run));
+  if (run.status === "running" && ownedLive(run)) {
+    store.updateRun(runId, { requested_action: "cancel" });
+    for (const child of store.calledRuns(runId)) {
+      if (child.detached || TERMINAL_RUN.includes(child.status)) continue;
+      try { requestCancel(store, child.id); } catch { /* already over */ }
+    }
+  } else cancelNow(makeCtx(store, run));
   return store.getRun(runId)!;
 }
 
@@ -306,7 +395,10 @@ function validateAnswer(gate: GateRow, a: any): string | null {
     if (mode === "one-by-one" && (!Array.isArray(a.selected) || a.selected.some((i: any) => !Number.isInteger(i) || i < 0 || i >= gate.payload.items.length))) return "`selected` must be a list of item indexes";
     if (a["run-mode"] && !["sequential", "parallel"].includes(a["run-mode"])) return "`run-mode` must be sequential or parallel";
   } else if (gate.kind === "approve") {
-    if (!["approve", "reject"].includes(a.decision)) return '`decision` must be "approve" or "reject"';
+    // "revise" — not this yet, here is what to change — exists only where there is a next round to send it to.
+    const offered = gate.payload?.revise ? ["approve", "revise", "reject"] : ["approve", "reject"];
+    if (!offered.includes(a.decision)) return `\`decision\` must be ${offered.map((d) => `"${d}"`).join(" or ")}`;
+    if (a.decision === "revise" && !String(a.text ?? "").trim()) return "say what should change: `text` is what the next round is given";
   } else {
     const options: string[] = gate.payload.options ?? [];
     if (a.option != null && options.length && !options.includes(a.option)) return `option must be one of: ${options.join(", ")}`;

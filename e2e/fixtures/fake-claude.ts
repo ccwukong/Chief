@@ -140,9 +140,11 @@ let script: any = {};
 if (m) { try { script = JSON.parse(m[1]); } catch (e) { console.error("fake-claude: bad <fake> directive: " + e); await exitAfterFlush(65); } }
 // Prompts that cannot carry a directive (the shipped examples) are scripted from a rules file:
 // FAKE_CLAUDE_RULES=<json file> with [{ "match": "<substring of the first prompt>", "turns": [...] }].
+// A rule marked `"over_directive": true` wins even when the prompt carries a directive: a prompt that *quotes* other
+// prompts (a run's takeaway is written from the run's record) contains their directives without meaning any of them.
 let ruled = false;
-if (!m && process.env.FAKE_CLAUDE_RULES) {
-  const rule = (JSON.parse(readFileSync(process.env.FAKE_CLAUDE_RULES, "utf8")) as any[]).find((r) => session.first_prompt.includes(r.match));
+if (process.env.FAKE_CLAUDE_RULES) {
+  const rule = (JSON.parse(readFileSync(process.env.FAKE_CLAUDE_RULES, "utf8")) as any[]).find((r) => (!m || r.over_directive) && session.first_prompt.includes(r.match));
   if (rule) { script = rule; ruled = true; }
 }
 const turns: any[] = script.turns ?? (m || ruled ? [script] : []);

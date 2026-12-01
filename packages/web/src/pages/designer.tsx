@@ -11,7 +11,7 @@ import { useAppTheme } from "../theme";
 import { autoLayout, cleanNode, newNode, placeNodes, type NodeDef } from "../designer/model";
 import { designerBridge } from "../designer/bridge";
 import { NodePanel } from "../designer/panel";
-import { AsyncButton, COMPACT_BELOW, ErrorBox, go, Help, Modal, PanelResizeHandle, readDraft, removeDraft, TrashButton, useDraft, useRightPanelResize, useWindowWidth, writeDraft } from "../ui";
+import { AsyncButton, COMPACT_BELOW, ErrorBox, go, Help, Modal, PanelResizeHandle, Spinner, readDraft, removeDraft, TrashButton, useDraft, useRightPanelResize, useWindowWidth, writeDraft } from "../ui";
 import { FieldInput, getPath, inferFieldType, inputRefsOf, parseInputs, setInputPath } from "../run-inputs";
 import { JsonEditor } from "../json-editor";
 import { Button } from "../components/ui/button";
@@ -34,7 +34,7 @@ const EDGE_SELECTED = { markerEnd: { type: MarkerType.ArrowClosed, width: 16, he
 const NEW = "\u0000new";
 const draftKey = (name: string | null) => `designer:${name ?? "__new__"}`;
 const DND = "application/chief-node";
-const TYPE_COLOR: Record<string, string> = { agent: "border-primary", script: "border-emerald-500", gate: "border-amber-500", map: "border-purple-500" };
+const TYPE_COLOR: Record<string, string> = { agent: "border-primary", script: "border-emerald-500", gate: "border-amber-500", "for-each": "border-purple-500", loop: "border-sky-500" };
 
 /**
  * A drawn chevron for the two column handles. The `«` and `»` characters were *text*: at 14 px they rendered small, thin,
@@ -55,9 +55,12 @@ function FlowNode({ id, selected }: NodeProps) {
   const def = useContext(DefsContext)[id];
   const entry = useContext(EntryContext).has(id);
   if (!def) return null;
-  const inner = def.type === "map" ? def.node : def;
+  const inner = def.type === "for-each" ? def.node : def;
   const detail = def.type === "gate" ? def.kind
-    : def.type === "map" ? `map → ${inner?.type ?? "agent"}`
+    : def.type === "for-each" ? `for each → ${inner?.type ?? "agent"}`
+    : def.type === "wait" ? `wait: check every ${def.every || "15m"}, up to ${def.deadline || "?"}`
+    : def.type === "workflow" ? `${def.detach ? "start" : "run"} workflow ${def.workflow || "(not chosen)"}`
+    : def.type === "loop" ? `repeat: ${(def.nodes ?? []).map((s: any) => s.id).join(" → ") || "no steps"}`
     : inner?.type === "script" ? inner.run || "script"
     : !Array.isArray(inner?.mcp) ? "all MCP servers" : inner.mcp.join(", ") || "no MCP";
   // A step that chose its own agent CLI says so on the canvas: in a workflow that mixes them (personal
@@ -90,7 +93,7 @@ function DesignerInner({ name }: { name: string | null }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [defs, setDefs] = useState<Record<string, NodeDef>>({});
-  const [wf, setWf] = useState({ name: "", description: "", warn: "", max: "", baseDir: "", agent: "", inputs: {} as Record<string, unknown>, inputFields: [] as any[] });
+  const [wf, setWf] = useState({ name: "", description: "", warn: "", max: "", baseDir: "", agent: "", inputs: {} as Record<string, unknown>, inputFields: [] as any[], repoPath: "", repoBranch: "", rest: {} as Record<string, unknown> });
   /** Text of the workflow inputs field; `wf.inputs` follows it whenever it is a valid JSON object. */
   const [inputsText, setInputsText] = useState("{}");
   const [selected, setSelected] = useState<string | null>(null);
@@ -182,6 +185,9 @@ function DesignerInner({ name }: { name: string | null }) {
    */
   const [importTab, setImportTab] = useState<"template" | "yaml">("template");
   const [importTemplate, setImportTemplate] = useState("");
+  /** The templates the repository lists, asked for when the dialog opens; `null` while that is under way. */
+  const [templates, setTemplates] = useState<{ category: string; name: string; folder: string; description: string }[] | null>(null);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [exported, setExported] = useState<string | null>(null);
   const keySeq = useRef(0);
   const loadedName = useRef<string | null>(null);
@@ -245,13 +251,18 @@ function DesignerInner({ name }: { name: string | null }) {
       const key = `k${++keySeq.current}`;
       keyOf[n.id] = key;
       const { position: _p, ...rest } = n;
-      nextDefs[key] = rest;
+      // `map` is how a for-each step was written until 16.5; a definition pasted or imported with it reads the same.
+      nextDefs[key] = rest.type === "map" ? { ...rest, type: "for-each" } : rest;
       return { id: key, type: "chief", position: pos[n.id], data: {} };
     });
     setDefs(nextDefs);
     setNodes(nextNodes);
     setEdges((d.edges ?? []).filter((e: any) => keyOf[e.from] && keyOf[e.to]).map((e: any) => ({ id: `${keyOf[e.from]}-${keyOf[e.to]}`, source: keyOf[e.from], target: keyOf[e.to] })));
-    setWf({ name: d.name ?? "", description: d.description ?? "", warn: String(d.budget?.["warn-usd"] ?? ""), max: String(d.budget?.["max-usd"] ?? ""), baseDir: baseDir ?? "", agent: d.agent ?? "", inputs: d.inputs ?? {}, inputFields: Array.isArray(d["input-fields"]) ? d["input-fields"] : [] });
+    setWf({ name: d.name ?? "", description: d.description ?? "", warn: String(d.budget?.["warn-usd"] ?? ""), max: String(d.budget?.["max-usd"] ?? ""), baseDir: baseDir ?? "", agent: d.agent ?? "", inputs: d.inputs ?? {}, inputFields: Array.isArray(d["input-fields"]) ? d["input-fields"] : [],
+      repoPath: d.repo?.path ?? "", repoBranch: d.repo?.branch ?? "",
+      // What this page has no control for is carried through as it was written (`takeaway`, `keep-runs`, the rest of
+      // `repo`): opening a workflow must never be a way to lose a line of it.
+      rest: { ...(d.takeaway !== undefined ? { takeaway: d.takeaway } : {}), ...(d["keep-runs"] !== undefined ? { "keep-runs": d["keep-runs"] } : {}), ...(d.repo ? { repo: d.repo } : {}) } });
     setInputsText(Object.keys(d.inputs ?? {}).length ? JSON.stringify(d.inputs, null, 2) : "{}");
     setSelected(null);
     setValidation(null);
@@ -396,6 +407,8 @@ function DesignerInner({ name }: { name: string | null }) {
       // Carried through untouched: the field list is edited by 15.121, and a designer that dropped it on
       // autosave would delete a declaration just because someone opened the workflow.
       ...(wf.inputFields.length ? { "input-fields": wf.inputFields } : {}),
+      ...Object.fromEntries(Object.entries(wf.rest).filter(([k]) => k !== "repo")),
+      ...(wf.repoPath.trim() ? { repo: { ...((wf.rest.repo as object) ?? {}), path: wf.repoPath.trim(), ...(wf.repoBranch.trim() ? { branch: wf.repoBranch.trim() } : { branch: undefined }) } } : {}),
       nodes: nodes.filter((n) => defs[n.id]).map((n) => ({ ...cleanNode(defs[n.id]), position: { x: Math.round(n.position.x), y: Math.round(n.position.y) } })),
       edges: edges.filter((e) => idOf(e.source) && idOf(e.target)).map((e) => ({ from: idOf(e.source), to: idOf(e.target) })),
     };
@@ -664,14 +677,18 @@ function DesignerInner({ name }: { name: string | null }) {
     return true;
   };
   /** A template, by its folder: fetched by the server, then loaded like pasted YAML. */
-  const importFromTemplate = async () => {
+  const importFromTemplate = async (folder?: unknown) => {
     setImportErrors([]);
     try {
-      const got = await api("POST", "/api/workflows/fetch", { template: importTemplate });
+      const got = await api("POST", "/api/workflows/fetch", { template: typeof folder === "string" ? folder : importTemplate });
       if (await loadYaml(got.yaml, `from the template ${got.template}`)) setImportTemplate("");
     } catch (e: any) { setImportErrors([e.message]); }
   };
-  const openImport = () => { setImportErrors([]); setImportTab(importText.trim() ? "yaml" : "template"); setImportOpen(true); };
+  const openImport = () => {
+    setImportErrors([]); setImportTab(importText.trim() ? "yaml" : "template"); setImportOpen(true);
+    setTemplatesError(null);
+    get("/api/workflows/templates").then((r: any) => setTemplates(r.templates)).catch((e) => { setTemplates([]); setTemplatesError(e.message); });
+  };
 
   const doExport = async () => {
     if (!savedName) return;
@@ -692,7 +709,7 @@ function DesignerInner({ name }: { name: string | null }) {
   const sel = selected ? defs[selected] : null;
   /** Bring the whole workflow back into view, from wherever the canvas was panned or zoomed to. */
   const fitAll = () => { void flow.fitView({ padding: 0.3, maxZoom: 1, minZoom: 0.1 }); };
-  const selAgent = sel?.type === "map" ? (sel.node?.type === "agent" ? sel.node : null) : sel?.type === "agent" ? sel : null;
+  const selAgent = sel?.type === "for-each" ? (sel.node?.type === "agent" ? sel.node : null) : sel?.type === "agent" ? sel : null;
   /** The servers the selected node may use, to mark them in the server list. */
   // An agent node without a list may use every connected server.
   const selUsesAll = !!selAgent && !Array.isArray(selAgent.mcp);
@@ -806,7 +823,10 @@ function DesignerInner({ name }: { name: string | null }) {
               </div>
             )}
           {paletteItem("palette-gate", "Gate", "gate", null, "human decision")}
-          {paletteItem("palette-map", "Map", "map", null, "fan out over a list")}
+          {paletteItem("palette-map", "For each", "for-each", null, "one step per item of a list")}
+          {paletteItem("palette-loop", "Loop", "loop", null, "repeat until it is good")}
+          {paletteItem("palette-wait", "Wait", "wait", null, "check on a timer until it happens")}
+          {paletteItem("palette-workflow", "Workflow", "workflow", null, "run another workflow as a step")}
 
           {/* As a rail the server list is one click away: the count, which opens the column. */}
           {!railFull && (
@@ -1010,6 +1030,8 @@ function DesignerInner({ name }: { name: string | null }) {
             <label><span className="label">Max $<Help id="wf-max" /></span><Input data-testid="wf-max"  value={wf.max} onChange={(e) => setWf({ ...wf, max: e.target.value })} /></label>
           </>}
           <label className="col-span-3"><span className="label">Working directory<Help id="wf-base-dir" /></span><Input className="mono" data-testid="wf-base-dir"  placeholder={meta ? `${meta.workspace_dir}/${wf.name || "<name>"}` : ""} value={wf.baseDir} onChange={(e) => setWf({ ...wf, baseDir: e.target.value })} /></label>
+          <label className="col-span-2"><span className="label">Repository (optional)<Help id="wf-repo" /></span><Input className="mono" data-testid="wf-repo-path" placeholder="~/code/my-service" value={wf.repoPath} onChange={(e) => setWf({ ...wf, repoPath: e.target.value })} /></label>
+          <label><span className="label">Branch<Help id="wf-repo-branch" /></span><Input className="mono" data-testid="wf-repo-branch" placeholder="chief/run-<number>" disabled={!wf.repoPath.trim()} value={wf.repoBranch} onChange={(e) => setWf({ ...wf, repoBranch: e.target.value })} /></label>
           {/* No "?" here (asked 2026-11-22): the label says which CLI, and the dropdown lists the ones installed. The rule
               about which choice wins — the step's, then the workflow's, then Settings — is in docs/workflow-guide.md. */}
           <label><span className="label">Agent CLI</span>
@@ -1195,17 +1217,32 @@ function DesignerInner({ name }: { name: string | null }) {
               <TabsTrigger value="yaml" data-testid="import-tab-yaml">YAML</TabsTrigger>
             </TabsList>
             <TabsContent value="template">
-              {/* The repository's address is fixed; the person types the template's folder, as the repository shows it. */}
-              <form className="mb-2" onSubmit={(e) => { e.preventDefault(); if (importTemplate.trim()) void importFromTemplate(); }}>
-                <label htmlFor="import-template" className="mb-1 block text-sm font-medium">Template folder</label>
-                <div className="flex min-w-0 flex-wrap items-stretch overflow-hidden rounded-md border border-slate-300 focus-within:border-ring">
-                  <span data-testid="import-template-prefix" className="mono flex min-w-0 items-center break-all bg-slate-50 px-2 py-1.5 text-xs text-slate-500">{(meta?.templates_repo ?? "https://github.com/ccwukong/chief-workflow-templates") + "/tree/main/"}</span>
-                  <Input id="import-template" data-testid="import-template" autoFocus spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="Education/study-plan"
-                    className="mono h-auto w-auto min-w-[12rem] flex-1 rounded-none border-0 bg-transparent px-2 py-1.5 shadow-none focus-visible:outline-none" value={importTemplate} onChange={(e) => setImportTemplate(e.target.value)} />
+              {/* The templates there are, by category, to pick from (asked 2026-12-01: *"can this modal list all the available
+                  templates for me to select"*, then *"we should remove the `Or type a template's folder` section
+                  completely"*). There is no box to type a folder into: the list is the way in, and the YAML tab takes
+                  anything that is not in it. */}
+              {templates === null && <p className="mb-3 flex items-center gap-2 text-sm text-slate-600" data-testid="import-template-loading"><Spinner /> Reading the templates…</p>}
+              {templatesError && <p className="mb-3 text-sm text-slate-700" data-testid="import-template-list-error">The list of templates could not be read ({templatesError}). Close this and open it again to retry, or paste a workflow on the YAML tab.</p>}
+              {templates && templates.length > 0 && (
+                <div role="radiogroup" aria-label="Templates" data-testid="import-template-list" className="mb-3 max-h-72 overflow-auto rounded-md border border-slate-300">
+                  {[...new Set(templates.map((t) => t.category))].map((cat) => (
+                    <div key={cat}>
+                      <div data-testid="import-template-category" className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700">{cat}</div>
+                      {templates.filter((t) => t.category === cat).map((t) => (
+                        <Button key={t.folder} variant="ghost" type="button" role="radio" aria-checked={importTemplate === t.folder} data-testid={`import-template-option-${t.name}`}
+                          className={`flex h-auto w-full flex-col items-start gap-0.5 whitespace-normal rounded-none px-3 py-2 text-left ${importTemplate === t.folder ? "bg-accent" : ""}`}
+                          onClick={() => { setImportTemplate(t.folder); setImportErrors([]); }} onDoubleClick={() => { setImportTemplate(t.folder); void importFromTemplate(t.folder); }}>
+                          <span className="text-sm font-medium text-slate-900">{t.name}</span>
+                          <span className="text-xs font-normal text-slate-600">{t.description}</span>
+                        </Button>
+                      ))}
+                    </div>
+                  ))}
                 </div>
-              </form>
+              )}
               <p data-testid="import-templates" className="mb-3 text-xs text-slate-500">
-                <a className="underline" href={meta?.templates_repo ?? "https://github.com/ccwukong/chief-workflow-templates"} target="_blank" rel="noreferrer">Browse the workflow templates</a> and type a template's folder, as <span className="mono">Category/template</span>. Templates are made by the community: read one before you run it; using it is your own responsibility.
+                From the <a className="underline" href={meta?.templates_repo ?? "https://github.com/ccwukong/chief-workflow-templates"} target="_blank" rel="noreferrer">workflow templates</a> repository.
+                Templates are made by the community: read one before you run it; using it is your own responsibility.
               </p>
               {importErrors.length > 0 && <ul data-testid="import-errors" className="mb-2 list-disc pl-5 text-sm text-red-800">{importErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
               <AsyncButton data-testid="import-template-load" variant="default" disabled={!importTemplate.trim()} onClick={importFromTemplate}>Load onto the canvas</AsyncButton>

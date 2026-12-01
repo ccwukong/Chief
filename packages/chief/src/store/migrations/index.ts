@@ -32,4 +32,8 @@ export const migrations: { id: number; name: string; sql: string }[] = [
   { id: 11, name: "011-input-sets", sql: sql("011-input-sets.sql") },
   { id: 12, name: "012-collections", sql: sql("012-collections.sql") },
   { id: 13, name: "013-input-sets", sql: sql("013-input-sets.sql") },
+  { id: 14, name: "014-grok-build", sql: sql("014-grok-build.sql") },
+  { id: 15, name: "015-takeaways", sql: sql("015-takeaways.sql") },
+  { id: 16, name: "016-calls-and-worktrees", sql: sql("016-calls-and-worktrees.sql") },
+  { id: 17, name: "017-patterns", sql: sql("017-patterns.sql") },
 ];

@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { adapterBin, availableAdapters, getAdapter } from "./adapters/index.ts";
+import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
 import { detectProviders } from "./providers.ts";
-import { describeWidening, EngineError, preflight } from "./engine/engine.ts";
+import { describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
+import { removeWorktree } from "./worktree.ts";
 import { widenedScripts } from "./engine/runners.ts";
 import { effectiveBudget } from "./engine/context.ts";
 import { log } from "./log.ts";
@@ -11,7 +12,7 @@ import { sandboxStatus } from "./sandbox/sandbox.ts";
 import type { ModelChoice } from "./adapters/types.ts";
 import type { Store } from "./store/store.ts";
 import { TERMINAL_RUN, type WorkflowRow } from "./store/types.ts";
-import { executableNodes, parseText, validateWorkflow } from "./workflow/load.ts";
+import { executableNodes, leafSteps, parseText, validateWorkflow } from "./workflow/load.ts";
 import type { Workflow } from "./workflow/schema.ts";
 import { estimateTokens } from "./workflow/template.ts";
 import { mergeInputs, missingInputs, missingInputsMessage, missingRequired, requiredFieldsMessage, describeInputs, inputAnswered, unansweredInputs } from "./workflow/inputs.ts";
@@ -150,6 +151,49 @@ export async function fetchTemplate(input: string): Promise<{ text: string; url:
   }
 }
 
+export interface TemplateEntry { category: string; name: string; folder: string; description: string }
+let templateList: { at: number; base: string; list: TemplateEntry[] } | null = null;
+
+/**
+ * Every template in the templates repository, by category, for the Import dialog to list (17.14).
+ *
+ * Read from **one file**, `index.json` at the repository's root (asked 2026-12-01: *"in order to avoid scanning the
+ * repo's directories everytime, can we have a single index file to index all the published workflows by categories"*).
+ * The repository generates it from its folders and its validator refuses a pull request where the two differ, so it
+ * is the list. It comes through the same raw address a template's file does: no GitHub API, no rate limit, no token.
+ * Kept for five minutes, so opening the dialog twice is not two requests.
+ *
+ * A repository that has no index yet (it was added with this) is read from the table in its README instead.
+ */
+export async function listTemplates(): Promise<TemplateEntry[]> {
+  const base = (process.env.CHIEF_TEMPLATES_RAW || "https://raw.githubusercontent.com/ccwukong/chief-workflow-templates/main").replace(/\/+$/, "");
+  if (templateList && templateList.base === base && Date.now() - templateList.at < 5 * 60_000) return templateList.list;
+  const list: TemplateEntry[] = [];
+  const ok = (name: unknown, folder: unknown) => typeof name === "string" && typeof folder === "string" && /^[A-Za-z][A-Za-z0-9-]*\/[a-z0-9][a-z0-9-]*$/.test(folder) && folder.endsWith(`/${name}`);
+  let indexed = false;
+  try {
+    const index = JSON.parse((await fetchWorkflowText(`${base}/index.json`)).text);
+    for (const c of Array.isArray(index?.categories) ? index.categories : []) {
+      for (const t of Array.isArray(c?.templates) ? c.templates : []) {
+        if (ok(t?.name, t?.folder)) list.push({ category: String(c.name ?? t.folder.split("/")[0]), name: t.name, folder: t.folder, description: String(t.description ?? "") });
+      }
+    }
+    indexed = true;
+  } catch (e: any) {
+    if (!/HTTP 404/.test(e?.message ?? "")) throw e instanceof SyntaxError ? new EngineError("the templates repository's index.json is not valid JSON") : e;
+  }
+  if (!indexed) {
+    const { text } = await fetchWorkflowText(`${base}/README.md`);
+    for (const line of text.split("\n")) {
+      const m = line.match(/^\|\s*([^|]+?)\s*\|\s*\[([a-z0-9][a-z0-9-]*)\]\(([A-Za-z][A-Za-z0-9-]*\/[a-z0-9][a-z0-9-]*)\/?\)\s*\|\s*(.*?)\s*\|\s*$/);
+      if (m && ok(m[2], m[3])) list.push({ category: m[1], name: m[2], folder: m[3], description: m[4] });
+    }
+  }
+  if (!list.length) throw new EngineError("the templates repository lists no templates");
+  templateList = { at: Date.now(), base, list };
+  return list;
+}
+
 /** Import a workflow from a link, as `importFile` does from disk. Its folder is the workspace's, as for an import in the app. */
 export async function importUrl(store: Store, source: string, baseDirFor: (name: string) => string, opts: { approve?: boolean } = {}): Promise<SaveResult> {
   const { text, url } = await fetchWorkflowText(source);
@@ -224,14 +268,22 @@ export async function refreshMcp(store: Store, adapters: string[] = availableAda
  * For each adapter a workflow's agent steps (and its ask gates) use, the folders they run in.
  * Those are the folders whose MCP servers matter for the workflow.
  */
-export function agentFolders(store: Store, wf: Workflow, baseDir: string): Map<string, Set<string>> {
+export function agentFolders(store: Store, wf: Workflow, ownDir: string, seen: Set<string> = new Set()): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const add = (adapter: string, folder: string) => { if (availableAdapters().includes(adapter)) (out.get(adapter) ?? out.set(adapter, new Set()).get(adapter)!).add(folder); };
   const fallback = wf.agent ?? store.getSetting<string>("default-adapter", "claude-code");
-  for (const { node } of executableNodes(wf)) {
+  // A workflow with `repo:` runs in a copy of that repository; its servers are the repository's (17.4).
+  const baseDir = workFolder(wf, ownDir);
+  seen.add(wf.name);
+  for (const { node } of leafSteps(wf)) {
     if (node.type === "agent" || node.compensate?.prompt) add(node.agent ?? fallback, agentFolder(node, baseDir));
+    if (node.type === "gate" && node.kind === "ask") add(node.agent ?? fallback, resolve(baseDir));
+    // The workflows this one runs are checked when their runs start, so their servers have to be known by then (17.2).
+    if (node.type === "workflow" && !seen.has(node.workflow)) {
+      const target = store.getWorkflow(node.workflow);
+      if (target) for (const [adapter, folders] of agentFolders(store, target.definition, target.base_dir ?? ownDir, seen)) for (const f of folders) add(adapter, f);
+    }
   }
-  for (const n of wf.nodes) if (n.type === "gate" && n.kind === "ask") add(n.agent ?? fallback, resolve(baseDir));
   return out;
 }
 
@@ -284,7 +336,7 @@ export async function doctor(store: Store) {
  * for ten minutes; `refresh` asks again now.
  */
 export async function listModels(store: Store, adapter: string, refresh = false): Promise<{ adapter: string; models: ModelChoice[]; note?: string; signIn?: boolean }> {
-  if (!availableAdapters().includes(adapter)) throw new EngineError(`unknown agent adapter "${adapter}" (available: ${availableAdapters().join(", ")})`);
+  if (!availableAdapters().includes(adapter)) throw new EngineError(unknownAdapter(adapter));
   const cached = store.getSetting<any>(`models.${adapter}`, null);
   if (!refresh && cached && Date.now() - cached.at < 10 * 60_000) return { adapter, models: cached.models, note: cached.note };
   const impl = getAdapter(store, adapter);
@@ -307,16 +359,16 @@ export async function listModels(store: Store, adapter: string, refresh = false)
 
 /** How each CLI is named in its own documentation, for a message a person reads. */
 const CLI_NAME: Record<string, string> = {
-  "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes",
+  "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes",
 };
 const cliName = (adapter: string, bin: string) => CLI_NAME[adapter] ?? bin;
 
 /**
  * The command that signs a CLI in, or — where the vendor offers none of its own — the environment
- * variable its documentation says to set. Cursor is the one with a real command; the others take a key.
+ * variable its documentation says to set. Each has a command of its own.
  */
 function signInHint(adapter: string, bin: string): string {
-  if (adapter === "cursor") return `${bin} login`;
+  if (adapter === "grok-build") return `${bin} login`;
   if (adapter === "claude-code") return "claude /login";
   if (adapter === "codex") return "codex login";
   if (adapter === "hermes") return "hermes login";
@@ -535,8 +587,8 @@ export function changeStep(store: Store, runId: number, nodeId: string, patch: {
   const def: any = structuredClone(run.definition);
   const node = (def.nodes ?? []).find((n: any) => n.id === nodeId);
   if (!node) throw new EngineError(`step "${nodeId}" not found in run ${runId}`);
-  const target = node.type === "agent" ? node : node.type === "map" && node.node?.type === "agent" ? node.node : null;
-  if (!target) throw new EngineError(`step "${nodeId}" is a ${node.type} step${node.type === "map" ? " whose inner step is not an agent" : ""}: only agent steps can be changed in a run`);
+  const target = node.type === "agent" ? node : node.type === "for-each" && node.node?.type === "agent" ? node.node : null;
+  if (!target) throw new EngineError(`step "${nodeId}" is a ${node.type} step${node.type === "for-each" ? " whose inner step is not an agent" : ""}: only agent steps can be changed in a run`);
   const last = store.latestNodeRun(runId, nodeId);
   if (last?.status === "completed") throw new ConflictError(`step "${nodeId}" of run ${runId} has already completed and its result is kept: only steps that have not completed can be changed`);
 
@@ -563,7 +615,7 @@ export function changeStep(store: Store, runId: number, nodeId: string, patch: {
   // A new prompt cannot continue a session that was started with the old one: start those again.
   let restarted = 0;
   if (restart) {
-    const interrupted = node.type === "map"
+    const interrupted = node.type === "for-each"
       ? (last ? latestChildren(store, runId, last.id).filter((c) => c.status === "interrupted" || c.status === "waiting_gate") : [])
       : last && (last.status === "interrupted" || last.status === "waiting_gate") ? [last] : [];
     for (const nr of interrupted) {
@@ -595,7 +647,7 @@ function latestChildren(store: Store, runId: number, parentId: number) {
 export function setStepModel(store: Store, runId: number, nodeId: string, model: string | null) {
   const r = changeStep(store, runId, nodeId, { model });
   const c = r.changes.find((x) => x.field === "model");
-  const target: any = (() => { const n: any = (r.run.definition as any).nodes.find((x: any) => x.id === nodeId); return n?.type === "map" ? n.node : n; })();
+  const target: any = (() => { const n: any = (r.run.definition as any).nodes.find((x: any) => x.id === nodeId); return n?.type === "for-each" ? n.node : n; })();
   return { run: r.run, node_id: nodeId, from: c ? c.from : target?.model ?? null, to: c ? c.to : target?.model ?? null, changed: r.changed };
 }
 
@@ -618,7 +670,7 @@ export function setModelForSteps(store: Store, runId: number, model: string | nu
     const last = store.latestNodeRun(runId, nodeId);
     if (last?.status === "completed") throw new ConflictError(`step "${nodeId}" of run ${runId} has already completed and its result is kept: only steps that have not completed can be changed`);
     const node: any = ((run.definition as any).nodes ?? []).find((n: any) => n.id === nodeId);
-    const inner = node?.type === "map" ? node.node : node;
+    const inner = node?.type === "for-each" ? node.node : node;
     if (!node || inner?.type !== "agent") throw new EngineError(`step "${nodeId}" is not an agent step, so it has no model to change`);
   }
   const changed: { node_id: string; from: string | null; to: string | null }[] = [];
@@ -644,6 +696,8 @@ export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
     if (!run) throw new EngineError(`run ${id} not found`);
     if (!TERMINAL_RUN.includes(run.status)) throw new ConflictError(`run ${id} is ${run.status}: cancel it before deleting it`);
   }
+  // A copy of a repository that a failed run kept goes with the run's record.
+  for (const id of unique) { const wt = store.getRun(id)?.worktree; if (wt) void removeWorktree(wt).catch(() => { /* found by `git worktree prune` */ }); }
   store.deleteRuns(unique);
   return { deleted: unique };
 }

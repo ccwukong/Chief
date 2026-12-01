@@ -1,0 +1,53 @@
+# Build one ticket: write the code on a branch of its own, open a pull request, and hand over for review.
+#
+# Set `repo.path` to your repository before importing. Every run works in its own copy of it (a git
+# worktree) on a branch named after the ticket, so several tickets can be built at the same time.
+# The agent uses `git` and the GitHub CLI (`gh`), which must be signed in.
+name: build-ticket
+description: Implement a Jira ticket with Claude Code, open a pull request, and move the ticket to review.
+agent: claude-code
+repo:
+  path: ~/code/your-repository
+  branch: "{{inputs.ticket}}"
+inputs:
+  ticket: ""
+  requirements: ""
+  guidelines: AGENTS.md
+  review-status: Dev Review
+input-fields:
+  - { path: ticket, label: Jira ticket key, type: text, required: true }
+  - { path: requirements, label: Link to the feature requirements, type: text }
+  - { path: guidelines, label: The team's development guidelines (a file in the repository), type: text }
+  - { path: review-status, label: Jira status that means "ready for review", type: text }
+
+nodes:
+  - id: develop
+    type: agent
+    mcp: [atlassian]
+    tools: default
+    timeout: 2h
+    prompt: |
+      Implement the Jira ticket {{inputs.ticket}} in this repository. You are on its own branch.
+
+      Before writing code, read: the ticket, the story and the epic above it, their comments, the
+      feature requirements at {{inputs.requirements}} if a link is given, and the team's guidelines in {{inputs.guidelines}}.
+      Follow the guidelines, including for tests. Run the project's checks and fix what fails.
+
+      Then commit, push the branch, and open a pull request with `gh pr create` whose description
+      says what was done and names {{inputs.ticket}}. Do not merge it.
+    output-schema:
+      pr-url: string
+      branch: string
+      summary: string
+
+  - id: hand-over
+    type: agent
+    mcp: [atlassian]
+    prompt: |
+      On the Jira ticket {{inputs.ticket}}: add a comment with the pull request link
+      {{nodes.develop.output.pr-url}} and one line on what it does, then move the ticket to the
+      status "{{inputs.review-status}}".
+    output-schema: { moved: boolean }
+
+edges:
+  - develop -> hand-over

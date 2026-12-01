@@ -5,7 +5,7 @@ import { expect, test } from "../helpers";
  *
  * The bot does not keep an agent running: each question spawns the CLI once, and a follow-up is a new process with
  * `--resume <session>`. So while a conversation is being resumed, **its context is the CLI's** — chief cannot see into it
- * or trim it. Claude Code compacts its own session; `cursor-agent` has none and refuses outright once the context is full.
+ * or trim it. Claude Code compacts its own session; not every CLI does (`cursor-agent`, where this was found, refused outright once the context was full).
  *
  * What chief can do, and does, is measure: every reply reports `usage.input_tokens`, which is what the session actually
  * read. Past a budget, chief has the conversation written down as notes, records the message it was compacted through

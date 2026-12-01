@@ -80,7 +80,7 @@ export class AntigravityAdapter implements AgentAdapter {
 
   /**
    * agy has no per-invocation switch to hide a configured server (`agy mcp disable` changes global
-   * state, which chief does not touch), so scoping is by instruction, as for Cursor.
+   * state, which chief does not touch), so scoping is by instruction, as for Grok Build.
    */
   scopeNote(req: AgentRequest): string {
     if (req.resumeSessionId || req.unrestricted) return "";

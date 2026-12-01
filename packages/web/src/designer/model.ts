@@ -1,6 +1,6 @@
 /** Helpers for turning the designer's canvas state into a workflow definition and back. */
 
-export type NodeDef = Record<string, any> & { id: string; type: "agent" | "script" | "gate" | "map" };
+export type NodeDef = Record<string, any> & { id: string; type: "agent" | "script" | "gate" | "for-each" | "loop" | "wait" | "workflow" };
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
@@ -28,7 +28,11 @@ function cleanCompensate(c: any) {
 export function cleanNode(n: any, inner = false): any {
   const out: any = {};
   for (const [k, v] of Object.entries(n)) {
-    if (k === "sandbox" || k === "compensate" || k === "node") continue;
+    if (k === "sandbox" || k === "compensate" || k === "node" || k === "nodes" || k === "check") continue;
+    // Waiting for a called run is what a workflow step does unless told otherwise, so only the exception is written.
+    if (k === "detach" && !v) continue;
+    // Continuing its own conversation is what a loop step does unless told otherwise, so only the exception is written.
+    if (k === "session" && v !== "fresh") continue;
     // No `mcp` field means "all connected servers"; an empty list means "none".
     if (k === "mcp" && n.type === "agent") { if (Array.isArray(v)) out.mcp = v; continue; }
     if (k === "position" && inner) continue;
@@ -42,7 +46,11 @@ export function cleanNode(n: any, inner = false): any {
   }
   if (n.type === "script") { const sb = cleanSandbox(n.sandbox); if (sb) out.sandbox = sb; }
   if (n.type === "agent" || n.type === "script") { const c = cleanCompensate(n.compensate); if (c) out.compensate = c; }
-  if (n.type === "map") out.node = cleanNode(n.node ?? { type: "agent", prompt: "" }, true);
+  if (n.type === "for-each") out.node = cleanNode(n.node ?? { type: "agent", prompt: "" }, true);
+  // A loop's steps are named (their results are read by name), so they keep their ids; a for-each's one step need not.
+  if (n.type === "loop") out.nodes = (n.nodes ?? []).map((s: any) => cleanNode(s, true));
+  // A wait's check is one step, named after its wait unless it has a name of its own.
+  if (n.type === "wait") out.check = cleanNode(n.check ?? { type: "agent", prompt: "" }, true);
   if (inner && isEmpty(out.id)) delete out.id;
   return out;
 }
@@ -55,10 +63,12 @@ const describe = (sb: any) => [sb?.network ? "network access" : null, sb?.write?
 export function widenings(nodes: any[]): Widening[] {
   const out: Widening[] = [];
   for (const top of nodes) {
-    const n = top.type === "map" ? top.node : top;
-    if (!n) continue;
-    if (n.type === "script" && isWidened(n.sandbox)) out.push({ node_id: top.id, what: describe(n.sandbox) });
-    if (n.compensate?.run && isWidened(n.compensate.sandbox ?? n.sandbox) && !(n.type === "script" && !n.compensate.sandbox)) out.push({ node_id: `${top.id} (compensation)`, what: describe(n.compensate.sandbox ?? n.sandbox) });
+    const flat = (x: any): any[] => (x?.type === "for-each" ? [x.node] : x?.type === "loop" ? (x.nodes ?? []).flatMap(flat) : x?.type === "wait" ? [x.check] : [x]);
+    for (const n of flat(top)) {
+      if (!n) continue;
+      if (n.type === "script" && isWidened(n.sandbox)) out.push({ node_id: top.id, what: describe(n.sandbox) });
+      if (n.compensate?.run && isWidened(n.compensate.sandbox ?? n.sandbox) && !(n.type === "script" && !n.compensate.sandbox)) out.push({ node_id: `${top.id} (compensation)`, what: describe(n.compensate.sandbox ?? n.sandbox) });
+    }
   }
   return out;
 }
@@ -71,7 +81,23 @@ export function newNode(kind: string, server: string | null, taken: Set<string>)
   if (kind === "script") return { id, type: "script", run: "" };
   // A new gate is described in plain words; the fixed forms are a choice in its panel.
   if (kind === "gate") return { id, type: "gate", kind: "ask", prompt: "" };
-  return { id, type: "map", over: "", mode: "sequential", "max-parallel": 3, "on-error": "fail", node: { type: "agent", prompt: "" } };
+  if (kind === "loop") {
+    // The commonest loop, ready to fill in: something is written, a person says "good" or "change this", and it goes
+    // round again with what they said.
+    const free = (want: string) => { let name = want, k = 2; while (taken.has(name) || name === id) name = `${want}-${k++}`; taken.add(name); return name; };
+    const draft = free("draft"), verdict = free("verdict");
+    return {
+      id, type: "loop", "max-rounds": 5, until: `{{round.${verdict}.output.approved}}`,
+      nodes: [
+        { id: draft, type: "agent", prompt: "" },
+        { id: verdict, type: "gate", kind: "approve", value: `{{round.${draft}.output}}` },
+      ],
+    };
+  }
+  // Wait: one check, repeated on a timer. Both times are written out, so nobody waits "for ever" by leaving a box empty.
+  if (kind === "wait") return { id, type: "wait", every: "15m", deadline: "3d", until: "{{check.output.done}}", check: { type: "agent", prompt: "" } };
+  if (kind === "workflow") return { id, type: "workflow", workflow: "", inputs: {} };
+  return { id, type: "for-each", over: "", mode: "sequential", "max-parallel": 3, "on-error": "fail", node: { type: "agent", prompt: "" } };
 }
 
 /** Positions for nodes that have none: one row per dependency level. */

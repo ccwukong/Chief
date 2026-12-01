@@ -5,6 +5,7 @@ import { RunDetail } from "./pages/run-detail";
 import { Runs } from "./pages/runs";
 import { Settings } from "./pages/settings";
 import { Schedules } from "./pages/schedules";
+import { Library } from "./pages/library";
 import { Assistant } from "./assistant";
 import { useDraft, useHashRoute, useWindowWidth } from "./ui";
 import { cn } from "./lib/utils";
@@ -21,7 +22,15 @@ const REQUIRED_API = 19;
  * `SETTINGS` is apart because it is a different kind of place — you go there to change the app, not to do the work —
  * and Figma draws exactly that line: its gear sits at the foot of the rail under a rule (asked 2026-11-22).
  */
-const NAV = [["runs", "Runs"], ["designer", "Designer"], ["schedules", "Schedules"]] as const;
+const NAV = [["workflows", "Workflows"], ["library", "Library"]] as const;
+/**
+ * **Workflows** is one place with three views (asked 2026-12-01: *"rename Designer to Workflows, and merge Runs and
+ * Schedule into the Workflows page. they don't have to be separate pages"*): drawing a workflow, its runs, and when it
+ * runs by itself. They keep their own addresses (`#/designer`, `#/runs`, `#/schedules`), so every link written before
+ * still opens the same thing; what changed is that the rail has one item for the three and the page has tabs.
+ */
+const WORKFLOW_TABS = [["designer", "Design"], ["runs", "Runs"], ["schedules", "Schedules"]] as const;
+const isWorkflowTab = (p: string) => WORKFLOW_TABS.some(([k]) => k === p);
 const SETTINGS = ["settings", "Settings"] as const;
 /** The rule that separates groups in the rail; it spans the glyph column, not the whole width. */
 /**
@@ -75,6 +84,7 @@ const PATHS: Record<string, string> = {
   runs: "M4 6h16M4 12h16M4 18h10",
   designer: "M6 4h4v4H6zM14 16h4v4h-4zM8 8v4a4 4 0 0 0 4 4h2",
   schedules: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  library: "M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10M9 8h5",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   gates: "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -145,7 +155,13 @@ function RailItem({ text, icon, href, testid, captionTestid, collapsed, active, 
 
 export function App() {
   const route = useHashRoute();
-  const page = route[0] ?? "runs";
+  // `#/workflows` is the Workflows page without a view named: the drawing board.
+  const page = route[0] === "workflows" ? "designer" : route[0] ?? "runs";
+  // The view the Workflows item opens is the one last looked at, so coming back from Settings returns to where you
+  // were. Remembered for as long as the page is open and nowhere else: nothing is stored in the browser (E9.6-3), and
+  // a draft for it would be one more row every other page has to know about.
+  const [lastTab, setLastTab] = useState("runs");
+  useEffect(() => { if (isWorkflowTab(page)) setLastTab(page); }, [page]);
   const [waiting, setWaiting] = useState<{ id: number; run_id: number; node_id: string | null; kind: string; reason: string; payload: any }[]>([]);
   /** Set when the server answering this page is older than the page itself. */
   const [stale, setStale] = useState(false);
@@ -173,7 +189,8 @@ export function App() {
   const noAgent = adapters !== null && adapters.length === 0;
 
   // The bell asks every couple of seconds: a gate can open in a run driven by another process.
-  const loadGates = useCallback(() => { void get("/api/gates").then(setWaiting).catch(() => {}); }, []);
+  const loadGates = useCallback(() => { // A wait step between two checks is parked on the clock, not on a person: it is not counted on the bell (17.1).
+    void get("/api/gates").then((gs: any[]) => setWaiting(gs.filter((g) => g.reason !== "wait"))).catch(() => {}); }, []);
   usePolling(loadGates, 2500);
 
   /** Collapsed to icons on wide windows; kept across reloads (in chief's database, like drafts). */
@@ -227,6 +244,18 @@ export function App() {
  */
   const label = collapsed ? "md:sr-only" : "";
 
+
+  /** The views of Workflows as links; `aria-current` marks the one showing. Drawn once: in the header, or in a row of its own on a narrow window. */
+  const workflowTabs = (className: string) => isWorkflowTab(page) && (
+    <nav data-testid="workflows-tabs" aria-label="Workflows" className={cn("flex shrink-0 items-stretch gap-1", className)}>
+      {WORKFLOW_TABS.map(([key, text]) => (
+        <a key={key} href={`#/${key}`} data-testid={`workflows-tab-${key}`} aria-current={page === key ? "page" : undefined}
+          className={cn("-mb-px flex items-center border-b-2 px-3 py-2 text-sm", page === key ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-900")}>
+          {text}
+        </a>
+      ))}
+    </nav>
+  );
   return (
     <div className="flex h-full flex-col md:flex-row">
       {/* Narrow windows: a top bar with the menu button instead of the sidebar. */}
@@ -253,12 +282,15 @@ export function App() {
         <nav className={cn("flex flex-col gap-1", collapsed ? "md:px-1.5" : "px-3")} aria-label="Main">
           {/* Under the brand, a rule: the logo is not a destination (Figma draws the same line). */}
           <Separator className={RAIL_RULE} data-testid="rail-rule-top" />
-          {NAV.map(([key, text]) => (
-            <RailItem key={key} text={text} icon={<Icon name={key} className="h-[18px] w-[18px]" />}
-              href={`#/${key}`} testid={`nav-${key}`} collapsed={collapsed} captionTestid={`nav-${key}-caption`}
-              active={page === key && !assistantOpen} aria-current={page === key && !assistantOpen ? "page" : undefined}
-              onClick={() => { if (assistantOpen) setAssistantOpen(false); }} />
-          ))}
+          {NAV.map(([key, text]) => {
+            const here = key === "workflows" ? isWorkflowTab(page) : page === key;
+            return (
+              <RailItem key={key} text={text} icon={<Icon name={key === "workflows" ? "designer" : key} className="h-[18px] w-[18px]" />}
+                href={`#/${key === "workflows" ? (here ? page : isWorkflowTab(lastTab) ? lastTab : "runs") : key}`} testid={`nav-${key}`} collapsed={collapsed} captionTestid={`nav-${key}-caption`}
+                active={here && !assistantOpen} aria-current={here && !assistantOpen ? "page" : undefined}
+                onClick={() => { if (assistantOpen) setAssistantOpen(false); }} />
+            );
+          })}
           {/* chief bot: a toggle, not a page. It sits with the destinations because it is one — the impression a floating
               bubble never gives (asked 2026-11-22). */}
           <RailItem text="Chief" icon={<Sparkle />} testid="nav-assistant" collapsed={collapsed}
@@ -281,6 +313,9 @@ export function App() {
         {/* Wide windows: a slim bar with the notification center in its top right corner. */}
         <div data-testid="app-header" className="hidden h-12 shrink-0 items-center gap-3 border-b border-slate-200 bg-surface px-4 md:flex">
           {/* A page may put its own controls in this row, left of the bell (the designer does), so that it needs no second bar. */}
+          {/* The three views of Workflows, in the header itself and not in a row under it (asked 2026-12-01: *"can we move
+              the 3 tabs to the top bar instead an additional horizontal bar?"*). They come first; a page's own controls follow. */}
+          {width >= 768 && workflowTabs("self-stretch")}
           <div id="page-bar" data-testid="page-bar" className="flex min-w-0 flex-1 items-center" />
           <Notifications waiting={waiting} noAgent={noAgent} found={found} route={routeKey} />
         </div>
@@ -293,7 +328,7 @@ export function App() {
                 installation problem.{" "}
               </> : <>
                 <b>No agent CLI is set up, so Chief cannot run a workflow.</b> A step needs one of the agent CLIs
-                (Claude Code, Codex, Cursor, Antigravity, OpenCode, Hermes) installed.{" "}
+                (Claude Code, Codex, Grok Build, Antigravity, OpenCode, Hermes) installed.{" "}
               </>}
               <a data-testid="no-agent-cli-settings" className="underline font-medium" href="#/settings">
                 Open Settings › Agent CLIs
@@ -308,6 +343,8 @@ export function App() {
             <div className="page-width"><b>The Chief server that is running is older than this page.</b> Some things will not work (for example model lists and autosave) until you restart it: stop <code>chief serve</code> and start it again, then reload.</div>
           </div>
         )}
+        {/* A narrow window has no header row (the top bar is the menu button), so there the tabs keep a row of their own. */}
+        {width < 768 && workflowTabs("border-b border-slate-200 bg-surface px-4")}
         <main className="min-h-0 flex-1 overflow-auto" data-testid={`page-${page}`}>
           {/* A run opens in a panel over the list (#/runs/37), so the list stays; #/runs/37/full is the run alone,
               which is also what a window too narrow for both shows. */}
@@ -316,8 +353,9 @@ export function App() {
             : <Runs openId={route[1] ? Number(route[1]) : null} />)}
           {page === "designer" && <Designer name={route[1] ?? null} />}
           {page === "schedules" && <Schedules />}
+          {page === "library" && <Library />}
           {page === "settings" && <Settings />}
-          {!["runs", "designer", "schedules", "settings"].includes(page) && <div className="p-6">Page not found.</div>}
+          {!["runs", "designer", "schedules", "library", "settings"].includes(page) && <div className="p-6">Page not found.</div>}
         </main>
       </div>
     </div>

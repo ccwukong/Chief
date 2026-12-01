@@ -7,8 +7,10 @@ import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
-import { addInputSet, fetchTemplate, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
+import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
+import { generatePatterns } from "../patterns.ts";
+import { generateTakeaway, takeawaysOn, withLesson } from "../takeaway.ts";
 import { defaultWorkspace } from "../paths.ts";
 import { runProcess } from "../util/proc.ts";
 import { answerMcpAuth, beginMcpAuth, cancelMcpAuth, mcpAuthState, planMcpAuth } from "../mcp-auth.ts";
@@ -51,12 +53,32 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   const app = new Hono();
   const active = new Map<number, Promise<unknown>>();
 
-  /** Drive a run in the background of this server process. */
+  /**
+   * Drive a run in the background of this server process.
+   *
+   * A run that has not started yet waits its turn when `max-runs` runs are already being driven (task 17.6): it is
+   * marked `queued` and `startQueued` takes it when one ends. A run that is being *continued* — resumed, or a gate
+   * answered — is never held back: it has already begun, and a person is usually waiting for it.
+   */
   const launch = (runId: number, o: { retryFailed?: boolean } = {}) => {
+    const cap = Number(store.getSetting<number>("max-runs", 4)) || 0;
+    const run = store.getRun(runId);
+    if (cap > 0 && active.size >= cap && run?.status === "pending" && !active.has(runId)) {
+      if (!run.queued) { store.updateRun(runId, { queued: 1 }); store.addEvent(runId, "run_queued", { running: active.size, "max-runs": cap }); }
+      return;
+    }
     const p = driveRun(store, runId, o)
       .catch((e) => store.addEvent(runId, "engine_error", { error: e?.message ?? String(e) }))
-      .finally(() => { if (active.get(runId) === p) active.delete(runId); });
+      .finally(() => { if (active.get(runId) === p) active.delete(runId); startQueued(); });
     active.set(runId, p);
+  };
+  /** Start the runs that are waiting for room: queued by `launch`, or started by a step that did not wait for them. */
+  const startQueued = () => {
+    const cap = Number(store.getSetting<number>("max-runs", 4)) || 0;
+    for (const run of store.queuedRuns()) {
+      if (cap > 0 && active.size >= cap) return;
+      if (!active.has(run.id)) launch(run.id);
+    }
   };
 
   // The terminal log (only `chief serve` turns it on): every change made through the API and every
@@ -137,8 +159,8 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     mcp_writable: ADAPTER_NAMES.filter((n) => typeof getAdapter(store, n).mcpWrite === "function"),
     /** The CLIs whose own command can sign in to a server. The rest get a sentence saying where to do it. */
     mcp_auth: ADAPTER_NAMES.filter((n) => typeof getAdapter(store, n).mcpAuth === "function"),
-    /** The CLIs that can actually sign out. Cursor cannot — its `disable` is a different act — so it is
-     *  absent here and the page shows no Log out beside its servers. */
+    /** The CLIs that can actually sign out. One whose command only signs in is absent here, and the page
+     *  shows no Log out beside its servers. */
     mcp_logout: ADAPTER_NAMES.filter((n) => { const a = getAdapter(store, n); return typeof a.mcpAuth === "function" && !!a.mcpAuth({ action: "logout", name: "probe", cwd: "/" }); }),
   }));
 
@@ -321,6 +343,8 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     try { raw = parseText(b.yaml); } catch (e: any) { throw new EngineError(`cannot parse: ${e.message}`); }
     return c.json(save(raw, b), 201);
   });
+  /** The templates there are to choose from, read from the templates repository (17.14). */
+  app.get("/api/workflows/templates", async (c) => c.json({ templates: await listTemplates(), repo: TEMPLATES_REPO }));
   /**
    * The text of a workflow file behind a link — a template from the templates repository, usually (15.133). Only fetched:
    * the designer puts it on the canvas, where it is read before anything is saved.
@@ -488,6 +512,71 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     return c.json(deleteRuns(store, b.ids));
   });
   app.delete("/api/runs/:id", (c) => c.json(deleteRuns(store, [id(c.req.param("id"), "run id")])));
+  // ── takeaways (16.10–16.12) ─────────────────────────────────────────────
+  const takeawayView = (t: any) => (t ? { ...t, steps_exist: !t.source_deleted_at } : null);
+  /** The library: every takeaway, newest first, optionally of one workflow or matching some words. */
+  app.get("/api/takeaways", (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 25) || 25, 1), 200);
+    const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
+    const filter = { workflow: c.req.query("workflow") || undefined, q: c.req.query("q") || undefined };
+    c.header("X-Total-Count", String(store.countTakeaways(filter)));
+    return c.json(store.listTakeaways({ ...filter, limit, offset }).map(takeawayView));
+  });
+  app.get("/api/runs/:id/takeaway", (c) => {
+    const runId = id(c.req.param("id"), "run id");
+    return c.json({ takeaway: takeawayView(store.getTakeaway(runId)), on: (() => { const r = store.getRun(runId); return r ? takeawaysOn(store, r) : false; })() });
+  });
+  /** Write it now, or again. Answers at once with the pending row: the page polls, and the run's own state never waits on this. */
+  app.post("/api/runs/:id/takeaway", (c) => {
+    const runId = id(c.req.param("id"), "run id");
+    void generateTakeaway(store, runId).catch(() => { /* recorded on the row */ });
+    return c.json({ takeaway: takeawayView(store.getTakeaway(runId)) }, 202);
+  });
+  /** The person's own words beside it. */
+  app.patch("/api/takeaways/:id", async (c) => {
+    const tid = id(c.req.param("id"), "takeaway id");
+    if (!store.takeawayById(tid)) throw new EngineError(`takeaway ${tid} not found`);
+    const b = await body(c);
+    if (typeof b.note !== "string") throw new EngineError("`note` must be text");
+    store.setTakeawayNote(tid, b.note.slice(0, 20_000));
+    return c.json(takeawayView(store.takeawayById(tid)));
+  });
+  app.delete("/api/takeaways/:id", (c) => {
+    const tid = id(c.req.param("id"), "takeaway id");
+    if (!store.takeawayById(tid)) throw new EngineError(`takeaway ${tid} not found`);
+    store.deleteTakeaway(tid);
+    return c.json({ deleted: tid });
+  });
+  /** Fold a lesson into the step's prompt, as a new working copy of the workflow: the person sees it in the designer. */
+  app.post("/api/takeaways/:id/apply-lesson", async (c) => {
+    const tid = id(c.req.param("id"), "takeaway id");
+    const t = store.takeawayById(tid);
+    if (!t) throw new EngineError(`takeaway ${tid} not found`);
+    const b = await body(c);
+    const lesson = t.body?.lessons?.[Number(b.index)];
+    if (!lesson?.step) throw new EngineError("that lesson does not name a step to add it to");
+    const wf = store.getWorkflow(t.workflow_name);
+    if (!wf) throw new EngineError(`workflow "${t.workflow_name}" no longer exists`);
+    const next = withLesson(wf.definition, lesson.step, lesson.text);
+    if (!next) throw new EngineError(`step "${lesson.step}" has no prompt to add it to (it may have been renamed or removed)`);
+    const r = saveDefinition(store, next, wf.base_dir, { autosave: true });
+    return c.json({ workflow: r.workflow.name, step: lesson.step });
+  });
+
+  /**
+   * What several runs say together (16.14): the newest reading that succeeded, the one in progress if there is one, and
+   * how many takeaways are newer than what was read — which is what makes "read again" worth pressing.
+   */
+  const patternsView = () => {
+    const latest = store.latestPatterns(), ready = store.latestReadyPatterns();
+    return { patterns: ready, pending: latest?.status === "pending", error: latest?.status === "failed" ? latest.error : null, fresh: store.takeawaysSince(ready?.through_takeaway_id ?? 0), takeaways: store.countTakeaways() };
+  };
+  app.get("/api/patterns", (c) => c.json(patternsView()));
+  app.post("/api/patterns", (c) => {
+    void generatePatterns(store).catch(() => { /* recorded on its row */ });
+    return c.json(patternsView(), 202);
+  });
+
   /** The full record of a run, in order: every message in and out, answers, status changes, errors. */
   app.get("/api/runs/:id/transcript", (c) => {
     const runId = id(c.req.param("id"), "run id");
@@ -819,5 +908,5 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     return new Response(hit.body as any, { headers: { "Content-Type": hit.type, "Cache-Control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache" } });
   });
 
-  return { app, launch, active };
+  return { app, launch, active, startQueued };
 }

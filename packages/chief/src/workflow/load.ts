@@ -47,13 +47,30 @@ export function ancestors(wf: Workflow, nodeId: string): Set<string> {
   return seen;
 }
 
-function checkRefs(refs: TemplateRef[], where: string, wf: Workflow, nodeId: string, allowed: { item?: boolean; output?: boolean }, errors: string[]) {
+/** What a step inside a loop may read besides the usual roots: this round's earlier steps, and the round before. */
+interface LoopRefs { ids: string[]; before: string[] }
+
+function checkRefs(refs: TemplateRef[], where: string, wf: Workflow, nodeId: string, allowed: { item?: boolean; output?: boolean; loop?: LoopRefs; check?: boolean }, errors: string[]) {
   const anc = ancestors(wf, nodeId);
   for (const r of refs) {
     const [root, second, third] = r.path;
     if (root === "inputs") continue;
     if (root === "backlog") { errors.push(`${where}: {{${r.raw}}} is no longer available; the backlog was removed`); continue; }
-    if (root === "item") { if (!allowed.item) errors.push(`${where}: {{item}} is only available inside a map node`); continue; }
+    if (root === "item") { if (!allowed.item) errors.push(`${where}: {{item}} is only available inside a for-each step`); continue; }
+    if (root === "round" || root === "previous" || root === "loop") {
+      const lp = allowed.loop;
+      if (!lp) { errors.push(`${where}: {{${r.raw}}} is only available inside a loop`); continue; }
+      if (root === "loop") { if (second !== "round" && second !== "max-rounds") errors.push(`${where}: {{${r.raw}}}: a loop offers {{loop.round}} and {{loop.max-rounds}}`); continue; }
+      if (!lp.ids.includes(second)) errors.push(`${where}: {{${r.raw}}} refers to "${second}", which is not a step of this loop (its steps: ${lp.ids.join(", ")})`);
+      else if (root === "round" && !lp.before.includes(second)) errors.push(`${where}: {{${r.raw}}} refers to "${second}", which has not run yet in the round; read the round before with {{previous.${second}…}}`);
+      else if (third !== "output" && third !== "reply") errors.push(`${where}: use {{${root}.${second}.output…}} or {{${root}.${second}.reply}}`);
+      continue;
+    }
+    if (root === "check") {
+      if (!allowed.check) errors.push(`${where}: {{${r.raw}}} is only available in a wait step's \`until\``);
+      else if (second !== "output" && second !== "reply") errors.push(`${where}: use {{check.output…}} (what the check returned) or {{check.reply}}`);
+      continue;
+    }
     if (root === "output" || root === "side_effects") { if (!allowed.output) errors.push(`${where}: {{${root}}} is only available in compensate`); continue; }
     if (root === "nodes") {
       if (!wf.nodes.some((n) => n.id === second)) errors.push(`${where}: {{${r.raw}}} refers to unknown node "${second}"`);
@@ -75,7 +92,7 @@ function strings(value: unknown): string[] {
 
 // `{input.prlink}`, `{inputs.x}`, `{nodes.a.output}`, `{item}`: a placeholder written with single braces.
 // It would reach the agent as plain text, so it is an error with the correction, not something to guess at.
-const SINGLE_BRACE = /(?<!\{)\{\s*(inputs?|nodes|item)((?:\.[A-Za-z0-9_-]+)*)\s*\}(?!\})/g;
+const SINGLE_BRACE = /(?<!\{)\{\s*(inputs?|nodes|item|round|previous)((?:\.[A-Za-z0-9_-]+)*)\s*\}(?!\})/g;
 
 function checkNearMisses(value: unknown, where: string, errors: string[]) {
   for (const text of strings(value)) {
@@ -87,17 +104,44 @@ function checkNearMisses(value: unknown, where: string, errors: string[]) {
   }
 }
 
-function checkNodeTemplates(node: any, wf: Workflow, topId: string, inMap: boolean, errors: string[]) {
+function checkNodeTemplates(node: any, wf: Workflow, topId: string, inMap: boolean, errors: string[], loop?: LoopRefs) {
   const where = `node "${node.id ?? topId}"`;
-  const { compensate, node: inner, ...rest } = node;
+  const { compensate, node: inner, nodes: steps, until, check, ...rest } = node;
+  const oneValue = (v: unknown) => { const refs = collectRefs(v); return refs.length === 1 && /^\s*\{\{[^{}]*\}\}\s*$/.test(String(v)) ? refs : null; };
   checkNearMisses({ ...rest, compensate }, where, errors);
   try {
-    checkRefs(collectRefs(rest), where, wf, topId, { item: inMap }, errors);
+    checkRefs(collectRefs(rest), where, wf, topId, { item: inMap, loop }, errors);
     if (compensate) checkRefs(collectRefs(compensate), `${where} compensate`, wf, topId, { item: inMap, output: true }, errors);
   } catch (e) {
     if (e instanceof TemplateError) errors.push(`${where}: ${e.message}`); else throw e;
   }
+  try {
+    if (rest.when !== undefined && !oneValue(rest.when)) errors.push(`${where}: \`when\` is one value, written {{nodes.<step>.output.<field>}} or {{inputs.<name>}}; the step runs when that value is true`);
+  } catch { /* reported above */ }
   if (inner) checkNodeTemplates(inner, wf, topId, true, errors);
+  if (node.type === "wait" && check) {
+    // The check is a step like any other where it stands; `until` reads what it returned, and only that plus the usual.
+    checkNodeTemplates(check, wf, topId, inMap, errors, loop);
+    try {
+      const refs = oneValue(until);
+      if (!refs) errors.push(`${where}: \`until\` is one value, written {{check.output.<field>}}; the waiting is over when that value is true`);
+      else checkRefs(refs, `${where} until`, wf, topId, { item: inMap, loop, check: true }, errors);
+    } catch (e) {
+      if (e instanceof TemplateError) errors.push(`${where}: ${e.message}`); else throw e;
+    }
+  }
+  if (node.type === "loop" && Array.isArray(steps)) {
+    const ids = steps.map((s: any) => s.id);
+    steps.forEach((s: any, i: number) => checkNodeTemplates(s, wf, topId, false, errors, { ids, before: ids.slice(0, i) }));
+    // `until` is read when the round is over, so it may read any step of it — and it has to be exactly one lookup.
+    try {
+      const refs = collectRefs(until);
+      if (refs.length !== 1 || !/^\s*\{\{[^{}]*\}\}\s*$/.test(String(until))) errors.push(`${where}: \`until\` is one value, written {{round.<step>.output.<field>}}; it is done when that value is true`);
+      else checkRefs(refs, `${where} until`, wf, topId, { loop: { ids, before: ids } }, errors);
+    } catch (e) {
+      if (e instanceof TemplateError) errors.push(`${where}: ${e.message}`); else throw e;
+    }
+  }
 }
 
 /**
@@ -183,6 +227,10 @@ export function validateWorkflow(raw: unknown): ValidationResult {
       }
     }
   }
+  // `map` is how a for-each step was written until 16.5. It still reads, and is written back as `for-each`.
+  if (raw && typeof raw === "object") {
+    for (const n of (raw as any).nodes ?? []) if (n && typeof n === "object" && n.type === "map") n.type = "for-each";
+  }
   const parsed = workflowSchema.safeParse(raw);
   if (!parsed.success) {
     for (const i of parsed.error.issues) errors.push(`${i.path.join(".") || "workflow"}: ${i.message}`);
@@ -198,12 +246,33 @@ export function validateWorkflow(raw: unknown): ValidationResult {
     }),
   };
   // The inner step's default id goes first, where a written one would be, so that an export is the same text before and after a round trip.
-  for (const n of wf.nodes) if (n.type === "map" && !n.node.id) n.node = { id: `${n.id}-item`, ...n.node };
+  for (const n of wf.nodes) if (n.type === "for-each" && !n.node.id) n.node = { id: `${n.id}-item`, ...n.node };
+  // A wait's check is named after its wait in the same way.
+  for (const n of wf.nodes) for (const w of (n.type === "loop" ? n.nodes : [n]) as any[]) if (w.type === "wait" && !w.check.id) w.check = { id: `${w.id}-check`, ...w.check };
 
   const ids = new Set<string>();
   for (const n of wf.nodes) {
     if (ids.has(n.id)) errors.push(`duplicate node id "${n.id}"`);
     ids.add(n.id);
+  }
+  // A loop's steps are named like any other: one name, one step, so a result is never ambiguous.
+  const inner = new Set<string>();
+  for (const n of wf.nodes) {
+    if (n.type !== "loop") continue;
+    for (const s of n.nodes) {
+      if (ids.has(s.id) || inner.has(s.id)) errors.push(`duplicate node id "${s.id}" (in loop "${n.id}")`);
+      inner.add(s.id);
+    }
+  }
+  for (const n of wf.nodes) for (const w of (n.type === "loop" ? n.nodes : [n]) as any[]) {
+    if (w.type !== "wait") continue;
+    if (ids.has(w.check.id) || inner.has(w.check.id)) errors.push(`duplicate node id "${w.check.id}" (the check of "${w.id}")`);
+    inner.add(w.check.id);
+  }
+  for (const { top, node: x } of leafSteps(wf as Workflow)) {
+    if (x.type !== "workflow") continue;
+    if (x.key !== undefined && !x.detach) errors.push(`node "${top.id}": \`key\` belongs with \`detach: true\`: it keeps a run that is started and left to itself from being started twice`);
+    if (x.workflow === wf.name) errors.push(`node "${top.id}": a workflow cannot run itself`);
   }
   for (const e of wf.edges) {
     if (!ids.has(e.from)) errors.push(`edge "${e.from} -> ${e.to}": unknown node "${e.from}"`);
@@ -217,13 +286,16 @@ export function validateWorkflow(raw: unknown): ValidationResult {
   if (!errors.length) {
     for (const n of wf.nodes) {
       checkNodeTemplates(n, wf, n.id, false, errors);
-      const exec: any[] = n.type === "map" ? [n.node] : [n];
+      const exec: any[] = leafSteps({ ...wf, nodes: [n] } as Workflow).map((l) => l.node);
       for (const x of exec) {
         if (x.type === "agent") errors.push(...checkShorthand(x["output-schema"]).map((m) => `node "${n.id}": ${m}`));
       }
-      if (n.type === "gate" && n.kind === "select" && n.from === undefined) errors.push(`node "${n.id}": a select gate needs \`from\``);
-      if (n.type === "gate" && n.kind === "ask" && !n.prompt?.trim()) errors.push(`node "${n.id}": an ask gate needs \`prompt\`: describe in plain words what you should be asked`);
-      if (n.type === "gate" && n.kind !== "ask" && n.prompt !== undefined) warnings.push(`node "${n.id}": \`prompt\` is only used by an ask gate; a ${n.kind} gate shows \`message\` and does not follow instructions`);
+      for (const g of (n.type === "loop" ? n.nodes : [n]) as any[]) {
+        if (g.type !== "gate") continue;
+        if (g.kind === "select" && g.from === undefined) errors.push(`node "${g.id}": a select gate needs \`from\``);
+        if (g.kind === "ask" && !g.prompt?.trim()) errors.push(`node "${g.id}": an ask gate needs \`prompt\`: describe in plain words what you should be asked`);
+        if (g.kind !== "ask" && g.prompt !== undefined) warnings.push(`node "${g.id}": \`prompt\` is only used by an ask gate; a ${g.kind} gate shows \`message\` and does not follow instructions`);
+      }
     }
     if (!errors.length) warnings.push(...contractWarnings(wf));
     if (wf.budget?.["warn-usd"] && wf.budget["max-usd"] && wf.budget["warn-usd"] > wf.budget["max-usd"]) {
@@ -233,12 +305,23 @@ export function validateWorkflow(raw: unknown): ValidationResult {
   return { ok: errors.length === 0, errors, warnings, workflow: errors.length ? undefined : wf };
 }
 
-/** Executable nodes of a workflow, with map inner nodes flattened in. */
-export function executableNodes(wf: Workflow): { top: WorkflowNode; node: any }[] {
+/**
+ * Every step that does something itself, wherever it is written: a top-level step, the step of a for-each, the steps of
+ * a loop, and the check of a wait (at the top or inside a loop). Containers are not in the list; what they hold is.
+ */
+export function leafSteps(wf: Workflow): { top: WorkflowNode; node: any }[] {
   const out: { top: WorkflowNode; node: any }[] = [];
-  for (const n of wf.nodes) {
-    if (n.type === "map") out.push({ top: n, node: n.node });
-    else if (n.type !== "gate") out.push({ top: n, node: n });
-  }
+  const add = (top: WorkflowNode, n: any) => {
+    if (n.type === "for-each") add(top, n.node);
+    else if (n.type === "loop") for (const s of n.nodes) add(top, s);
+    else if (n.type === "wait") add(top, n.check);
+    else out.push({ top, node: n });
+  };
+  for (const n of wf.nodes) add(n, n);
   return out;
+}
+
+/** The steps that start a program — agent and script steps — with the inner steps of containers flattened in. */
+export function executableNodes(wf: Workflow): { top: WorkflowNode; node: any }[] {
+  return leafSteps(wf).filter((l) => l.node.type === "agent" || l.node.type === "script");
 }

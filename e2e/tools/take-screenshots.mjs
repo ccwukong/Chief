@@ -8,6 +8,7 @@
 // (dev plan task 15.19): the run list, the designer, a gate waiting, the schedules, and the settings
 // where the agent CLIs and the appearance are chosen.
 import { chromium } from "@playwright/test";
+import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** Each agent CLI's binary, so a masked path still reads as one (`~/.local/bin/claude`). */
-const CLI_BIN = { "claude-code": "claude", codex: "codex", cursor: "cursor-agent", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+const CLI_BIN = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
 const work = resolve(process.argv[2] ?? mkdtempSync(join(tmpdir(), "chief-shots-")));
 const out = join(root, "docs/screenshots");
 const flow = join(work, "flows", "daily-slack");
@@ -57,17 +58,63 @@ writeFileSync(rules, JSON.stringify([
   },
 ]));
 
+/**
+ * The templates repository, for the Import dialog's picture: chief reads one `index.json` from it. Served from this
+ * machine so the picture does not depend on the network; the entries are the repository's own templates.
+ */
+const TEMPLATES = { version: 1, categories: [
+  { name: "Productivity", templates: [{ name: "daily-slack", description: "Summarise the last day of Slack, pick what to act on, do it with your approval, collect feedback." }] },
+  { name: "Lifestyle", templates: [{ name: "trip-planner", description: "Brainstorm trip highlights, pick your favourites, and get a day-by-day itinerary." }] },
+  { name: "Education", templates: [{ name: "study-plan", description: "Write a week-by-week study plan, approve or change it, then take a short self-quiz on week one." }] },
+  { name: "Engineering", templates: [
+    { name: "daily-github", description: "Review requests and mentions on GitHub, then act on the ones you pick." },
+    { name: "daily-jira", description: "Jira tickets assigned to you or waiting on you, then act on the ones you pick." },
+    { name: "feature-to-jira", description: "Review one feature's requirements with their author until signed off, then plan it in Jira as an epic, stories and subtasks, revise with the team, and estimate." },
+  ] },
+  { name: "Research", templates: [{ name: "topic-brief", description: "Research a topic on the web, choose the angle, and get a one-page brief with sources." }] },
+  { name: "Finance", templates: [{ name: "peter-lynch-stock-analysis", description: "Analyse one stock ticker with Peter Lynch's six categories and checklists, and get a verdict with the evidence behind it." }] },
+] };
+for (const c of TEMPLATES.categories) for (const t of c.templates) t.folder = `${c.name}/${t.name}`;
+const templatesServer = createServer((req, res) => {
+  if (req.url === "/index.json") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(TEMPLATES)); }
+  res.writeHead(404); res.end("not found");
+});
+await new Promise((ok) => templatesServer.listen(0, "127.0.0.1", ok));
+
+/** What chief keeps from a run, and what two runs say together, for the Library's picture. */
+const TAKEAWAY = {
+  outcome: "Four things needed you; the pull request and the reply to Dana were handled, with nothing posted unasked.",
+  learn: [{
+    idea: "A request that names a date is the one that turns urgent without warning.",
+    why: "The two items you picked both carried a deadline in someone else's words; the two you left had none.",
+    here: "Dana's release-date question and the export API review were P1; the ADR and the ticket were not.",
+    next: "When you triage, look for a date in the message before you look at who sent it.",
+    step: "plan",
+  }],
+  check: [{ q: "Two messages arrive: a director asks for thoughts, a teammate asks for a number by Thursday. Which first?", a: "The teammate's: it has a date, and the date is what makes it urgent." }],
+  points: [{ text: "Four items were found: one code review, one reply, one ADR, one ticket.", step: "plan" }, { text: "You picked the review and the reply; both were done after asking you.", step: "act" }],
+  decisions: [{ text: "You chose two of the four items and left the ADR and the ticket.", step: "choose" }],
+  open: ["The ADR for the queue migration and the login bug ticket are still open."], lessons: [], new_since_last: [],
+};
+const TOGETHER = (a, b) => ({
+  ideas: [{ idea: "A request that names a date is the one that turns urgent without warning.", why: "In both runs every item you acted on carried a deadline, and none you left did.", next: "Triage by date first, sender second.", runs: [a, b] }],
+  improve: [{ workflow: "daily-slack", step: "plan", change: "Tell the plan step to put any deadline it finds at the start of an item's title.", because: "Both runs had you opening items to find out whether they were due.", runs: [a, b] }],
+  create: [{ name: "friday-leftovers", what: "On Friday, lists what every daily run of the week left open and asks which to carry into Monday.", because: "The same two items were left open in both runs.", runs: [a, b] }],
+});
+
 const env = {
   ...process.env,
+  CHIEF_TEMPLATES_RAW: `http://127.0.0.1:${templatesServer.address().port}`,
   CHIEF_HOME: join(work, "state"),
   CHIEF_CLAUDE_BIN: join(root, "e2e/fixtures/fake-claude.ts"),
   // All five, so the Agent CLIs grid in the pictures shows what it looks like when they are found.
   CHIEF_CODEX_BIN: join(root, "e2e/fixtures/fake-codex.ts"),
-  CHIEF_CURSOR_BIN: join(root, "e2e/fixtures/fake-cursor.ts"),
+  CHIEF_GROK_BIN: join(root, "e2e/fixtures/fake-grok.ts"),
+  CHIEF_TAKEAWAYS: "off",
   CHIEF_ANTIGRAVITY_BIN: join(root, "e2e/fixtures/fake-antigravity.ts"),
   CHIEF_OPENCODE_BIN: join(root, "e2e/fixtures/fake-opencode.ts"),
   CODEX_HOME: join(work, "codex-home"),
-  CURSOR_CONFIG_HOME: join(work, "cursor-home"),
+  GROK_HOME: join(work, "grok-home"),
   OPENCODE_CONFIG: join(work, "opencode.json"),
   FAKE_AGY_MCP: join(work, "agy-mcp.json"),
   FAKE_CLAUDE_STATE: join(work, "fake-state"),
@@ -96,6 +143,31 @@ try {
   await until(async () => ["waiting_gate", "completed", "failed"].includes((await api("GET", `/api/runs/${first}`)).run.status) && (await api("GET", `/api/runs/${first}`)).node_runs.length > 2);
   const second = (await api("POST", "/api/runs", { workflow: "daily-slack" })).run.id;
   await waitRun(second, "waiting_gate");
+  // Two runs that went all the way, with what chief kept from each and what they say together (the Library's picture).
+  const finish = async (id) => {
+    for (;;) {
+      const r = await api("GET", `/api/runs/${id}`);
+      if (r.run.status === "completed") return;
+      const g = r.gates.find((x) => x.status === "waiting");
+      if (g) await api("POST", `/api/gates/${g.id}/answer`, { answer: g.kind === "select" ? { mode: "one-by-one", selected: [0, 1] } : g.kind === "approve" ? { decision: "approve" } : { option: "done", text: "" } });
+      await new Promise((ok) => setTimeout(ok, 300));
+    }
+  };
+  await finish(first);
+  const third = (await api("POST", "/api/runs", { workflow: "daily-slack" })).run.id;
+  await waitRun(third, "waiting_gate");
+  await finish(third);
+  const { readFileSync } = await import("node:fs");
+  const all = JSON.parse(readFileSync(rules, "utf8"));
+  // First in the list: these prompts quote the runs' own prompts, which the earlier rules would match.
+  all.unshift({ match: "writing the takeaway", over_directive: true, turns: [{ output: TAKEAWAY }] }, { match: "what the runs say TOGETHER", over_directive: true, turns: [{ output: TOGETHER(first, third) }] });
+  writeFileSync(rules, JSON.stringify(all));
+  for (const id of [first, third]) {
+    await api("POST", `/api/runs/${id}/takeaway`);
+    await until(async () => (await api("GET", `/api/runs/${id}/takeaway`)).takeaway?.status === "ready");
+  }
+  await api("POST", "/api/patterns");
+  await until(async () => (await api("GET", "/api/patterns")).patterns?.body);
   // Two schedules, one of them switched off, so the page shows both states.
   await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "30 8 * * 1-5", inputs: {} });
   const off = await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "0 18 * * 5", inputs: {} });
@@ -189,6 +261,24 @@ try {
   await page.waitForTimeout(900); // the CLIs are looked for
   await shot("settings.png");
 
+  // Import: the templates there are, by category, to pick from.
+  await page.setViewportSize({ width: 1360, height: 860 });
+  await page.goto(`${url}/#/designer`);
+  await page.locator('[data-testid="btn-import"]').click();
+  await page.locator('[data-testid="import-template-option-feature-to-jira"]').waitFor();
+  await page.locator('[data-testid="import-template-option-daily-slack"]').click();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(400);
+  await shot("templates.png");
+  await page.locator('[data-testid="modal-close"]').click();
+
+  // The Library: what the runs say together, above what each one taught.
+  await page.setViewportSize({ width: 1360, height: 1180 });
+  await page.goto(`${url}/#/library`);
+  await page.locator('[data-testid="patterns-ideas"]').waitFor();
+  await page.waitForTimeout(400);
+  await shot("library.png");
+
   // chief bot building a workflow: the panel on the right, the steps it made on the canvas behind it.
   // A fake agent answers with the `chief-workflow` block the designer understands, so the picture shows a
   // real exchange — the question, the answer, the change it lists — and not a mock-up.
@@ -225,5 +315,6 @@ try {
   await api("PUT", "/api/settings", { theme: "light" });
   await browser.close();
 } finally {
+  templatesServer.close();
   server.kill("SIGTERM");
 }

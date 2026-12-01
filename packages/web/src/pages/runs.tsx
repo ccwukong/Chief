@@ -28,13 +28,13 @@ export function Runs({ openId = null }: { openId?: number | null }) {
   const [focus, setFocus] = useDraft("runs:workflow", "");
   const [panelOpen, setPanelOpen] = useDraft("runs:workflows-open", true);
   /**
-   * The page opens on **Collections**, because that is the view it is for (asked 2026-11-24: *"the default view will be
-   * the input data collections listing"*). Not kept in a draft — a sticky tab means a person who opened Runs yesterday
-   * lands on yesterday's list — but it **is** in the address, so that a link which means "the record" can say so:
-   * `#/runs` is the input data and `#/runs?tab=runs` is the past runs, which is what "← All runs" and the route from a
-   * run's own page use (found 2026-11-25: that link landed on the input data instead).
+   * The page opens on **Runs** (asked 2026-12-01, once Runs became a tab of Workflows: *"when i click the `Runs` tab, it
+   * should open the Runs listing instead of opening the Input data listing"*; from 2026-11-24 until then it opened on the
+   * input data). Not kept in a draft — a sticky tab means a person who opened Input data yesterday lands there today —
+   * but it **is** in the address: `#/runs` is the runs and `#/runs?tab=input-data` is the input data. `?tab=runs`, which
+   * older links carry, still means the runs.
    */
-  const [tab, setTab] = useState<"input-sets" | "runs">(() => (hashQuery().get("tab") === "runs" ? "runs" : "input-sets"));
+  const [tab, setTab] = useState<"input-sets" | "runs">(() => (hashQuery().get("tab") === "input-data" ? "input-sets" : "runs"));
   const [error, setError] = useState<string | null>(null);
   /** True when no agent CLI is set up: a run cannot start, and the button says why (task 15.15). */
   const [noAgent, setNoAgent] = useState(false);
@@ -172,16 +172,16 @@ export function Runs({ openId = null }: { openId?: number | null }) {
             setTab(next);
             // The address follows the tab, so a refresh — or a bookmark — lands on the same view.
             const hash = window.location.hash.split("?")[0] || "#/runs";
-            window.history.replaceState(null, "", next === "runs" ? `${hash}?tab=runs` : hash);
+            window.history.replaceState(null, "", next === "input-sets" ? `${hash}?tab=input-data` : hash);
           }} data-testid="runs-tabs" data-tab={tab}>
-          <TabsList aria-label="Input data and past runs" data-testid="runs-tabs-list" className="mb-3 h-9 gap-0.5 border border-slate-300 bg-slate-100 p-0.5">
-            <TabsTrigger value="input-sets" data-testid="runs-tab-input-sets"
-              className="px-3 text-sm font-medium text-slate-600 data-[state=active]:bg-surface data-[state=active]:font-semibold data-[state=active]:text-slate-900 data-[state=active]:shadow-sm">
-              Input data
-            </TabsTrigger>
+          <TabsList aria-label="Past runs and input data" data-testid="runs-tabs-list" className="mb-3 h-9 gap-0.5 border border-slate-300 bg-slate-100 p-0.5">
             <TabsTrigger value="runs" data-testid="runs-tab-runs"
               className="px-3 text-sm font-medium text-slate-600 data-[state=active]:bg-surface data-[state=active]:font-semibold data-[state=active]:text-slate-900 data-[state=active]:shadow-sm">
               Runs{total ? <span className="ml-1.5 text-2xs font-normal text-slate-500">{total}</span> : null}
+            </TabsTrigger>
+            <TabsTrigger value="input-sets" data-testid="runs-tab-input-sets"
+              className="px-3 text-sm font-medium text-slate-600 data-[state=active]:bg-surface data-[state=active]:font-semibold data-[state=active]:text-slate-900 data-[state=active]:shadow-sm">
+              Input data
             </TabsTrigger>
           </TabsList>
 
@@ -247,13 +247,17 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                               : <span className="text-xs text-amber-800" title={`Still needed: ${missing.join(", ")}`}>needs {missing.length === 1 ? missing[0] : `${missing.length} values`}</span>}
                         </TableCell>
                         <TableCell className="px-3 py-2 text-slate-600">{new Date(c.updated_at).toLocaleString()}</TableCell>
-                        <TableCell className="whitespace-nowrap px-2 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                          {c.ready && !c.workflow_archived && (
-                            <Button variant="link" size="sm" className="h-auto px-1 text-xs" data-testid={`input-set-start-${c.id}`}
-                              title={`Start a run of ${c.workflow} with this input data set`} onClick={() => void startFromSet(c)}>Start</Button>
-                          )}
-                          <TrashButton testid={`input-set-remove-${c.id}`} size="sm" label={`Remove the input data set “${c.name}”`}
-                            title="Remove this set. Runs started from it keep their own copy of the values" onClick={() => void removeSet(c)} />
+                        <TableCell className="whitespace-nowrap px-2 py-2" onClick={(e) => e.stopPropagation()}>
+                          {/* One row of actions, centred on one line: the link and the bin are different heights, and
+                              side by side as inline boxes they sat on different baselines (15.138). */}
+                          <div className="flex items-center justify-end gap-1" data-testid={`input-set-actions-${c.id}`}>
+                            {c.ready && !c.workflow_archived && (
+                              <Button variant="link" size="sm" className="h-7 px-1 text-xs" data-testid={`input-set-start-${c.id}`}
+                                title={`Start a run of ${c.workflow} with this input data set`} onClick={() => void startFromSet(c)}>Start</Button>
+                            )}
+                            <TrashButton testid={`input-set-remove-${c.id}`} size="sm" label={`Remove the input data set “${c.name}”`}
+                              title="Remove this set. Runs started from it keep their own copy of the values" onClick={() => void removeSet(c)} />
+                          </div>
                         </TableCell>
                       </TableRow>
                     );

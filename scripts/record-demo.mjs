@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Record a 20-25s product demo video of chief's local Web UI using Playwright + ffmpeg.
+ * Record a 25-30s product demo video of chief's local Web UI using Playwright + ffmpeg.
  *
  * Uses the stand-in fake Claude CLI and an isolated temporary state directory so the
  * recording is fast, deterministic, and touches no real user data.
@@ -14,7 +14,8 @@
  *   node scripts/record-demo.mjs
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,153 +80,66 @@ const fakeStateDir = join(workDir, "fake-state");
 mkdirSync(stateDir, { recursive: true });
 mkdirSync(fakeStateDir, { recursive: true });
 
-const DEMO_PROMPT =
-  "Every morning at 9am, summarize unread Slack threads, pause for me to pick which ones to reply to, then draft responses.";
+/**
+ * The demo, since Phase 17: **pick a template, run it, answer its gate, read what it did** — the shortest way from
+ * nothing to a finished run, and the part of the app a newcomer meets first (asked 2026-12-01: *"i want the landing
+ * page to stress on the workflow templates import feature"*). Until then it opened on Chief bot building a workflow.
+ *
+ * The list is the templates repository's own: the same categories and names, served from this machine as the one
+ * `index.json` chief reads. The template that is loaded is `daily-slack`, whose file is this repository's
+ * `examples/daily-slack.yaml` — what the published template was made from.
+ */
+const TEMPLATES = { version: 1, categories: [
+  { name: "Productivity", templates: [{ name: "daily-slack", description: "Summarise the last day of Slack, pick what to act on, do it with your approval, collect feedback." }] },
+  { name: "Lifestyle", templates: [{ name: "trip-planner", description: "Brainstorm trip highlights, pick your favourites, and get a day-by-day itinerary." }] },
+  { name: "Education", templates: [{ name: "study-plan", description: "Write a week-by-week study plan, approve or change it, then take a short self-quiz on week one." }] },
+  { name: "Engineering", templates: [
+    { name: "daily-github", description: "Review requests and mentions on GitHub, then act on the ones you pick." },
+    { name: "daily-jira", description: "Jira tickets assigned to you or waiting on you, then act on the ones you pick." },
+    { name: "feature-to-jira", description: "Review one feature's requirements with their author until signed off, then plan it in Jira as an epic, stories and subtasks, revise with the team, and estimate." },
+  ] },
+  { name: "Research", templates: [{ name: "topic-brief", description: "Research a topic on the web, choose the angle, and get a one-page brief with sources." }] },
+  { name: "Finance", templates: [{ name: "peter-lynch-stock-analysis", description: "Analyse one stock ticker with Peter Lynch's six categories and checklists, and get a verdict with the evidence behind it." }] },
+] };
+for (const c of TEMPLATES.categories) for (const t of c.templates) t.folder = `${c.name}/${t.name}`;
+const templatesServer = createServer((req, res) => {
+  if (req.url === "/index.json") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(TEMPLATES)); }
+  if (req.url === "/Productivity/daily-slack/daily-slack.yaml") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end(readFileSync(join(root, "examples/daily-slack.yaml"))); }
+  res.writeHead(404); res.end("not found");
+});
+await new Promise((ok) => templatesServer.listen(0, "127.0.0.1", ok));
 
-const BUILT_WORKFLOW = {
-  name: "morning-slack-triage",
-  nodes: [
-    {
-      id: "summarize",
-      type: "agent",
-      prompt: "Summarize unread Slack threads from the last 24 hours and highlight the ones that need a reply.",
-    },
-    {
-      id: "pick-threads",
-      type: "gate",
-      kind: "ask",
-      prompt: "Show the summarized Slack threads and let me pick which ones to reply to.",
-    },
-    {
-      id: "draft-replies",
-      type: "agent",
-      prompt: "Draft concise, helpful replies for the selected Slack threads:\n{{nodes.pick-threads.output}}",
-    },
-  ],
-  edges: [
-    { from: "summarize", to: "pick-threads" },
-    { from: "pick-threads", to: "draft-replies" },
-  ],
-  inputs: {},
-};
-
+const ITEMS = [
+  { title: "Review the pull request for the export API", kind: "code-review", priority: "P1", url: "https://example.test/pr/12" },
+  { title: "Reply to Dana about the release date", kind: "other", priority: "P1", url: "https://example.test/thread/881" },
+  { title: "Write the ADR for the queue migration", kind: "doc", priority: "P2", url: "https://example.test/thread/902" },
+  { title: "Update the ticket for the login bug", kind: "jira", priority: "P3", url: "https://example.test/browse/APP-431" },
+];
 const rulesPath = join(workDir, "rules.json");
-const block = (tag, value) => "```" + tag + "\n" + JSON.stringify(value, null, 2) + "\n```";
-
 writeFileSync(
   rulesPath,
   JSON.stringify([
     {
-      match: "summarize unread Slack threads",
-      turns: [
-        {
-          sleep_ms: 900,
-          text:
-            "Built **morning-slack-triage** with 3 steps: summarize unread threads, pause at a Human-in-the-Loop Gate so you pick which ones matter, then draft replies.\n\n" +
-            block("chief-workflow", BUILT_WORKFLOW),
-          cost: 0.02,
-          tokens: { in: 3800, out: 540 },
-        },
-      ],
+      match: "Summarise what happened in my Slack",
+      turns: [{
+        sleep_ms: 1400,
+        text: "Four things need you today. The pull request and the reply to Dana are the urgent ones.\n\n```json\n" + JSON.stringify({ summary: "A quiet day: one review, one reply, one document and one ticket.", items: ITEMS, side_effects: [] }, null, 2) + "\n```",
+        cost: 0.04,
+        tokens: { in: 6400, out: 480 },
+      }],
     },
-    {
-      match: "Summarize unread Slack threads from the last 24 hours",
-      turns: [
-        {
-          sleep_ms: 1400,
-          text:
-            "Found 3 unread Slack threads needing attention this morning.\n\n```json\n" +
-            JSON.stringify(
-              {
-                summary: "3 unread threads need a decision or reply: release rollout timing, landing page demo placement, and local Web UI setup.",
-                threads: [
-                  { channel: "#engineering", author: "Dana", topic: "Release v0.4.2 rollout question", age: "18m ago" },
-                  { channel: "#design", author: "Alex", topic: "Landing page demo video placement", age: "42m ago" },
-                  { channel: "#support", author: "Sam", topic: "Node 22.18+ local Web UI port tip", age: "1h ago" },
-                ],
-                side_effects: [],
-              },
-              null,
-              2,
-            ) +
-            "\n```",
-          cost: 0.04,
-          tokens: { in: 6400, out: 480 },
-        },
-      ],
-    },
-    {
-      match: "Show the summarized Slack threads",
-      turns: [
-        {
-          sleep_ms: 600,
-          output: {
-            title: "Which Slack threads should I draft replies for?",
-            description: "3 unread threads from this morning's scan need your input.",
-            submit_label: "Draft selected replies",
-            fields: [
-              {
-                id: "selected",
-                type: "choose-many",
-                label: "Select threads to reply to",
-                required: true,
-                options: [
-                  {
-                    label: "#engineering — Release v0.4.2 rollout question",
-                    detail: "From Dana · 18m ago · asks whether to cut the tag today",
-                    value: { channel: "#engineering", author: "Dana", topic: "Release v0.4.2 rollout" },
-                  },
-                  {
-                    label: "#design — Landing page demo video placement",
-                    detail: "From Alex · 42m ago · asks for feedback on the demo section",
-                    value: { channel: "#design", author: "Alex", topic: "Landing page demo video" },
-                  },
-                  {
-                    label: "#support — Node 22.18+ local Web UI port tip",
-                    detail: "From Sam · 1h ago · asks about configuring the local port",
-                    value: { channel: "#support", author: "Sam", topic: "Local Web UI setup" },
-                  },
-                ],
-              },
-            ],
-          },
-          cost: 0.01,
-          tokens: { in: 2100, out: 310 },
-        },
-      ],
-    },
-    {
-      match: "Draft concise, helpful replies",
-      turns: [
-        {
-          sleep_ms: 1600,
-          output: {
-            drafts: [
-              {
-                channel: "#engineering",
-                reply: "Go ahead and cut v0.4.2 once CI is green — changelog and release notes are ready.",
-              },
-              {
-                channel: "#design",
-                reply: "Let's place the auto-looping demo right at the top of the Have a look section with the Gate poster frame.",
-              },
-            ],
-            status: "Ready to review — nothing was posted to Slack.",
-          },
-          cost: 0.03,
-          tokens: { in: 4100, out: 390 },
-        },
-      ],
-    },
+    { match: "Action item:", turns: [{ sleep_ms: 1100, output: { result: "Done. Nothing was posted without asking." }, cost: 0.03, tokens: { in: 4100, out: 390 } }] },
   ]),
 );
 
 const serverEnv = {
   ...process.env,
   CHIEF_HOME: stateDir,
+  CHIEF_TEMPLATES_RAW: `http://127.0.0.1:${templatesServer.address().port}`,
   CHIEF_CLAUDE_BIN: join(root, "e2e/fixtures/fake-claude.ts"),
   CHIEF_CODEX_BIN: "/nonexistent/codex",
-  CHIEF_CURSOR_BIN: "/nonexistent/cursor-agent",
+  CHIEF_GROK_BIN: "/nonexistent/grok",
+  CHIEF_TAKEAWAYS: "off",
   CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy",
   CHIEF_OPENCODE_BIN: "/nonexistent/opencode",
   CHIEF_HERMES_BIN: "/nonexistent/hermes",
@@ -237,7 +151,9 @@ const serverEnv = {
 };
 
 const cliPath = join(root, "packages/chief/src/cli.ts");
-const server = spawn(process.execPath, [cliPath, "serve", "--port", "8080", "--no-open"], {
+// 8080 is where a person's own Chief usually is; `DEMO_PORT` records beside it without stopping it.
+const DEMO_PORT = process.env.DEMO_PORT ?? "8080";
+const server = spawn(process.execPath, [cliPath, "serve", "--port", DEMO_PORT, "--no-open"], {
   cwd: root,
   env: serverEnv,
   stdio: ["ignore", "pipe", "pipe"],
@@ -279,7 +195,7 @@ let rawWebmPath = null;
 try {
   const baseUrl = await waitUntil(() => {
     if (server.exitCode !== null) throw new Error(`chief serve exited early (${server.exitCode}):\n${serverLog}`);
-    return serverLog.match(/http:\/\/127\.0\.0\.1:8080/)?.[0] ?? null;
+    return serverLog.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0] ?? null;
   });
 
   console.log(`Local Web UI ready at ${baseUrl}`);
@@ -297,52 +213,55 @@ try {
   const page = await context.newPage();
   const video = page.video();
 
-  // 1. Open http://127.0.0.1:8080 and wait for full UI hydration on the Designer view.
+  // 1. Open Workflows › Design on an empty canvas.
   await page.goto(`${baseUrl}/#/designer`, { waitUntil: "networkidle" });
   await page.locator('[data-testid="palette"][data-ready="true"]').waitFor({ timeout: 15_000 });
-  await page.locator('[data-testid="nav-assistant"]').waitFor({ timeout: 15_000 });
   await page.waitForTimeout(1100);
 
-  // 2. Open chief bot and type a plain-English prompt at human pace.
-  await page.locator('[data-testid="nav-assistant"]').click();
-  const input = page.locator('[data-testid="assistant-question"]');
-  await input.waitFor({ timeout: 10_000 });
-  await page.waitForTimeout(500);
-  await input.click();
-  await input.pressSequentially(DEMO_PROMPT, { delay: 35 });
-  await page.waitForTimeout(450);
+  // 2. Import: the templates there are, by category. Look down the list, then pick one.
+  await page.locator('[data-testid="btn-import"]').click();
+  const list = page.locator('[data-testid="import-template-list"]');
+  await list.waitFor({ timeout: 10_000 });
+  await page.waitForTimeout(1300);
+  await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }));
+  await page.waitForTimeout(1500);
+  await list.evaluate((el) => el.scrollTo({ top: 0, behavior: "smooth" }));
+  await page.waitForTimeout(900);
+  await page.locator('[data-testid="import-template-option-daily-slack"]').click();
+  await page.waitForTimeout(800);
 
-  // 3. Submit and wait until chief bot draws the DAG workflow on the canvas. Hold 1500ms+.
-  await page.locator('[data-testid="assistant-send"]').click();
-  await page.locator('[data-testid="flow-node-draft-replies"]').waitFor({ timeout: 20_000 });
+  // 3. Load it: the template's steps are on the canvas, ready to read before anything runs. Hold 1500ms+.
+  await page.locator('[data-testid="import-template-load"]').click();
+  await page.locator('[data-testid="flow-node-plan"]').waitFor({ timeout: 20_000 });
   await page.locator('[data-testid="designer-status"][data-state="saved"]').waitFor({ timeout: 15_000 });
-  await page.waitForTimeout(1800);
+  await page.waitForTimeout(1900);
 
-  // Close chief bot so the canvas and subsequent Run + Gate view have full breathing room.
-  await page.locator('[data-testid="assistant-close"]').click();
-  await page.waitForTimeout(500);
-
-  // 4. Click Run and let execution progress until it pauses at the Human-in-the-Loop Gate.
+  // 4. Run it, and let it go until it stops at its gate: the items it found, for you to choose from.
   await page.locator('[data-testid="btn-run"]').click();
-  const firstOption = page.locator('[data-testid="gate-field-selected-0"]');
-  await firstOption.waitFor({ timeout: 20_000 });
-  await page.locator('[data-testid="gate-ask-submit"]').scrollIntoViewIfNeeded();
+  const firstItem = page.locator('[data-testid="gate-item-0"]');
+  await firstItem.waitFor({ timeout: 20_000 });
+  await page.locator('[data-testid="gate-select-submit"]').scrollIntoViewIfNeeded();
   await page.mouse.move(10, 10);
   await page.waitForTimeout(400);
 
-  // Capture crisp PNG poster frame of the DAG + Gate state.
+  // Capture crisp PNG poster frame of the run stopped at its gate.
   await page.screenshot({ path: outPoster });
   console.log(`Captured poster frame: ${outPoster}`);
 
-  // Hold 2000ms so the Human-in-the-Loop Gate form is unmistakable.
+  // Hold 2000ms so the gate is unmistakable.
   await page.waitForTimeout(2000);
 
-  // 5. Select options, approve/submit the Gate, let the final step finish, and hold on completed run.
-  await firstOption.click();
+  // 5. Choose two items and submit; the work is done for each, and the run asks how it went.
+  await firstItem.click();
   await page.waitForTimeout(500);
-  await page.locator('[data-testid="gate-field-selected-1"]').click();
+  await page.locator('[data-testid="gate-item-1"]').click();
   await page.waitForTimeout(650);
-  await page.locator('[data-testid="gate-ask-submit"]').click();
+  await page.locator('[data-testid="gate-select-submit"]').click();
+  const done = page.locator('[data-testid="gate-option-done"]');
+  await done.waitFor({ timeout: 30_000 });
+  await done.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1500);
+  await done.click();
 
   await page.waitForFunction(
     () => {
@@ -351,12 +270,15 @@ try {
     },
     { timeout: 20_000 },
   );
-  await page.waitForTimeout(2200);
+  // End on the top of the finished run: its status and its result.
+  await page.evaluate(() => document.querySelector('[data-testid="run-title"]')?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  await page.waitForTimeout(2400);
 
   await context.close();
   rawWebmPath = await video.path();
   await browser.close();
 } finally {
+  templatesServer.close();
   await stopServer();
   rmSync(workDir, { recursive: true, force: true });
 }

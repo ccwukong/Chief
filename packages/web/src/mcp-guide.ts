@@ -39,11 +39,11 @@ export const MCP_GUIDE: Record<string, McpGuide> = {
     remove: "agy mcp remove <name>",
     note: "Flags go before the name: a flag after it is rejected.",
   },
-  cursor: {
-    where: "~/.cursor/mcp.json for every folder, or .cursor/mcp.json inside one.",
+  "grok-build": {
+    where: "~/.grok/config.toml for every folder, or .grok/config.toml inside one, under [mcp_servers.<name>].",
     add: [],
-    snippet: '{\n  "mcpServers": {\n    "files": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/work"]\n    }\n  }\n}',
-    note: "`cursor-agent` can enable, disable or sign in to a server it already knows, but it cannot add one: it reads mcp.json.",
+    snippet: '[mcp_servers.files]\ncommand = "npx"\nargs = ["-y", "@modelcontextprotocol/server-filesystem", "/work"]',
+    note: "`grok mcp add` writes the same table from a terminal; Chief does not run it for you, so add the server there or in the file.",
   },
   opencode: {
     where: "OpenCode's own configuration; `opencode debug config` prints what it is using.",

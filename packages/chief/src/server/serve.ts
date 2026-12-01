@@ -6,13 +6,17 @@ import { fileURLToPath } from "node:url";
 import { serve as nodeServe } from "@hono/node-server";
 import { EngineError, recover } from "../engine/engine.ts";
 import { debugLogging, describeEvent, enableLog, log, logDebug } from "../log.ts";
+import { generateTakeaway, takeawaysOn } from "../takeaway.ts";
+import { generatePatterns, PATTERNS_EVERY } from "../patterns.ts";
 import { which } from "../util/proc.ts";
 import { dbPath, defaultWorkspace } from "../paths.ts";
 import type { Store } from "../store/store.ts";
 import { createApp, diskAssets, type WebAssets } from "./app.ts";
 import { detectProviders } from "../providers.ts";
 import { seedStarterWorkflow } from "../workflow/starter.ts";
-import { startScheduler } from "./scheduler.ts";
+import { startScheduler, startWaker } from "./scheduler.ts";
+import { notifyRunEnded } from "../notify.ts";
+import { deleteRuns } from "../ops.ts";
 
 async function loadAssets(): Promise<WebAssets | null> {
   try {
@@ -76,6 +80,26 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
   store.onEvent = (e) => {
     const line = describeEvent({ ...e, workflow: workflowOf(e.runId) });
     if (line) (line.debug ? logDebug : log)(line.text);
+    // A run that completed gets its takeaway (16.10). Here and not in the engine: it is the server that outlives the run
+    // and the page, a one-shot `chief run` should end when its run does, and nothing about the run waits on it.
+    if (e.type === "run_completed" || e.type === "run_failed") {
+      const run = store.getRun(e.runId);
+      if (!run) return;
+      const def = run.definition as any;
+      notifyRunEnded(store, run, workflowOf(e.runId) ?? "run");
+      if (e.type !== "run_completed") return;
+      // A run started by a step of another run is a part of that run's work: the caller's takeaway covers it.
+      if (takeawaysOn(store, run) && !(run.caller_run_id && !run.detached)) void generateTakeaway(store, e.runId)
+        // Every few new takeaways the runs are read together again (16.14), so the Library's patterns are there
+        // without anyone remembering to ask.
+        .then(() => { if (store.takeawaysSince(store.latestPatterns()?.through_takeaway_id ?? 0) >= PATTERNS_EVERY) return generatePatterns(store); })
+        .catch(() => { /* recorded on its row */ });
+      // `keep-runs`: a workflow that runs every few minutes to look for work keeps only its newest runs (17.6).
+      if (Number.isInteger(def?.["keep-runs"])) {
+        const old = store.finishedRuns(run.workflow_id).slice(def["keep-runs"]).map((r) => r.id);
+        if (old.length) { try { deleteRuns(store, old); } catch { /* an old run that cannot go stays */ } }
+      }
+    }
   };
   for (const id of recover(store)) log(`run ${id} was interrupted by a previous exit; resume it from the Runs page or with: chief resume ${id}`);
   store.pruneDrafts();
@@ -88,7 +112,7 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
   }).catch((e) => logDebug(`could not look for the agent CLIs: ${e?.message ?? e}`));
   const assets = await loadAssets();
   let actualPort = port;
-  const { app, launch } = createApp(store, { port: () => actualPort, assets });
+  const { app, launch, startQueued } = createApp(store, { port: () => actualPort, assets });
   // Hono on Node. Two things have to be set by hand: the request and header timeouts are disabled
   // so a long SSE stream is never cut, and a port already in use arrives as the server's `error`
   // event instead of a thrown error.
@@ -109,6 +133,7 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
   // CHIEF_SCHEDULER_NOW pins the scheduler's clock (tests only).
   const pinned = process.env.CHIEF_SCHEDULER_NOW ? new Date(process.env.CHIEF_SCHEDULER_NOW) : null;
   startScheduler(store, launch, pinned ? () => pinned : undefined);
+  startWaker(store, launch, startQueued);
   console.log(`Chief is serving on http://127.0.0.1:${actualPort}${assets ? "" : "  (web UI not built: API only)"}`);
   // Node ends a process on SIGTERM/SIGINT without running its `exit` handlers, and the exit handler in
   // util/proc.ts is what kills the agent CLIs this server started (they run in their own process

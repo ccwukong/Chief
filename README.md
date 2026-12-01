@@ -7,7 +7,7 @@
 **Automate any workflow with your own AI agents.**
 
 Stop repeating the same prompts every day. **Chief** turns the AI agent subscriptions you already
-pay for — **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **OpenCode**, or **Hermes** —
+pay for — **Claude Code**, **Codex**, **Grok Build**, **Antigravity**, **OpenCode**, or **Hermes** —
 into repeatable, scheduled workflows that run locally on your machine and pause at human-in-the-loop
 gates for your approval before acting. No cloud account, no extra API keys, no telemetry.
 
@@ -15,7 +15,7 @@ gates for your approval before acting. No cloud account, no extra API keys, no t
   <sub><b>WORKS WITH</b></sub><br>
   <img src="docs/logos/claude.svg" width="18" height="18" alt="Claude Code"> <b>Claude Code</b>
   &nbsp;·&nbsp; <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logos/openai-white.svg"><img src="docs/logos/openai-black.svg" width="18" height="18" alt="OpenAI, which makes Codex"></picture> <b>Codex</b>
-  &nbsp;·&nbsp; <img src="docs/logos/cursor.svg" width="18" height="18" alt="Cursor"> <b>Cursor</b>
+  &nbsp;·&nbsp; <b>Grok Build</b>
   &nbsp;·&nbsp; <img src="docs/logos/antigravity.svg" width="18" height="18" alt="Antigravity"> <b>Antigravity</b>
   &nbsp;·&nbsp; <img src="docs/logos/opencode.svg" width="18" height="18" alt="OpenCode"> <b>OpenCode</b>
   &nbsp;·&nbsp; <img src="docs/logos/hermes.png" width="18" height="18" alt="Hermes"> <b>Hermes</b>
@@ -24,7 +24,7 @@ gates for your approval before acting. No cloud account, no extra API keys, no t
 The marks above are the vendors' own, shown to say which CLIs Chief drives — see
 [docs/logos](docs/logos/readme.md) for where each came from, and why Codex and Antigravity have none.
 
-![Chief demo: describe a workflow to Chief bot, run it locally, and answer the Human-in-the-Loop Gate](docs/screenshots/chief-demo.gif)
+![Chief demo: pick a workflow template from the list, run it locally, and answer its Human-in-the-Loop Gate](docs/screenshots/chief-demo.gif)
 
 ### What you can automate
 
@@ -37,7 +37,7 @@ workflow, run on a schedule, and paused for your say before anything leaves your
 - **Issue triage & bug investigation** — Pull new GitHub or Jira tickets on a schedule, inspect each one in parallel against your local repo, and queue proposed fixes for your approval.
 
 Describe the workflow to **Chief bot** or draw it as a graph of steps. Chief runs each step with the
-agent CLI you already use (Claude Code, Antigravity or OpenCode; Codex, Cursor and Hermes
+agent CLI you already use (Claude Code, Antigravity or OpenCode; Codex, Grok Build and Hermes
 experimentally), waits at the points where you want a say, records everything that was sent and
 received, and tracks what each step cost. A step is whatever agent CLI
 you point it at: the six adapters today are coding agents plus Hermes Agent, and another adapter
@@ -55,6 +55,8 @@ needs nothing in the engine.
 | [![The designer: building blocks on the left, the workflow as a graph, the selected step's settings on the right, and the agent CLI a step chose on its corner](docs/screenshots/designer.png)](docs/screenshots/designer.png) | [![A run waiting at a gate: the form to pick tasks is inside the step that waits](docs/screenshots/run-gate.png)](docs/screenshots/run-gate.png) |
 | **Schedules** | **Settings** |
 | [![The schedules: a workflow, its cron expression in words, when it last and next runs, and a switch](docs/screenshots/schedules.png)](docs/screenshots/schedules.png) | [![Settings: the agent CLIs as cards with a switch each, and their paths found for you](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| **Import a template** | **The Library** |
+| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![The Library: what the runs say together, with an idea that recurs, a workflow to change and a workflow worth making, above what one run taught](docs/screenshots/library.png)](docs/screenshots/library.png) |
 
 ## Contents
 
@@ -81,8 +83,8 @@ You need:
 - macOS. Script steps need the macOS sandbox; on Linux and Windows they are disabled.
 - [Node](https://nodejs.org) 22.18 or newer (Chief runs TypeScript directly and uses the built-in `node:sqlite`).
 - At least one agent CLI, logged in, with the MCP servers you want to use: Claude Code 2.1.300 or
-  newer (the default), Antigravity (`agy`), OpenCode, Hermes (`hermes`), Codex or Cursor
-  (`cursor-agent`). Pick the
+  newer (the default), Antigravity (`agy`), OpenCode, Hermes (`hermes`), Codex or Grok Build
+  (`grok`). Pick the
   default in Settings or with `chief settings set default-adapter '"opencode"'`; a workflow or a
   single step can choose another with `agent:`.
 
@@ -108,7 +110,7 @@ rest of this page writes `chief` for that installed command; from a checkout wit
 Open <http://127.0.0.1:8080>: on a fresh install, Chief seeds a ready-to-run sample workflow
 (`trip-planner`, with a pre-filled sample input data set and zero MCP setup required) so you can try
 a full run — including an interactive human gate — right away, or delete it anytime. To build your
-own, go to **Designer**, press **New workflow** and give it a name, then drag an **Agent** block
+own, go to **Workflows**, press **New workflow** and give it a name, then drag an **Agent** block
 onto the canvas and type what it should do. Add a **Gate** after it if you want to be asked
 something, connect the blocks, and press **Run**.
 
@@ -259,7 +261,10 @@ one that would be refused is refused with the reason, before anything is written
 | **Agent step** | Runs the agent CLI with your prompt. Each step is its own session; it is given the results of the steps before it |
 | **Script step** | Runs a local script in a sandbox. Its input arrives on stdin |
 | **Gate** | The run waits for you. Either describe in plain words what you want to be asked (`ask`: a form is worked out from your instruction and the earlier results), or use a fixed form: pick from a list, approve, or type feedback |
-| **Map** | Repeats a step for every item of a list |
+| **For each** | Repeats a step for every item of a list (it was called `map`, which still works) |
+| **Loop** | Repeats a few steps until a result is good: a draft you send back until you approve it |
+| **Wait** | Holds the run until something has happened outside Chief, by checking on a timer: a reply, a status, an approval. The run costs nothing in between |
+| **Workflow step** | Runs another workflow as one step, as a run of its own. A long process is a few small workflows |
 | **Run** | One execution of a workflow. It can be paused, resumed and cancelled |
 | **Side effect** | A write a step reports (a comment posted, a document created), kept in the run's record |
 | **Run record** | Everything a run sent and received, in order. Kept for every run |
@@ -272,8 +277,17 @@ Three things that are easy to get wrong:
   earlier steps. A gate's result is your answer.
 - **There is no task database to set up.** Chief stores every step's result and passes it on.
 
-Writing workflows is covered in [docs/workflow-guide.md](docs/workflow-guide.md). Three examples
-ship in [examples/](examples/); they differ only in where they start (Slack, GitHub, Jira).
+Writing workflows is covered in [docs/workflow-guide.md](docs/workflow-guide.md). Examples ship in
+[examples/](examples/). Three are a daily triage and differ only in where they start (Slack, GitHub,
+Jira). Four more are one long process cut into workflows — one feature's requirements reviewed with
+their author until signed off, then planned on a Jira board as an epic, stories and subtasks, revised
+with the team and estimated (`feature-to-jira`, also in the
+[templates repository](https://github.com/ccwukong/chief-workflow-templates)); a ticket built into a
+pull request in its own copy of the repository (`build-ticket`); a pull request reviewed and fixed in
+rounds, merged and closed (`review-pr`); and a scheduled workflow that picks up whatever is waiting
+for review (`review-board`). They use only general steps (loop, wait, workflow, `when`, `repo`), so the same
+shape fits other processes; they have not been run against real services, so read the prompts and
+set `repo.path` before trusting them.
 
 ## Workflow templates
 
@@ -282,9 +296,9 @@ Ready-made workflows are in a public repository,
 category: Productivity, Engineering, Education, Lifestyle and Research. Each template has its workflow
 file, a README that says what it does, what it needs and who supports it, and a changelog.
 
-To use one, in the **Designer** choose **Import**: the dialog opens on **From templates**, with the
-repository's address already filled in, so you type only the template's folder — `Education/study-plan`
-— and choose **Load onto the canvas**. The workflow is shown on the canvas before anything is saved. The
+To use one, in **Workflows › Design** choose **Import**: the dialog opens on **From templates** and lists every
+template in the repository by category, with what each does. Pick one and choose **Load onto the
+canvas**. The workflow is shown on the canvas before anything is saved. The
 **YAML** tab is the other way in: an editor with syntax colours, for a workflow you paste or write. From
 the command line: `chief workflow import <link-or-file>`, where a GitHub page link to the file works as
 well as its raw link.
@@ -299,7 +313,8 @@ services each step may use, any script — because using it is your own responsi
 
 `chief serve` starts it on <http://127.0.0.1:8080> (`--port n` for another port) and opens that page in your default browser (`--no-open` to skip; `CHIEF_BROWSER=<command>` to open it with another program).
 
-- **Designer.** The bar at the top picks an existing workflow, runs it (**Run**), imports or exports
+- **Workflows** is one page with three views, as tabs: **Design**, **Runs** and **Schedules**.
+- **Design.** The bar at the top picks an existing workflow, runs it (**Run**), imports or exports
   it as YAML, makes a new one (**New workflow** opens a resizable panel from the right) or copies the open one
   (**Clone**). The panel on the right (also horizontally resizable) has two tabs: the open workflow's settings and its declared input fields (plus a JSON view of defaults), and
   the selected step. On a laptop-sized window the designer makes room for the canvas by itself: the
@@ -453,8 +468,8 @@ Everything Chief persists is in `~/.chief/`, outside any code checkout — the s
 Chief does not configure MCP servers. Add them, remove them and sign in to them in the agent CLI
 itself (Claude Code: `claude mcp` or the connector settings of your claude.ai account; Antigravity:
 `agy mcp`; OpenCode: `opencode mcp` or its `opencode.json`; Hermes: `hermes mcp` or the
-`mcp_servers:` key in `~/.hermes/config.yaml`; Codex: its `config.toml`; Cursor:
-`.cursor/mcp.json`).
+`mcp_servers:` key in `~/.hermes/config.yaml`; Codex: its `config.toml`; Grok Build:
+`grok mcp` or `~/.grok/config.toml`).
 
 - Before every run and every resume, Chief asks the CLI which servers it has and whether each is
   connected. For Claude Code this takes about two seconds.
@@ -493,7 +508,7 @@ The record contains whatever the agents read (for example Slack messages). It st
 ## Safety model
 
 - **Agents can be scoped per step.** By default a step may use all MCP servers the agent CLI is
-  connected to; listing servers in its `mcp:` field hides every other one from it (Cursor,
+  connected to; listing servers in its `mcp:` field hides every other one from it (Grok Build,
   Antigravity and Hermes can only be told which ones to use, see "Limits worth knowing"). By default
   it has none of the CLI's built-in tools (no shell, no file writes); Antigravity and OpenCode keep
   their read tools and run in their planning mode, which changes nothing, and **Hermes runs with
@@ -514,9 +529,9 @@ The record contains whatever the agents read (for example Slack messages). It st
 
 ## Limits worth knowing
 
-- **Codex, Cursor and Hermes adapters are unverified.** They were written from the vendors'
+- **Codex, Grok Build and Hermes adapters are unverified.** They were written from the vendors'
   documentation and tested against stand-in CLIs only. See [docs/adapters/](docs/adapters/).
-- **Cursor, Antigravity and Hermes scope MCP servers by instruction only.** Their CLIs cannot hide a
+- **Grok Build, Antigravity and Hermes scope MCP servers by instruction only.** Their CLIs cannot hide a
   configured server for one run, so the step is told which servers it may use.
   Claude Code, Codex and OpenCode hide the other servers.
 - **Hermes cannot be told to use no built-in tools.** Its documented `-t/--toolsets` only enables
@@ -527,8 +542,13 @@ The record contains whatever the agents read (for example Slack messages). It st
   irreversible, effects of steps without a compensation, and compensations that fail are listed for
   you to handle by hand.
 - **Cost is what the CLI reports.** Claude Code and OpenCode report cost per call. Codex,
-  Antigravity and Hermes report tokens only, Cursor reports nothing, so budgets do not limit those
-  four.
+  Antigravity and Hermes report tokens only, so budgets do not limit those three. Grok Build's stream
+  is read for tokens and cost, but that adapter is unverified: do not rely on a budget to stop it.
+- **Waiting needs Chief running too.** A `wait` step's next check, and a queued run's start, happen
+  inside `chief serve`. The desktop app has **Start Chief at Login** in its menu for processes that
+  take days.
+- **A check by an agent spends tokens each time.** A `wait` that asks an agent every few minutes for a
+  week is thousands of small calls. Use a long gap and a cheap model.
 - **Schedules need Chief running.** The scheduler is inside `chief serve`; the desktop app keeps it
   running after you close the window (until Quit), and closing a terminal that started `chief serve`
   stops it.

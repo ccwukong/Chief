@@ -14,8 +14,8 @@ test("E15.1-1 the Schedules page lists, adds, disables, removes and pages schedu
   const srv = await chief.serve();
   try {
     await page.goto(`${srv.url}/#/schedules`);
-    // The sidebar has it, and the empty page says what a schedule is for.
-    await expect(tid(page, "nav-schedules")).toBeVisible();
+    // Workflows has it as a view, and the empty page says what a schedule is for.
+    await expect(tid(page, "workflows-tab-schedules")).toHaveAttribute("aria-current", "page");
     await expect(tid(page, "schedules-empty")).toContainText("No schedules yet");
 
     // Add two: the row shows the workflow, the expression, what it means, its next firing and its inputs.
@@ -289,7 +289,7 @@ test("E15.14-2 a switched-off CLI is offered nowhere, and can be switched back o
 test("E15.15-1 with no agent CLI the app says so, counts it, and cannot start a run", async ({ chief, page }) => {
   // Nothing is installed: every adapter is pointed at a program that does not exist.
   chief.importWorkflow("name: probe\nnodes:\n  - { id: a, type: agent, prompt: 'x' }\n");
-  const srv = await chief.serve({ env: { CHIEF_CLAUDE_BIN: "/nonexistent/claude", CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy", CHIEF_CODEX_BIN: "/nonexistent/codex", CHIEF_CURSOR_BIN: "/nonexistent/cursor-agent", CHIEF_OPENCODE_BIN: "/nonexistent/opencode" } });
+  const srv = await chief.serve({ env: { CHIEF_CLAUDE_BIN: "/nonexistent/claude", CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy", CHIEF_CODEX_BIN: "/nonexistent/codex", CHIEF_GROK_BIN: "/nonexistent/grok", CHIEF_OPENCODE_BIN: "/nonexistent/opencode" } });
   try {
     // The server finds none of them (detection runs at startup), so it offers none.
     await expect.poll(async () => (await srv.api("GET", "/api/meta")).body.usable_adapters).toEqual([]);
@@ -318,7 +318,7 @@ test("E15.15-1 with no agent CLI the app says so, counts it, and cannot start a 
     // Settings shows all six as not detected, each with its switch off and disabled.
     await page.goto(`${srv.url}/#/settings`);
     await expect(tid(page, "providers")).toBeVisible();
-    for (const a of ["claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"]) {
+    for (const a of ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]) {
       await expect(tid(page, `provider-status-${a}`)).toHaveText("CLI not detected");
       await expect(tid(page, `provider-switch-${a}`)).toHaveAttribute("aria-checked", "false");
       expect(await tid(page, `provider-switch-${a}`).isDisabled()).toBe(true);

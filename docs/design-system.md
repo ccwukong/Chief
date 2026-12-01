@@ -9,9 +9,13 @@ breaking them fails CI.
 - **Left navigation rail (`app.tsx`)**: Fixed `72px` icon-and-caption rail on `md:` and wider, with no
   expand/collapse control. Below `768px` (`md`), it collapses into a slide-over menu opened from the
   top mobile bar.
+- **Workflows tab strip (`app.tsx`, 17.8)**: on `#/designer`, `#/runs` and `#/schedules` three links
+  (**Design**, **Runs**, **Schedules**) sit at the left of the header bar, before the page's own controls;
+  below `768px`, where there is no header bar, they are a row of their own above the page. The rail has one
+  item for the three. A new view of a workflow is a tab here, not a rail item.
 - **chief bot panel (`assistant.tsx`)**: A first-class column beside the page (not a floating bubble),
   full-width below `768px`.
-- **Optional left secondary column** (e.g., `WorkflowPanel` on Runs, `palette` on Designer):
+- **Optional left secondary column** (e.g., `WorkflowPanel` on Workflows › Runs, `palette` on Workflows › Design):
   - Width `w-56` (`224px`) when expanded on `lg:` (`>= 1024px`).
   - Collapsed strip (`w-9`) shown when closed **and** below `1024px` (`lg:hidden`), so tablet widths
     (`768–1023px`) never lose the column.

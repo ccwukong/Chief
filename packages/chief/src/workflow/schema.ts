@@ -10,7 +10,7 @@ const sandbox = z
   })
   .strict();
 
-const duration = z.union([z.number().positive(), z.string().regex(/^\d+(ms|s|m|h)$/)]);
+const duration = z.union([z.number().positive(), z.string().regex(/^\d+(ms|s|m|h|d)$/, "a duration is a number and a unit: 30s, 15m, 2h, 3d")]);
 
 const compensate = z
   .object({
@@ -25,9 +25,16 @@ const compensate = z
   .strict()
   .refine((c) => !!c.prompt !== !!c.run, "compensate needs exactly one of `prompt` or `run`");
 
+/**
+ * `when`: the step runs only if this value is true; otherwise it is skipped, and the steps after it go on (17.5). One
+ * placeholder, like a loop's `until`, for the same reason: chief has no expression language.
+ */
+const when = z.string().min(1).optional();
+
 const common = {
   id,
   label: z.string().optional(),
+  when,
   cwd: z.string().optional(),
   timeout: duration.optional(),
   /** The node performs writes that cannot be undone; chief asks before running it. */
@@ -79,6 +86,7 @@ const gateNode = z
     id,
     label: z.string().optional(),
     position: common.position,
+    when,
     type: z.literal("gate"),
     kind: z.enum(["ask", "select", "approve", "input"]),
     /** Text shown to the user above the form. Not an instruction (use `prompt` on an `ask` gate for that). */
@@ -99,17 +107,60 @@ const gateNode = z
   })
   .strict();
 
+/**
+ * Run another workflow as one step (17.2). The step's result is that run's result, so a long process is written as a
+ * few small workflows instead of one large one — and a `for-each` over this step gives every item a run of its own,
+ * with as many steps, loops and gates as that workflow has.
+ *
+ * `key` names the piece of work ("review-PROJ-12"): a run already started under that name is not started again.
+ * `detach: true` starts the run and moves on without waiting for it.
+ */
+const workflowNode = z
+  .object({
+    id,
+    label: z.string().optional(),
+    position: common.position,
+    when,
+    type: z.literal("workflow"),
+    workflow: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "`workflow` is the name of the workflow to run"),
+    inputs: z.record(z.any()).optional(),
+    key: z.string().min(1).optional(),
+    detach: z.boolean().optional(),
+  })
+  .strict();
+
 const innerNode = z.discriminatedUnion("type", [
   agentNode.extend({ id: id.optional() }),
   scriptNode.extend({ id: id.optional() }),
+  workflowNode.extend({ id: id.optional() }),
 ]);
+
+/**
+ * Wait for something outside chief (17.1): run `check` every so often until `until` is true. Between checks the run
+ * holds no process — it is parked like a run at a gate, and `chief serve` wakes it when the next check is due. After
+ * `deadline` it stops checking and asks the person what to do. `until` reads the check as `{{check.output.<field>}}`.
+ */
+const waitNode = z
+  .object({
+    id,
+    label: z.string().optional(),
+    position: common.position,
+    when,
+    type: z.literal("wait"),
+    check: z.discriminatedUnion("type", [agentNode.extend({ id: id.optional() }), scriptNode.extend({ id: id.optional() })]),
+    until: z.string().min(1, "a wait needs `until`: the value that says the waiting is over"),
+    every: duration.default("15m"),
+    deadline: duration,
+  })
+  .strict();
 
 const mapNode = z
   .object({
     id,
     label: z.string().optional(),
     position: common.position,
-    type: z.literal("map"),
+    when,
+    type: z.literal("for-each"),
     over: z.any(),
     mode: z.string().default("sequential"),
     "max-parallel": z.number().int().positive().default(3),
@@ -118,7 +169,39 @@ const mapNode = z
   })
   .strict();
 
-export const nodeSchema = z.discriminatedUnion("type", [agentNode, scriptNode, gateNode, mapNode]);
+/**
+ * A step inside a `loop`. An agent step there may say whether each round continues its own conversation
+ * (`session: continue`, the default: round 2 resumes round 1's session, so the reviser keeps what it already
+ * read) or starts clean (`session: fresh`: a reviewer that should judge each round without its earlier opinion).
+ */
+const loopStep = z.discriminatedUnion("type", [
+  agentNode.extend({ session: z.enum(["continue", "fresh"]).optional() }),
+  scriptNode,
+  gateNode,
+  waitNode,
+  workflowNode,
+]);
+
+/**
+ * Repeat a short sequence of steps until a result is good enough (task 16.6). A container, like `for-each`,
+ * so the graph itself stays acyclic: the steps in `nodes` run in the order written, then `until` is read.
+ * `until` is a lookup, not an expression — one `{{round.<step>.output.<field>}}` whose value is true when
+ * the loop is done — because chief has no expression language and should not grow one for this.
+ */
+const loopNode = z
+  .object({
+    id,
+    label: z.string().optional(),
+    position: common.position,
+    when,
+    type: z.literal("loop"),
+    nodes: z.array(loopStep).min(1, "a loop needs at least one step"),
+    until: z.string().min(1, "a loop needs `until`: the value that says it is done"),
+    "max-rounds": z.number().int().positive().max(50).default(5),
+  })
+  .strict();
+
+export const nodeSchema = z.discriminatedUnion("type", [agentNode, scriptNode, gateNode, mapNode, loopNode, waitNode, workflowNode]);
 
 /**
  * A run input, described so that a screen can ask for it in words (task 15.119). `path` is the
@@ -150,6 +233,25 @@ export const workflowSchema = z
     name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "workflow names are lower-case kebab-case"),
     description: z.string().optional(),
     agent: z.string().optional(),
+    /** `false`: no takeaway is written when a run of this workflow finishes (it can still be asked for on the run's page). */
+    takeaway: z.boolean().optional(),
+    /**
+     * The repository this workflow works on (17.4). Every run gets its own copy of it — a git worktree on its own
+     * branch — so two runs never write over each other, and the steps' folder is that copy.
+     */
+    repo: z
+      .object({
+        path: z.string().min(1).refine((p) => !p.includes("{{"), "`repo.path` is a folder, written out; it cannot be a placeholder"),
+        /** The branch the run works on; made from `base` when it does not exist. Default `chief/run-<number>`. */
+        branch: z.string().min(1).optional(),
+        base: z.string().min(1).optional(),
+        /** `true`: the copy is left in place when the run ends. */
+        keep: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    /** Keep only this many finished runs of the workflow; older ones are deleted when a run completes (17.6). */
+    "keep-runs": z.number().int().positive().optional(),
     budget: z.object({ "warn-usd": z.number().positive().optional(), "max-usd": z.number().positive().optional() }).strict().optional(),
     inputs: z.record(z.any()).default({}),
     "input-fields": z.array(inputField).optional(),
@@ -162,6 +264,9 @@ export type AgentNode = z.infer<typeof agentNode>;
 export type ScriptNode = z.infer<typeof scriptNode>;
 export type GateNode = z.infer<typeof gateNode>;
 export type MapNode = z.infer<typeof mapNode>;
+export type LoopNode = z.infer<typeof loopNode>;
+export type WaitNode = z.infer<typeof waitNode>;
+export type CallNode = z.infer<typeof workflowNode>;
 export type InnerNode = z.infer<typeof innerNode>;
 export type WorkflowNode = z.infer<typeof nodeSchema>;
 export type Compensate = z.infer<typeof compensate>;
@@ -173,8 +278,8 @@ export interface Workflow extends Omit<z.infer<typeof workflowSchema>, "edges"> 
 export function parseDuration(d: string | number | undefined, fallbackMs: number): number {
   if (d == null) return fallbackMs;
   if (typeof d === "number") return d * 1000;
-  const m = d.match(/^(\d+)(ms|s|m|h)$/)!;
-  return Number(m[1]) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[m[2] as "ms" | "s" | "m" | "h"];
+  const m = d.match(/^(\d+)(ms|s|m|h|d)$/)!;
+  return Number(m[1]) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "ms" | "s" | "m" | "h" | "d"];
 }
 
 // ── output-schema shorthand ───────────────────────────────────────────────

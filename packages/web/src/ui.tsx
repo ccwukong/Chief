@@ -142,7 +142,11 @@ export function Modal({ title, children, onClose, testid }: { title: string; chi
       <DialogContent data-testid={testid} aria-describedby={undefined} className="max-h-[85vh] w-[640px] overflow-auto">
         <div className="mb-3 flex items-center justify-between gap-3">
           <DialogTitle className="text-lg">{title}</DialogTitle>
-          <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+          {/* A drawn cross, as on the New workflow panel (asked 2026-12-01: *"can we use the close icon button instead?"*).
+              Its name is still "Close", for a screen reader and for a hover. */}
+          <Button variant="ghost" size="icon-sm" className="text-slate-500" type="button" data-testid="modal-close" aria-label="Close" title="Close (Escape)" onClick={onClose}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </Button>
         </div>
         {children}
       </DialogContent>

@@ -1,14 +1,18 @@
 import { useState } from "react";
 import { api, pretty } from "../api";
 import { AsyncButton, ErrorBox, removeDrafts, useDraft } from "../ui";
-import { JsonCode } from "../json-editor";
+import { FormattedMarkdown } from "../formatted";
+import { ReadingView } from "../reading-view";
 import { Input } from "../components/ui/input";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
 import { Checkbox } from "../components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 
-const REASON: Record<string, string> = { needs_input: "The agent needs your input", irreversible: "Confirm an action that cannot be undone", budget: "Budget reached", node: "" };
+const REASON: Record<string, string> = { needs_input: "The agent needs your input", irreversible: "Confirm an action that cannot be undone", budget: "Budget reached", loop_limit: "The loop reached its round limit", wait: "Waiting for the next check", wait_deadline: "It has waited as long as it was told to", node: "" };
+/** How a wait step's three answers are worded on their buttons. */
+const WAIT_OPTION: Record<string, string> = { "check-now": "Check now", "keep-waiting": "Keep waiting", "go-on": "Go on without it", stop: "Stop the run" };
+const clock = (iso: unknown) => { const d = new Date(String(iso ?? "")); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
 
 /** One waiting gate, answered in place. */
 export function GateCard({ gate, onAnswered, onChangeStep }: { gate: any; onAnswered: () => void; onChangeStep?: () => void }) {
@@ -20,12 +24,31 @@ export function GateCard({ gate, onAnswered, onChangeStep }: { gate: any; onAnsw
     catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
+  // A wait step between two checks (task 17.1) is not a question: nobody has to do anything, so it is drawn quietly,
+  // says when it looks next, and offers the three things a person may still want to do about it.
+  if (gate.reason === "wait") {
+    return (
+      <div data-testid={`gate-${gate.id}`} data-kind={gate.kind} data-reason={gate.reason} className="mb-4 rounded border border-slate-300 bg-surface p-4 last:mb-0">
+        <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600">Waiting{gate.node_id ? ` · ${gate.node_id}` : ""}</div>
+        <div data-testid="gate-message" className="mb-1 text-sm font-medium">{String(gate.payload?.message ?? "")}</div>
+        <p className="mb-3 text-xs text-slate-600" data-testid="wait-times">
+          Next check {clock(gate.payload?.next_at) || "soon"}{gate.payload?.deadline_at ? ` · stops waiting ${clock(gate.payload.deadline_at)}` : ""}. Nothing is needed from you.
+        </p>
+        <ErrorBox error={error} testid="gate-error" />
+        {gate.payload?.summary != null && <div data-testid="wait-last" className="mb-3 max-h-48 overflow-auto rounded border border-slate-200 p-2"><ReadingView value={gate.payload.summary} whole /></div>}
+        <div className="flex flex-wrap gap-2">
+          {(gate.payload?.options ?? []).map((o: string) => <AsyncButton key={o} data-testid={`gate-option-${o}`} variant={o === "stop" ? "destructive" : "outline"} size="sm" disabled={busy} onClick={() => answer({ option: o })}>{WAIT_OPTION[o] ?? o}</AsyncButton>)}
+        </div>
+      </div>
+    );
+  }
   return (
     <div data-testid={`gate-${gate.id}`} data-kind={gate.kind} data-reason={gate.reason} className="mb-4 rounded border-2 border-amber-300 bg-amber-50 p-4 last:mb-0">
       <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-800">
         {gate.kind} gate{gate.node_id ? ` · ${gate.node_id}` : ""}{REASON[gate.reason] ? ` · ${REASON[gate.reason]}` : ""}
       </div>
-      <div data-testid="gate-message" className="mb-3 whitespace-pre-wrap text-sm font-medium">{gate.payload?.message}</div>
+      {/* The question is written by an author or an agent, and both write markdown (task 16.3). */}
+      <div data-testid="gate-message" className="md mb-3 text-sm font-medium"><FormattedMarkdown text={String(gate.payload?.message ?? "")} /></div>
       <ErrorBox error={error} testid="gate-error" />
       {gate.kind === "ask" && <AskGate gate={gate} busy={busy} answer={answer} />}
       {gate.kind === "select" && <SelectGate gate={gate} busy={busy} answer={answer} />}
@@ -143,6 +166,16 @@ function ApproveGate({ gate, busy, answer }: Props) {
   const originalText = hasValue ? pretty(original) : "";
   const [value, setValue] = useDraft(`gate:${gate.id}:value`, originalText);
   const [text, setText] = useDraft(`gate:${gate.id}:text`, "");
+  /**
+   * What is being judged is shown for reading, not as JSON in a text box (task 16.3): approving is reading first, and
+   * editing is the exception. The box is one button away — and it is already open when an edit was typed and not yet
+   * sent, since that edit is a draft and comes back with the page. "What will run" was never editable and stays the
+   * exact text.
+   */
+  const fixed = gate.reason === "irreversible";
+  const revisable = !!gate.payload?.revise;
+  const [editing, setEditing] = useState(false);
+  const edited = hasValue && value !== originalText;
   const approve = () => {
     const a: any = { decision: "approve" };
     if (hasValue && value !== originalText) {
@@ -155,18 +188,45 @@ function ApproveGate({ gate, busy, answer }: Props) {
   };
   return (
     <>
-      {hasValue && (
-        <label className="mb-2 block">
-          <span className="label">{gate.reason === "irreversible" ? "What will run" : "Proposed (edit before approving if needed)"}</span>
-          <Textarea data-testid="gate-value" className="mono text-xs" rows={Math.min(14, Math.max(3, originalText.split("\n").length + 1))} value={value}
-            readOnly={gate.reason === "irreversible"} onChange={(e) => setValue(e.target.value)} />
-        </label>
+      {hasValue && (fixed || editing || edited ? (
+        <div className="mb-2">
+          <label className="block">
+            <span className="label">{fixed ? "What will run" : "Proposed (edit before approving if needed)"}</span>
+            <Textarea data-testid="gate-value" className="mono text-xs" rows={Math.min(14, Math.max(3, originalText.split("\n").length + 1))} value={value}
+              readOnly={fixed} onChange={(e) => setValue(e.target.value)} />
+          </label>
+          {!fixed && (
+            <Button variant="link" type="button" data-testid="gate-edit-cancel" className="h-auto px-0 text-xs" onClick={() => { setValue(originalText); setEditing(false); }}>
+              {edited ? "Drop my edit and show what was proposed" : "Show what was proposed"}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="mb-2">
+          <span className="label">Proposed</span>
+          <div data-testid="gate-reading" className="max-h-[28rem] overflow-auto rounded border border-slate-200 bg-surface p-3">
+            <ReadingView value={original} whole />
+          </div>
+          <Button variant="outline" size="sm" type="button" data-testid="gate-edit" className="mt-2" onClick={() => setEditing(true)}>Edit before approving</Button>
+        </div>
+      ))}
+      {/* In a loop the gate has a third answer, and that answer is the text: what to change is what the next round is
+          given, so the note stops being optional the moment it is the point (16.8). */}
+      {revisable && (
+        <p className="mb-2 text-xs text-amber-900" data-testid="gate-round">
+          Round {gate.payload.round}{gate.payload["max-rounds"] ? ` of at most ${gate.payload["max-rounds"]}` : ""}. Approve to finish, or say what should change and it goes round again.
+        </p>
       )}
-      {gate.reason !== "budget" && (
-        <Input className="mb-3" data-testid="gate-text"  placeholder="Optional note to go with your answer" value={text} onChange={(e) => setText(e.target.value)} />
+      {gate.reason !== "budget" && (revisable
+        ? <Textarea className="mb-3 text-sm" rows={3} data-testid="gate-text" placeholder="What should change? This is what the next round is given." value={text} onChange={(e) => setText(e.target.value)} />
+        : <Input className="mb-3" data-testid="gate-text"  placeholder="Optional note to go with your answer" value={text} onChange={(e) => setText(e.target.value)} />
       )}
       <div className="flex gap-2">
         <AsyncButton data-testid="gate-approve" variant="default" disabled={busy} onClick={approve}>{gate.reason === "budget" ? "Continue (raise the limit)" : "Approve"}</AsyncButton>
+        {revisable && (
+          <AsyncButton data-testid="gate-revise" variant="outline" disabled={busy || !text.trim()} title={text.trim() ? "Send this back for another round with what you wrote" : "Write what should change first"}
+            onClick={() => answer({ decision: "revise", text: text.trim() })}>Ask for changes</AsyncButton>
+        )}
         <AsyncButton data-testid="gate-reject" variant="destructive" disabled={busy} onClick={() => answer({ decision: "reject", ...(text.trim() ? { text: text.trim() } : {}) })}>{gate.reason === "budget" ? "Stop the run" : "Reject"}</AsyncButton>
       </div>
     </>
@@ -178,12 +238,13 @@ function InputGate({ gate, busy, answer }: Props) {
   const [text, setText] = useDraft(`gate:${gate.id}:text`, "");
   return (
     <>
+      {/* What the answer is about, for reading: a text as the markdown it is, anything else as a result is read (16.3). */}
       {gate.payload.summary != null && (typeof gate.payload.summary === "string"
-        ? <pre data-testid="gate-summary" className="mono mb-3 max-h-64 overflow-auto rounded bg-surface p-2 text-xs">{pretty(gate.payload.summary)}</pre>
-        : <div className="mb-3"><JsonCode testid="gate-summary" maxRows={16} value={pretty(gate.payload.summary)} /></div>)}
+        ? <div data-testid="gate-summary" className="md mb-3 max-h-64 overflow-auto rounded bg-surface p-2 text-sm"><FormattedMarkdown text={gate.payload.summary} /></div>
+        : <div data-testid="gate-summary" className="mb-3 max-h-64 overflow-auto rounded bg-surface p-2"><ReadingView value={gate.payload.summary} whole /></div>)}
       <Textarea data-testid="gate-text" className="mb-3" rows={3} placeholder="Your feedback" value={text} onChange={(e) => setText(e.target.value)} />
       <div className="flex flex-wrap gap-2">
-        {options.map((o) => <AsyncButton key={o} data-testid={`gate-option-${o}`} variant="default" disabled={busy} onClick={() => answer({ text, option: o })}>{o}</AsyncButton>)}
+        {options.map((o) => <AsyncButton key={o} data-testid={`gate-option-${o}`} variant={gate.reason === "wait_deadline" && o === "stop" ? "destructive" : "default"} disabled={busy} onClick={() => answer({ text, option: o })}>{gate.reason === "wait_deadline" ? WAIT_OPTION[o] ?? o : o}</AsyncButton>)}
         {options.length === 0 && <AsyncButton data-testid="gate-submit" variant="default" disabled={busy} onClick={() => answer({ text })}>Submit</AsyncButton>}
       </div>
     </>

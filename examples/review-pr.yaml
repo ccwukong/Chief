@@ -1,0 +1,117 @@
+# Review a pull request until a review finds nothing new, wait for its approvals, merge it, close the ticket.
+#
+# One agent reviews, another fixes, round after round. Then Chief waits — a check every ten minutes — until
+# the pull request has the approvals it needs, merges it, and moves the ticket to Done. `deploy` runs only
+# for a run started with `deploy: true`, and asks you first.
+#
+# Set `repo.path` to your repository before importing. Needs `git` and a signed-in `gh`.
+name: review-pr
+description: Review and fix a pull request in rounds, merge it once approved, and move its ticket to Done.
+agent: claude-code
+repo:
+  path: ~/code/your-repository
+  branch: "{{inputs.branch}}"
+inputs:
+  ticket: ""
+  pr: ""
+  branch: ""
+  approvals: 1
+  done-status: Done
+  deploy: false
+input-fields:
+  - { path: ticket, label: Jira ticket key, type: text, required: true }
+  - { path: pr, label: Link to the pull request, type: text, required: true }
+  - { path: branch, label: The pull request's branch, type: text, required: true }
+  - { path: approvals, label: Approvals needed before merging, type: number }
+  - { path: deploy, label: Deploy after merging, type: yes-no }
+
+nodes:
+  - id: rounds
+    type: loop
+    max-rounds: 5
+    until: "{{round.review.output.clean}}"
+    nodes:
+      - id: review
+        type: agent
+        session: fresh
+        mcp: [atlassian]
+        tools: [Bash, Read, Grep, Glob]
+        prompt: |
+          Review the pull request {{inputs.pr}} for the Jira ticket {{inputs.ticket}}. Its branch is
+          checked out here. Read the ticket for what was asked, read the whole change (`gh pr diff`),
+          and read the files around it, not only the lines that changed.
+
+          Post what you find as review comments on the lines they are about (`gh`), each one specific
+          enough to act on. Do not repeat a comment that is already there and has been dealt with.
+          Do not change code.
+
+          `clean` is true when you found nothing new that has to change; then post nothing.
+        output-schema:
+          clean: boolean
+          needs-fixes: boolean
+          comments: [{ file: string, line: number, comment: string }]
+      - id: fix
+        type: agent
+        when: "{{round.review.output.needs-fixes}}"
+        tools: default
+        timeout: 1h
+        prompt: |
+          The pull request {{inputs.pr}} was reviewed. Its branch is checked out here.
+          Fix every one of these comments, or answer on the pull request why it should stay as it is:
+
+          {{round.review.output.comments}}
+
+          Run the project's checks, commit, and push.
+        output-schema: { fixed: string }
+
+  - id: approved
+    type: wait
+    every: 10m
+    deadline: 3d
+    until: "{{check.output.enough}}"
+    check:
+      type: agent
+      model: haiku
+      mcp: []
+      tools: [Bash]
+      prompt: |
+        Run `gh pr view {{inputs.pr}} --json reviews,reviewDecision,state,mergeable`.
+        `enough` is true when at least {{inputs.approvals}} different people have approved the pull
+        request, nobody's latest review requests changes, and it is open.
+      output-schema: { enough: boolean, approvals: number, state: string }
+
+  - id: merge
+    type: agent
+    mcp: []
+    tools: [Bash]
+    prompt: |
+      Merge the pull request {{inputs.pr}} with `gh pr merge`, using the repository's usual method.
+      If it cannot be merged (a conflict, a failing required check), do not force anything: say why.
+    output-schema: { merged: boolean, reason: string }
+
+  - id: close
+    type: agent
+    when: "{{nodes.merge.output.merged}}"
+    mcp: [atlassian]
+    prompt: |
+      The pull request {{inputs.pr}} for {{inputs.ticket}} is merged. Move the ticket to
+      "{{inputs.done-status}}". If it is a subtask and every other subtask of its story is done too,
+      move the story as well.
+    output-schema: { moved: boolean }
+
+  - id: deploy
+    type: agent
+    when: "{{inputs.deploy}}"
+    irreversible: true
+    mcp: []
+    tools: [Bash]
+    prompt: |
+      Deploy what was merged by {{inputs.pr}} to production the way this repository documents it
+      (read its README and release notes first). Report what you ran and what it answered.
+    output-schema: { deployed: boolean, detail: string }
+
+edges:
+  - rounds -> approved
+  - approved -> merge
+  - merge -> close
+  - close -> deploy

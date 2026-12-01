@@ -54,7 +54,7 @@ agy keeps its servers in `~/.gemini/config/mcp_config.json` (plus servers that p
 The status is `enabled` or `disabled`. agy reports no connection state outside a session, so an
 enabled server is shown as `configured`. agy has no per-folder servers.
 
-**Scoping is by instruction only**, as for Cursor. agy has no per-invocation switch to hide a
+**Scoping is by instruction only**, as for Grok Build. agy has no per-invocation switch to hide a
 configured server: `--settings` takes `settings.json` keys, and none of them is documented for
 this. `agy mcp enable|disable` changes global state, which Chief never touches. So Chief tells the
 node in the prompt which servers it may use, or that it may use none.

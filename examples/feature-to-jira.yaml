@@ -1,0 +1,249 @@
+# One feature, from its written requirements to agreed Jira tickets.
+#
+# 1. The requirements are reviewed with their author, round by round, until both of you sign them off.
+# 2. They are broken down into one epic, the stories under it, and the subtasks under each story — on paper
+#    first, then created in the project of the Jira board you name.
+# 3. The team discusses the tickets in their Jira comments; the tickets are revised until you confirm the
+#    team agrees.
+# 4. Story points and priorities are set from the tickets and that discussion.
+#
+# Nobody but you opens Chief: the author answers where the requirements are discussed, the team in Jira.
+# Between a message and its answer the run waits, checking on a timer and holding nothing in between.
+name: feature-to-jira
+description: Review one feature's requirements with their author until signed off, then plan it in Jira as an epic, stories and subtasks, revise with the team, and estimate.
+agent: claude-code
+inputs:
+  requirements: ""
+  board: ""
+  discussion: the comments of the requirements page
+input-fields:
+  - path: requirements
+    label: Link to the feature requirements
+    type: text
+    required: true
+    description: The page or ticket that describes the one feature to build.
+  - path: board
+    label: Link to the Jira board
+    type: text
+    required: true
+    description: The board the tickets must appear on. Its project is where they are created.
+  - path: discussion
+    label: Where the requirements are discussed
+    type: text
+    description: In plain words, for example "the comments of the requirements page" or "the comments of PROJ-12".
+
+nodes:
+  # Before anything else: is the board there, and which project is it? A wrong link stops the run here,
+  # not after a week of review.
+  - id: board
+    type: agent
+    mcp: [atlassian]
+    prompt: |
+      Read only. Do not create or change anything.
+
+      Open the Jira board at {{inputs.board}}. Report the board's name, the key and name of the
+      project its tickets belong to, what its filter requires for a ticket to appear on it (a label,
+      a component, a team, if anything), and whether that project has the issue types Epic, Story
+      and Sub-task (give the names it uses for them).
+      If the link does not lead to a board you can read, or the board spans several projects and it
+      is not clear which one new tickets belong to, set `found` to false and say why in `problem`.
+    output-schema:
+      found: boolean
+      problem: string
+      board-name: string
+      project-key: string
+      project-name: string
+      appears-when: string
+      issue-types: string
+
+  - id: right-board
+    type: gate
+    kind: approve
+    message: The tickets will be created in this project, for this board. Approve if it is the right one; reject to stop.
+    value: "{{nodes.board.output}}"
+
+  # ── 1. The requirements, with their author ─────────────────────────────────────────────────────
+  - id: requirements
+    type: loop
+    max-rounds: 6
+    until: "{{round.reply.output.result.signed-off}}"
+    nodes:
+      - id: review
+        type: agent
+        mcp: [atlassian]
+        prompt: |
+          Read only. Do not post or change anything.
+
+          Review the feature requirements at {{inputs.requirements}} as the engineer who will build
+          the feature, and read everything said so far in {{inputs.discussion}}.
+
+          Write the feedback I should send next: what is unclear, missing, contradictory or not
+          buildable as written, as numbered questions and requests, shortest first. Leave out
+          anything the discussion has already settled. If nothing is left to ask, say that the
+          requirements are ready to be signed off, and ask the author to confirm that.
+
+          What I told you to change in your last draft, if anything: {{previous.mine.output.text}}
+        output-schema:
+          feedback: string
+          open-points: number
+
+      - id: mine
+        type: gate
+        kind: approve
+        message: This is what will be posted in your name. Edit it, approve it, or say what to change.
+        value: "{{round.review.output.feedback}}"
+
+      - id: post
+        type: agent
+        when: "{{round.mine.output.approved}}"
+        session: fresh
+        mcp: [atlassian]
+        prompt: |
+          Post the following in {{inputs.discussion}}, for the requirements at
+          {{inputs.requirements}}, as one message, exactly as written:
+
+          {{round.mine.output.value}}
+        output-schema: { posted: boolean, url: string }
+
+      - id: reply
+        type: wait
+        when: "{{round.mine.output.approved}}"
+        every: 1h
+        deadline: 5d
+        until: "{{check.output.replied}}"
+        check:
+          type: agent
+          mcp: [atlassian]
+          model: haiku
+          prompt: |
+            Read only. Look at {{inputs.discussion}} for the requirements at {{inputs.requirements}}.
+            Has their author answered since this message was posted: {{round.post.output.url}} ?
+            `replied` is true when they have replied, or changed the requirements in answer to it.
+            `signed-off` is true only when they have said plainly that the requirements are final
+            and nothing in my last message is left open.
+          output-schema: { replied: boolean, signed-off: boolean, summary: string }
+
+  - id: sign-off
+    type: gate
+    kind: approve
+    message: The author has signed the requirements off. Approve to sign them off yourself and start planning.
+    value: "{{nodes.requirements.output.last.reply.result.summary}}"
+
+  # ── 2. One epic, its stories, their subtasks: on paper, then in Jira ───────────────────────────
+  - id: outline
+    type: loop
+    until: "{{round.plan-ok.output.approved}}"
+    nodes:
+      - id: draft
+        type: agent
+        mcp: [atlassian]
+        prompt: |
+          Read only. Do not create anything.
+
+          Break the signed-off feature requirements at {{inputs.requirements}} down into Jira tickets
+          for the project {{nodes.board.output.project-key}} ({{nodes.board.output.project-name}}):
+          - ONE epic for the feature, holding the feature's spec;
+          - under it, a story for each key component of the feature (for example one for the backend
+            API, one for the new frontend component), holding that component's requirements and
+            acceptance criteria;
+          - under each story, its subtasks: the smaller deliverables whose development is tracked.
+          Give every ticket a title, and a description someone who has not read the requirements can
+          work from.
+
+          Start the outline with one line naming the project and the board
+          ({{nodes.board.output.board-name}}) the tickets will be created for.
+
+          What I asked you to change in the last outline, if anything: {{previous.plan-ok.output.text}}
+        output-schema:
+          outline: string
+      - id: plan-ok
+        type: gate
+        kind: approve
+        message: The tickets that will be created. Approve to create them in Jira, or say what to change.
+        value: "{{round.draft.output.outline}}"
+
+  - id: create
+    type: agent
+    mcp: [atlassian]
+    prompt: |
+      Create these tickets in the Jira project {{nodes.board.output.project-key}}, and nowhere else:
+      the epic first, then its stories, then the subtasks under each story. Link the epic to
+      {{inputs.requirements}}.
+
+      They must appear on the board {{nodes.board.output.board-name}} ({{inputs.board}}). What that
+      board requires of a ticket: {{nodes.board.output.appears-when}}. Set it on every ticket.
+      The project's issue types: {{nodes.board.output.issue-types}}.
+
+      {{nodes.outline.output.last.plan-ok.value}}
+    output-schema:
+      epic: { key: string, url: string }
+      stories: [{ key: string, title: string }]
+      subtasks: [{ key: string, title: string, story: string }]
+
+  # ── 3. The team, in the tickets' comments ──────────────────────────────────────────────────────
+  - id: team-review
+    type: loop
+    max-rounds: 8
+    until: "{{round.agreed.output.approved}}"
+    nodes:
+      - id: comments
+        type: wait
+        every: 2h
+        deadline: 7d
+        until: "{{check.output.something-new}}"
+        check:
+          type: agent
+          mcp: [atlassian]
+          model: haiku
+          prompt: |
+            Read only. Read the comments on the epic {{nodes.create.output.epic.key}} and on every
+            story and subtask under it.
+            `something-new` is true when a team member has left a comment that has not been answered
+            or acted on, or when the team has said the tickets are agreed.
+          output-schema: { something-new: boolean, summary: string }
+      - id: revise
+        type: agent
+        mcp: [atlassian]
+        prompt: |
+          The team has commented on the epic {{nodes.create.output.epic.key}} and the stories and
+          subtasks under it. Read every comment on all of them. Only Jira comments count: do not
+          look for discussion anywhere else.
+
+          Act on what was asked: change descriptions, split, merge, add or remove stories and
+          subtasks (in the project {{nodes.board.output.project-key}} only), and answer each comment
+          in its ticket, saying what you changed or why not. Do not set story points or priority.
+
+          What I told you last round, if anything: {{previous.agreed.output.text}}
+        output-schema:
+          changed: string
+          still-open: string
+      - id: agreed
+        type: gate
+        kind: approve
+        message: Has the team agreed on the tickets? Approve when it has. Otherwise say what to do next, and it waits for more comments.
+        value: "{{round.revise.output}}"
+
+  # ── 4. Only after agreement: effort and priority ───────────────────────────────────────────────
+  - id: estimate
+    type: agent
+    mcp: [atlassian]
+    prompt: |
+      The tickets under the epic {{nodes.create.output.epic.key}} are agreed.
+      From each ticket's description and the discussion in its comments:
+      - set the story points on every story (use the field this Jira site uses for them);
+      - set the priority on every story and on every subtask.
+      Add a one-line comment on each story saying what its estimate rests on.
+      Then list the stories with their points, and every subtask in the order it should be built.
+    output-schema:
+      epic: string
+      stories: [{ key: string, title: string, points: number, priority: string }]
+      subtasks: [{ key: string, title: string, story: string, priority: string }]
+
+edges:
+  - board -> right-board
+  - right-board -> requirements
+  - requirements -> sign-off
+  - sign-off -> outline
+  - outline -> create
+  - create -> team-review
+  - team-review -> estimate

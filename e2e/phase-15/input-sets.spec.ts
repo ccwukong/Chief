@@ -121,7 +121,7 @@ test("E15.122-2 the side panel saves as you type: no Save button, and the list a
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/runs`);
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
     await expect(tid(page, "input-sets-empty")).toBeVisible();
     await expect(tid(page, "workflow-panel-perf-review")).toContainText("0 input data sets");
 
@@ -210,7 +210,7 @@ test("E15.122-3 a set keeps its own copy for a run, and removing it leaves that 
     await chief.until(async () => (await srv.api("GET", "/api/runs/1")).body.run.status === "completed");
 
     // The row opens the panel, and a value changed there is the set's — the run keeps what it started with.
-    await page.goto(`${srv.url}/#/runs`);
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
     await tid(page, "input-set-row-1").click();
     await expect(tid(page, "input-set-name")).toHaveValue("Ana");
     await tid(page, "new-run-inputs-engineer-input").fill("Bo");
@@ -235,9 +235,9 @@ test("E15.122-3 a set keeps its own copy for a run, and removing it leaves that 
   } finally { await srv.stop(); }
 });
 
-test("E15.124-1 the Runs page opens on its input data, with the workflow column beside it", async ({ chief, page }) => {
-  // Asked 2026-11-24: a column of workflows to see/manage/create from, and the input data as the page's **default**
-  // view, with past runs behind the second tab.
+test("E15.124-1 the Runs page opens on its runs, with the workflow column beside it", async ({ chief, page }) => {
+  // Asked 2026-11-24: a column of workflows to see/manage/create from, beside two tabs. The input data was the page's
+  // default view until 2026-12-01; since then it opens on the runs, and the input data is `#/runs?tab=input-data`.
   expect(chief.importWorkflow(REVIEW).code).toBe(0);
   expect(chief.importWorkflow("name: other\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'hi' }\n").code).toBe(0);
   const LONG = "em-daily-operations-and-the-weekly-brief";
@@ -247,10 +247,17 @@ test("E15.124-1 the Runs page opens on its input data, with the workflow column 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${srv.url}/#/runs`);
 
-    // Two tabs, the input data first and chosen; neither the word "case" nor "collection" is shown.
-    await expect(tid(page, "runs-tab-input-sets")).toHaveAttribute("aria-selected", "true");
-    await expect(tid(page, "runs-tab-runs")).toHaveAttribute("aria-selected", "false");
+    // Two tabs, the runs chosen on arrival; neither the word "case" nor "collection" is shown on either.
+    await expect(tid(page, "runs-tab-runs")).toHaveAttribute("aria-selected", "true");
+    await expect(tid(page, "runs-tab-input-sets")).toHaveAttribute("aria-selected", "false");
+    await expect(tid(page, "runs-tabs")).toHaveAttribute("data-tab", "runs");
     await expect(tid(page, "runs-tab-input-sets")).toHaveText("Input data");
+    await expect(page.locator("body")).not.toContainText(/\bcase\b/i);
+    await expect(page.locator("body")).not.toContainText(/\bcollections?\b/i);
+    // The address follows the tab: the input data is `?tab=input-data`, and the runs are the bare `#/runs`.
+    await tid(page, "runs-tab-input-sets").click();
+    await expect(tid(page, "runs-tab-input-sets")).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(/#\/runs\?tab=input-data$/);
     await expect(page.locator("body")).not.toContainText(/\bcase\b/i);
     await expect(page.locator("body")).not.toContainText(/\bcollections?\b/i);
 
@@ -278,6 +285,7 @@ test("E15.124-1 the Runs page opens on its input data, with the workflow column 
     await expect(tid(page, "workflow-panel-manage")).toHaveAttribute("href", "#/designer/perf-review");
     await tid(page, "runs-tab-runs").click();
     await expect(tid(page, "runs-pane-runs")).toContainText("Runs of perf-review");
+    await expect(page).toHaveURL(/#\/runs$/);
 
     // It collapses, and the page keeps the whole width when it does.
     const wide = (await tid(page, "page-column").boundingBox())!;
@@ -302,7 +310,7 @@ test("E15.125-2 a new panel starts clean: no previous set's data, and nothing st
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/runs`);
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
     // Scoped to one workflow, so the fields are known: the panel takes the workflow the column has chosen.
     await tid(page, "workflow-panel-perf-review").click();
 
@@ -374,7 +382,7 @@ test("E15.126-1 right side-panels are horizontally resizable on every page and k
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/runs`);
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
 
     const panelWidth = async (id: string) => Math.round((await tid(page, id).boundingBox())!.width);
     /** Wait for `slide-in-right` to settle at the right edge before measuring or dragging the handle. */
@@ -510,7 +518,7 @@ test("E15.127-1 first launch seeds the starter workflow and sample input data se
 
     // Runs page shows the workflow card and the ready sample input data set with a Start button.
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/runs`);
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
     await expect(tid(page, "workflow-panel-trip-planner")).toBeVisible();
     await expect(tid(page, `input-set-name-${sets[0].id}`)).toHaveText("Kyoto · 3 days (sample)");
     await expect(tid(page, `input-set-ready-${sets[0].id}`)).toContainText("ready");
@@ -538,7 +546,7 @@ test("E15.129-1 new input data set form keeps its draft across closes until save
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/runs`);
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
 
     // Open New input data set: starts empty, Clear is disabled.
     await tid(page, "new-run-new").click();
@@ -636,5 +644,33 @@ nodes:
     await expect(tid(page, `run-input-set-${fromSet.body.run.id}`)).toHaveText("Coffee · Q4");
   } finally {
     await s.stop();
+  }
+});
+
+test("E15.138-1 Runs is the first tab, and a row's Start sits on the same line as its bin", async ({ chief, page }) => {
+  // Asked 2026-12-01 with a screenshot: the tabs the other way round, and *"the `Start` button should be vertically
+  // aligned with the bin icon delete button"* — the link and the bin were inline boxes of different heights, so the
+  // word sat lower than the icon.
+  expect(chief.importWorkflow(REVIEW).code).toBe(0);
+  const srv = await chief.serve();
+  try {
+    const made = await srv.api("POST", "/api/input-sets", { workflow: "perf-review", name: "Ana · 2026 review", values: { engineer: "Ana", hours: 24 } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${srv.url}/#/runs`);
+
+    // Runs is first, and it is the view the page opens on; the rows with a Start are on Input data.
+    await expect(tid(page, "runs-tabs-list").locator('[role="tab"]')).toHaveText(["Runs", "Input data"]);
+    await expect(tid(page, "runs-tab-runs")).toHaveAttribute("aria-selected", "true");
+    await tid(page, "runs-tab-input-sets").click();
+    await expect(tid(page, "runs-tab-input-sets")).toHaveAttribute("aria-selected", "true");
+
+    // The two actions of a row share a centre line, with the bin to the right of the word.
+    const start = await tid(page, `input-set-start-${made.body.id}`).boundingBox();
+    const bin = await tid(page, `input-set-remove-${made.body.id}`).boundingBox();
+    expect(start && bin, "both actions are drawn").toBeTruthy();
+    expect(Math.abs((start!.y + start!.height / 2) - (bin!.y + bin!.height / 2)), "the same centre line").toBeLessThanOrEqual(1);
+    expect(bin!.x).toBeGreaterThan(start!.x + start!.width - 1);
+  } finally {
+    await srv.stop();
   }
 });

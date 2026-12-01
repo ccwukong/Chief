@@ -13,8 +13,8 @@ import { Checkbox } from "../components/ui/checkbox";
 
 /** One agent CLI as Settings shows it (the shape of `/api/doctor`'s `providers`; the web app may not import the engine). */
 interface ProviderState { name: string; enabled: boolean; chosen: boolean; found: boolean; path: string | null; version: string | null; ok: boolean; note?: string }
-const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
-const ADAPTERS = ["claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"];
+const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
+const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"];
 
 export function Settings() {
   const [f, setF] = useState<Record<string, any> | null>(null);
@@ -25,7 +25,7 @@ export function Settings() {
   const [mcpWritable, setMcpWritable] = useState<string[]>([]);
   /** Which CLIs can sign in to a server through their own login command (task 15.57). */
   const [mcpAuthable, setMcpAuthable] = useState<string[]>([]);
-  /** Which CLIs can sign out. Cursor cannot (its `disable` is a different act), so it shows none. */
+  /** Which CLIs can sign out. One that can only sign in shows no Log out. */
   const [mcpLogoutable, setMcpLogoutable] = useState<string[]>([]);
   useEffect(() => { get("/api/meta").then((m) => { setDefaultWorkspace(m?.default_workspace_dir ?? ""); setMcpWritable(Array.isArray(m?.mcp_writable) ? m.mcp_writable : []); setMcpAuthable(Array.isArray(m?.mcp_auth) ? m.mcp_auth : []); setMcpLogoutable(Array.isArray(m?.mcp_logout) ? m.mcp_logout : []); }).catch(() => {}); }, []);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +44,7 @@ export function Settings() {
     const form = {
       adapter: s["default-adapter"] ?? "claude-code",
       warn: s["default-budget"]?.["warn-usd"] ?? "", max: s["default-budget"]?.["max-usd"] ?? "",
-      limit: s["output-size-limit"] ?? 20000, notify: s.notify !== false, workspace: s["workspace-dir"] ?? "",
+      limit: s["output-size-limit"] ?? 20000, maxRuns: s["max-runs"] ?? 4, notify: s.notify !== false, takeaways: s.takeaways !== false, workspace: s["workspace-dir"] ?? "",
       ...(draft ?? {}),
     };
     setF(form);
@@ -74,13 +74,15 @@ export function Settings() {
           if (!Number.isFinite(n) || n <= 0) { setState("invalid"); setError(`${key} must be a positive number. Nothing is saved until this is corrected.`); return; }
           budget[key] = n;
         }
+        const maxRuns = Number(next.maxRuns);
+        if (!Number.isInteger(maxRuns) || maxRuns < 0) { setState("invalid"); setError("Runs at once must be a whole number; 0 means no limit. Nothing is saved until this is corrected."); return; }
         const limit = Number(next.limit);
         if (!Number.isInteger(limit) || limit < 100) { setState("invalid"); setError("The output size limit must be a whole number of at least 100 characters. Nothing is saved until this is corrected."); return; }
         setState("saving");
         try {
           await api("PUT", "/api/settings", {
             "default-adapter": next.adapter,
-            "default-budget": budget, "output-size-limit": limit, notify: !!next.notify, "workspace-dir": String(next.workspace).trim() || null,
+            "default-budget": budget, "output-size-limit": limit, "max-runs": maxRuns, notify: !!next.notify, takeaways: !!next.takeaways, "workspace-dir": String(next.workspace).trim() || null,
           });
         } catch (e: any) { setState("invalid"); setError(e.message); return; }
         // Tell the rest of the app that the settings moved: the chief bot panel follows the default agent
@@ -155,9 +157,11 @@ export function Settings() {
           {/* The hint says what the tooltip used to: the `?` was a second copy of the same sentence on a
               field that already explains itself (reported 2026-11-21: "this tool tip is not necessary"). */}
           <Field label="Output size limit (chars)" hint="Larger outputs are truncated in prompts"><Input data-testid="setting-output-size-limit"  value={f.limit} onChange={set("limit")} /></Field>
+          <Field label="Runs at once" help="setting-max-runs" hint="More than this wait their turn; 0 is no limit"><Input data-testid="setting-max-runs" value={f.maxRuns} onChange={set("maxRuns")} /></Field>
         </div>
         <Field label="Workspace directory" help="setting-workspace-dir" hint={`Base directory for workflows created in the designer. Empty: ${defaultWorkspace || "the default"}`}><Input className="mono" data-testid="setting-workspace-dir"  placeholder={defaultWorkspace} value={f.workspace} onChange={set("workspace")} /></Field>
-        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting</label>
+        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
+        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call, kept in the Library)</label>
       </Card>
 
       <Card className="min-w-0" data-testid="doctor-summary">
@@ -339,7 +343,7 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
     catch (e: any) { setError(e.message); }
   };
 
-  // A model belongs to the CLI that offered it: Claude's id sent to Cursor is rejected by the CLI with a message about
+  // A model belongs to the CLI that offered it: Claude's id sent to Grok Build is rejected by the CLI with a message about
   // models rather than about the real problem. So changing the CLI clears the model, the rule the panel used.
   const chooseAdapter = (next: string) => {
     setAdapter(next);

@@ -19,9 +19,32 @@ export async function showStep(page: Page, nodeId: string): Promise<void> {
   if (await tab.count()) await tab.click();
 }
 
+/**
+ * Select a step's tab and leave its row **closed** (task 16.2).
+ *
+ * The step a finished run opens on has its details open already, because its result is what the page is opened for. A
+ * case that reads the closed row's previews, or that opens the row itself, starts from here: a click on a row that is
+ * already open would close it.
+ */
+export async function showStepClosed(page: Page, nodeId: string): Promise<void> {
+  await showStep(page, nodeId);
+  const row = page.locator(`[data-testid^="node-run-"][data-node-id="${nodeId}"]`).first();
+  if ((await row.getAttribute("aria-expanded")) === "true") await row.click();
+}
+
+/**
+ * Open the Input section of the step details in view (task 16.2): it is folded while the step has a result to read,
+ * and open when the input is all there is — so this is a no-op then, and a case may call it either way.
+ */
+export async function showInput(page: Page): Promise<void> {
+  const fold = page.getByTestId("node-input-fold");
+  await fold.waitFor({ state: "attached" });
+  if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) await page.getByTestId("node-input-toggle").click();
+}
+
 export const FAKE_CLAUDE = join(ROOT, "e2e/fixtures/fake-claude.ts");
 export const FAKE_CODEX = join(ROOT, "e2e/fixtures/fake-codex.ts");
-export const FAKE_CURSOR = join(ROOT, "e2e/fixtures/fake-cursor.ts");
+export const FAKE_GROK = join(ROOT, "e2e/fixtures/fake-grok.ts");
 export const FAKE_ANTIGRAVITY = join(ROOT, "e2e/fixtures/fake-antigravity.ts");
 export const FAKE_OPENCODE = join(ROOT, "e2e/fixtures/fake-opencode.ts");
 export const FAKE_HERMES = join(ROOT, "e2e/fixtures/fake-hermes.ts");
@@ -85,14 +108,17 @@ export const test = base.extend<{ chief: Chief }>({
       ...(process.env as Record<string, string>),
       CHIEF_HOME: join(base, "home"),
       CHIEF_CLAUDE_BIN: FAKE_CLAUDE,
-      // Codex, Cursor, Antigravity, OpenCode and Hermes are "not installed" unless a test points these at the fakes.
+      // Codex, Grok Build, Antigravity, OpenCode and Hermes are "not installed" unless a test points these at the fakes.
       CHIEF_CODEX_BIN: "/nonexistent/codex",
-      CHIEF_CURSOR_BIN: "/nonexistent/cursor-agent",
+      CHIEF_GROK_BIN: "/nonexistent/grok",
       CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy",
       CHIEF_OPENCODE_BIN: "/nonexistent/opencode",
       CHIEF_HERMES_BIN: "/nonexistent/hermes",
+      // A finished run would otherwise get a takeaway: one more agent call per run, which every case that counts calls
+      // would have to know about. The takeaway cases switch it back on.
+      CHIEF_TAKEAWAYS: "off",
       CODEX_HOME: join(base, "codex-home"),
-      CURSOR_CONFIG_HOME: join(base, "cursor-home"),
+      GROK_HOME: join(base, "grok-home"),
       HERMES_HOME: join(base, "hermes-home"),
       FAKE_AGY_MCP: join(base, "agy-mcp.json"),
       OPENCODE_CONFIG: join(base, "opencode.json"),
@@ -192,8 +218,8 @@ export async function roomyLayout(srv: Server) {
 }
 
 /**
- * Go to the Runs page **on its runs list**. The page opens on Collections (15.126), so a case about a run's row, the
- * run panel or the run pager says which tab it means rather than relying on the default.
+ * Go to the Runs page **on its runs list**. The page opens on Runs (since 2026-12-01; before that on Input data), and a
+ * case about a run's row, the run panel or the run pager still says which tab it means rather than relying on the default.
  */
 export async function gotoRuns(page: import("@playwright/test").Page, url: string) {
   // `url` may be the server's origin with no hash at all, so the hash is built rather than replaced.
@@ -203,9 +229,9 @@ export async function gotoRuns(page: import("@playwright/test").Page, url: strin
 /**
  * Open the input data set panel on the Runs page, from whichever tab is showing.
  *
- * The page opens on Input data, but a hash navigation does not reload the document — so a case that has been to the
- * Runs tab and comes back with `page.goto` finds the tab it left (15.126). Clicking the tab first is idempotent and
- * says what the case needs.
+ * The page opens on Runs (`#/runs`; Input data is `#/runs?tab=input-data`), and a hash navigation does not reload the
+ * document — so a case that comes back with `page.goto` finds the tab it left (15.126). Clicking the tab first is
+ * idempotent and says what the case needs.
  */
 export async function openInputSetPanel(page: Page) {
   const collections = page.getByTestId("runs-tab-input-sets");

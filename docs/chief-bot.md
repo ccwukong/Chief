@@ -177,7 +177,8 @@ panel shows them beside the answer (`assistantActions`), so the bot's actions ar
 ## Sessions, memory and compaction
 
 A long conversation must not end because a CLI's context filled up, and the fix cannot be left to the CLI:
-Claude Code compacts its own session, `cursor-agent` has none and refuses outright once it is full. So chief
+Claude Code compacts its own session, but not every CLI does: `cursor-agent`, where this was found, refused
+outright once it was full, and nothing says Grok Build (which took its place) behaves otherwise. So chief
 measures what it can see and takes over.
 
 **What it measures.** Every answer reports the tokens the CLI read — `input_tokens`, plus the cache reads and

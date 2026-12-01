@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_CURSOR, FAKE_HERMES, FAKE_OPENCODE, test, type Chief } from "../helpers";
+import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_HERMES, FAKE_OPENCODE, test, type Chief } from "../helpers";
 
 /** Every adapter other than Claude Code, pointed at its fake CLI. */
-const BOTH = { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_CURSOR_BIN: FAKE_CURSOR, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE, CHIEF_HERMES_BIN: FAKE_HERMES };
+const BOTH = { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_GROK_BIN: FAKE_GROK, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE, CHIEF_HERMES_BIN: FAKE_HERMES };
 const show = (chief: Chief, id = 1) => chief.run(["runs", "show", String(id), "--json"]).json();
 const values = (argv: string[], flag: string) => argv.flatMap((a, i) => (a === flag ? [argv[i + 1]] : []));
 
@@ -26,9 +26,9 @@ command = "old"
 enabled = false
 `);
 }
-function cursorConfig(chief: Chief) {
-  mkdirSync(chief.env.CURSOR_CONFIG_HOME, { recursive: true });
-  writeFileSync(join(chief.env.CURSOR_CONFIG_HOME, "mcp.json"), JSON.stringify({ mcpServers: { linear: { url: "https://mcp.linear.app/mcp" }, files: { command: "npx", args: ["files-mcp"] } } }));
+function grokConfig(chief: Chief) {
+  mkdirSync(chief.env.GROK_HOME, { recursive: true });
+  writeFileSync(join(chief.env.GROK_HOME, "config.toml"), '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n\n[mcp_servers.files]\ncommand = "npx"\nargs = ["files-mcp"]\n');
 }
 function agyConfig(chief: Chief) {
   writeFileSync(chief.env.FAKE_AGY_MCP, JSON.stringify({ mcpServers: { linear: { url: "https://mcp.linear.app/mcp" }, files: { command: "npx", args: ["files-mcp"] }, old: { command: "old", disabled: true } } }));
@@ -118,39 +118,39 @@ test("E7.1-3 @real Codex CLI", ({ chief }) => {
   expect(r.json().node_runs[0].output.greeting).toBe("hello");
 });
 
-test("E7.2-1 a Cursor agent node completes with session and MCP note", ({ chief }) => {
-  cursorConfig(chief);
-  expect(chief.run(["mcp", "list", "--json"], { env: BOTH }).json().filter((s: any) => s.adapter === "cursor")).toHaveLength(2);
+test("E7.2-1 a Grok Build agent node completes with session and MCP note", ({ chief }) => {
+  grokConfig(chief);
+  expect(chief.run(["mcp", "list", "--json"], { env: BOTH }).json().filter((s: any) => s.adapter === "grok-build")).toHaveLength(2);
   chief.importWorkflow(`
 name: cu
-agent: cursor
+agent: grok-build
 nodes:
   - id: a
     type: agent
     mcp: [linear]
-    model: gpt-5
-    prompt: 'Summarise ${fake({ output: { summary: "from cursor" } })}'
+    model: grok-build-fast
+    prompt: 'Summarise ${fake({ output: { summary: "from grok" } })}'
 `);
   const r = chief.run(["run", "cu", "--json"], { env: BOTH });
   expect(r.code, r.stdout + r.stderr).toBe(0);
   const n = r.json().node_runs[0];
   const call = chief.calls()[0];
-  expect(call.cli).toBe("cursor");
-  expect(n).toMatchObject({ status: "completed", output: { summary: "from cursor" }, session_id: call.session, usage: { cost_usd: 0, input_tokens: 0, model: "gpt-5" } });
-  expect(call.argv).toEqual(expect.arrayContaining(["-p", "--output-format", "stream-json", "--trust", "--approve-mcps"]));
-  expect(values(call.argv, "--model")).toEqual(["gpt-5"]);
-  expect(values(call.argv, "--workspace")).toEqual([chief.dir]);
-  expect(call.argv).not.toContain("--force");
+  expect(call.cli).toBe("grok-build");
+  expect(n).toMatchObject({ status: "completed", output: { summary: "from grok" }, session_id: call.session, usage: { cost_usd: 0.0025, input_tokens: 100, output_tokens: 20, model: "grok-build-fast" } });
+  expect(call.argv).toEqual(expect.arrayContaining(["--output-format", "streaming-json", "--no-auto-update"]));
+  expect(values(call.argv, "--model")).toEqual(["grok-build-fast"]);
+  expect(values(call.argv, "--cwd")).toEqual([chief.dir]);
+  expect(call.argv).not.toContain("--always-approve");
   expect(call.prompt).toContain("You may use only these MCP servers: linear.");
   // The prompt is kept out of the run log.
   const inv = chief.run(["runs", "tail", "1", "--json"]).stdout.trim().split("\n").map((l) => JSON.parse(l)).find((e: any) => e.type === "agent_invocation");
   expect(JSON.stringify(inv.payload.args)).not.toContain("Summarise");
 });
 
-test("E7.2-2 Cursor: needs_input and pause both resume the same chat", async ({ chief }) => {
+test("E7.2-2 Grok Build: needs_input and pause both resume the same chat", async ({ chief }) => {
   chief.importWorkflow(`
 name: cu2
-agent: cursor
+agent: grok-build
 nodes:
   - { id: ask, type: agent, mcp: [], prompt: 'A ${fake({ needs_input: { question: "go?", proposed: "x" } }, { output: { ok: 1 } })}' }
   - { id: slow, type: agent, tools: [Bash], prompt: 'S ${fake({ sleep_ms: 60000 }, { output: { ok: 2 } })}' }
@@ -162,7 +162,7 @@ edges: [ask -> slow]
   const bg = chief.start(["gate", "approve", "1"], { env: BOTH });
   await chief.until(() => chief.calls().length === 3 && show(chief).node_runs[1]?.session_id);
   expect(values(chief.calls()[1].argv, "--resume")).toEqual([first.session]);
-  expect(chief.calls()[2].argv).toContain("--force");
+  expect(chief.calls()[2].argv).toContain("--always-approve");
   chief.run(["pause", "1"], { env: BOTH });
   await bg.done;
   const d = chief.run(["resume", "1", "--json"], { env: BOTH }).json();
@@ -170,10 +170,10 @@ edges: [ask -> slow]
   expect(values(chief.calls()[3].argv, "--resume")).toEqual([chief.calls()[2].session]);
 });
 
-test("E7.2-3 @real Cursor CLI", ({ chief }) => {
-  test.skip(spawnSync("which", ["cursor-agent"]).status !== 0, "cursor-agent is not installed");
-  chief.importWorkflow("name: real-cursor\nagent: cursor\nnodes:\n  - { id: a, type: agent, prompt: 'Reply with the JSON object {\"greeting\": \"hello\"}. Do not run any command.', output-schema: { greeting: string } }\n");
-  const r = chief.run(["run", "real-cursor", "--json"], { env: { CHIEF_CURSOR_BIN: "cursor-agent" } });
+test("E7.2-3 @real Grok Build CLI", ({ chief }) => {
+  test.skip(spawnSync("which", ["grok"]).status !== 0, "grok is not installed");
+  chief.importWorkflow("name: real-grok\nagent: grok-build\nnodes:\n  - { id: a, type: agent, prompt: 'Reply with the JSON object {\"greeting\": \"hello\"}. Do not run any command.', output-schema: { greeting: string } }\n");
+  const r = chief.run(["run", "real-grok", "--json"], { env: { CHIEF_GROK_BIN: "grok" } });
   expect(r.code, r.stdout + r.stderr).toBe(0);
   expect(r.json().node_runs[0].output.greeting).toBe("hello");
 });
@@ -321,7 +321,7 @@ test("E7.5-3 @real OpenCode CLI", ({ chief }) => {
 });
 
 /** The same workflow on every adapter must behave the same. */
-const ADAPTERS = ["claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"];
+const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"];
 const conformance = (adapter: string) => `
 name: conf-${adapter}
 agent: ${adapter}
@@ -389,12 +389,12 @@ test("E7.3-1 conformance: the same workflow behaves identically on every adapter
 
 test("E7.3-2 doctor and mcp discover report each adapter separately", ({ chief }) => {
   codexConfig(chief);
-  cursorConfig(chief);
+  grokConfig(chief);
   agyConfig(chief);
   opencodeConfig(chief);
   hermesConfig(chief);
   const doc = chief.run(["doctor", "--json"], { env: BOTH }).json();
-  expect(doc.adapters.map((a: any) => [a.name, a.found, a.version])).toEqual([["claude-code", true, "2.1.311"], ["codex", true, "0.63.0"], ["cursor", true, "2026.10.28-1a2b3c4"], ["antigravity", true, "1.5.11"], ["opencode", true, "1.18.31"], ["hermes", true, "0.21.3"]]);
+  expect(doc.adapters.map((a: any) => [a.name, a.found, a.version])).toEqual([["claude-code", true, "2.1.311"], ["codex", true, "0.63.0"], ["grok-build", true, "1.4.2"], ["antigravity", true, "1.5.11"], ["opencode", true, "1.18.31"], ["hermes", true, "0.21.3"]]);
   expect(doc.adapters[1].note).toContain("not verified");
   expect(doc.adapters[5].note).toContain("not verified");
   const none = chief.run(["doctor", "--json"]).json();
@@ -404,7 +404,7 @@ test("E7.3-2 doctor and mcp discover report each adapter separately", ({ chief }
   const list = chief.run(["mcp", "list", "--json"], { env: BOTH }).json();
   expect(list.filter((s: any) => s.adapter === "claude-code")).toHaveLength(5);
   expect(list.filter((s: any) => s.adapter === "codex").map((s: any) => [s.name, s.config.status])).toEqual([["context7", "configured"], ["github", "configured"], ["old-thing", "disabled"]]);
-  expect(list.filter((s: any) => s.adapter === "cursor").map((s: any) => s.name)).toEqual(["files", "linear"]);
+  expect(list.filter((s: any) => s.adapter === "grok-build").map((s: any) => s.name)).toEqual(["files", "linear"]);
   expect(list.filter((s: any) => s.adapter === "antigravity").map((s: any) => [s.name, s.config.status])).toEqual([["files", "configured"], ["linear", "configured"], ["old", "disabled"]]);
   expect(list.filter((s: any) => s.adapter === "opencode").map((s: any) => [s.name, s.config.status])).toEqual([["broken", "failed"], ["context7", "connected"], ["github", "connected"], ["old", "disabled"]]);
   expect(list.filter((s: any) => s.adapter === "hermes").map((s: any) => [s.name, s.config.status])).toEqual([["files", "configured"], ["linear", "configured"], ["old", "disabled"]]);

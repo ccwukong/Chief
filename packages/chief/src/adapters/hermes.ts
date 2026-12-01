@@ -69,7 +69,7 @@ export class HermesAdapter implements AgentAdapter {
   /**
    * Hermes has no per-invocation switch to hide a configured server, and no documented flag that names
    * the servers one run may use (`-t` enables toolsets, not servers). Scoping is by instruction, as for
-   * Cursor and Antigravity.
+   * Grok Build and Antigravity.
    */
   scopeNote(req: AgentRequest): string {
     if (req.resumeSessionId || req.unrestricted) return "";
@@ -91,7 +91,7 @@ export class HermesAdapter implements AgentAdapter {
     const prompt = req.prompt + this.scopeNote(req);
     const argv = [this.bin, ...this.buildArgs(req, prompt)];
     // The prompt is an argv entry (`-q <prompt>`) and is recorded in its own row, so the command line
-    // keeps the flags and not a second copy of it (the Cursor adapter does the same).
+    // keeps the flags and not a second copy of it (the Grok Build adapter does the same).
     const logged = [this.bin, "chat", ...this.flags(req)];
     req.onEvent?.({ type: "sent", argv: logged, prompt });
 

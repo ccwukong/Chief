@@ -129,6 +129,19 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
 
 ## Product rules that must not regress
 
+- **A use case is an example, never a feature.** When someone describes a process they want chief to run,
+ the work is to find what chief cannot yet express and add that as a general step, field or setting — and
+ then write their process with it, as files in `examples/`. Nothing in `packages/` may know what a ticket,
+ a pull request, a PRD or any other domain thing is; a prompt that names one belongs in a workflow file.
+ Said by the user 2026-12-01, while Phase 17 was being built from one such process: *"i dont want you to
+ refactor Chief just to fit in this particular workflow … Chief should be able to support different kinds
+ of workflows"*. The test before adding anything: name two unrelated processes that would use it.
+- **Waiting is never a process.** A run that waits — for a person at a gate, for the clock at a `wait`
+ step, for a run it started — has no loop alive and no child process; something answers a gate and the
+ run is driven again (17.1, 17.2). A feature that needs a run to "stay up" to make progress is wrong.
+- **A yes/no in a workflow is one placeholder.** `when`, a loop's `until` and a wait's `until` are lookups,
+ not expressions; chief has no expression language. What needs judging is judged by a step that returns
+ a boolean.
 - **A run belongs to the server, not to the page.** Runs are driven by the `chief serve` process and
  recorded in SQLite; a browser tab or an app window is a viewer over HTTP/SSE. Closing the tab, the
  window or the whole browser never pauses, cancels or loses a run, and no feature may depend on a page

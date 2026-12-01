@@ -25,7 +25,7 @@ nodes:
     from: "{{nodes.find.output.prs}}"
 
   - id: review
-    type: map
+    type: for-each
     over: "{{nodes.pick.output.selected}}"
     node:
       type: agent
@@ -59,12 +59,15 @@ name in the Workflow section of the designer's side panel, then change what diff
 |---|---|
 | `name` | Required. Unique name of the workflow |
 | `description` | Free text |
-| `agent` | Default adapter for agent nodes: `claude-code` (default), `codex`, `cursor`, `antigravity`, `opencode`, `hermes`. A node may name its own, and this one overrides the default in Settings: the order is the step's choice, then this, then Settings › Default agent CLI — so one workflow can use different subscriptions for different steps |
+| `agent` | Default adapter for agent nodes: `claude-code` (default), `codex`, `grok-build`, `antigravity`, `opencode`, `hermes`. A node may name its own, and this one overrides the default in Settings: the order is the step's choice, then this, then Settings › Default agent CLI — so one workflow can use different subscriptions for different steps |
 | `budget` | `{ warn-usd, max-usd }`. At `max-usd` the run stops and asks whether to continue |
 | `inputs` | Default values for the run inputs (see below). A run gives its own with `chief run <name> --input key=value` (`a.b=value` for a nested one), `--inputs-json`, or an input data set on the Runs page |
-| `input-fields` | Optional list of declared input fields (`path`, `label`, `type`, `required`, `description`, `options`) so the Runs, Schedules and Designer screens can ask for inputs as a labelled form alongside JSON |
+| `input-fields` | Optional list of declared input fields (`path`, `label`, `type`, `required`, `description`, `options`) so the Runs, Schedules and Design views can ask for inputs as a labelled form alongside JSON |
 | `nodes` | The nodes, see below |
-| `edges` | `a -> b` means b runs after a completed. The graph must not contain a cycle |
+| `repo` | `{ path, branch, base, keep }`: the git repository this workflow changes. Every run works in its own copy of it (see "Working on a repository") |
+| `keep-runs` | Keep only this many finished runs of the workflow (see "Many runs at once") |
+| `takeaway` | `false`: no takeaway is written when a run of this workflow completes (see "Takeaways") |
+| `edges` | `a -> b` means b runs after a completed. The graph must not contain a cycle; to repeat steps, use a `loop` |
 
 A node runs when all nodes it depends on have completed. Nodes without edges between them have no
 defined order.
@@ -147,7 +150,8 @@ offers first; a section per block is a convention, not a requirement.
 |---|---|
 | `{{inputs.name}}`, `{{inputs.params.prlink}}` | A run input, at any depth |
 | `{{nodes.<id>.output.<path>}}` | Output of an earlier node. Paths may go through objects and list indexes (`items.0.title`) |
-| `{{item}}`, `{{item.<path>}}` | The current element inside a `map` node |
+| `{{item}}`, `{{item.<path>}}` | The current element inside a `for-each` step |
+| `{{round.<id>.output…}}`, `{{previous.<id>.output…}}`, `{{loop.round}}` | Inside a `loop`: a step of this round, the same step in the round before (empty in round 1), and the round number |
 
 A value that is exactly one reference keeps its type, so `over: "{{nodes.plan.output.items}}"`
 passes the list itself. Inside longer text, objects and lists are inserted as JSON. A node can only
@@ -181,7 +185,8 @@ edges: [find -> act]
   `{{nodes.<id>.reply}}`.
 - You do not need to tell a step to store its findings somewhere: its result is saved for you.
 - A result your prompt already inserts with `{{nodes.<id>.output…}}` is not added a second time.
-- Inside a `map`, the inner step is given its item, not the whole list.
+- Inside a `for-each`, the inner step is given its item, not the whole list.
+- Inside a `loop`, a step is given what this round has produced so far and what the round before ended with.
 - A gate's answer is a result like any other, so the step after a gate sees what you chose.
 - A gate that only carries your decision or a comment (an `input` gate, or an `approve` gate
   without a `value`) does not hide what it was about: the step after it is also given the result
@@ -227,7 +232,7 @@ in what the CLI itself allows:
 |---|---|---|---|---|---|
 | `claude-code` | `claude` | Other servers hidden | No built-in tools / read tools only | All tools | Yes |
 | `codex` | `codex` | Other servers switched off for the run | Read-only sandbox | `--sandbox workspace-write` | Tokens only |
-| `cursor` | `cursor-agent` | Told in the prompt only | No auto-approval | `--force` | No |
+| `grok-build` | `grok` | Told in the prompt only | No auto-approval | `--always-approve` | Yes, unverified |
 | `antigravity` | `agy` | Told in the prompt only | `--mode plan` | `--mode auto` | Tokens only |
 | `opencode` | `opencode` | Other servers switched off for the run | `plan` agent | `--auto` | Yes |
 | `hermes` | `hermes` | Told in the prompt only | Toolsets from its own config (no per-run "none") | Same | Tokens only |
@@ -292,14 +297,14 @@ Four things worth knowing before you rely on it:
   workflow runs in (see `chief mcp list --workflow find-slot-and-start`). If a step names a server its
   CLI is not connected to, the run stops with that error rather than running without it.
 - **A restriction is a promise only where the CLI can enforce it.** Claude Code, Codex and OpenCode
-  hide or switch off the other servers; Cursor and Antigravity can only be *told* which to use (the
+  hide or switch off the other servers; Grok Build and Antigravity can only be *told* which to use (the
   table above). For a boundary you actually trust, write `mcp: []` on the step that must not reach
   anything, and put the personal step on a CLI that hides the rest.
 - **They share the workflow's folder.** Steps of different CLIs start in the same working directory, so
   a file one writes is there for the other. If personal and work must not share a folder, give the
   workflow its own `base-dir` and keep the split to the accounts, or use two workflows.
 - **Cost is only tracked for CLIs that report it** (Claude Code and OpenCode). A budget does not limit
-  a step on Cursor or Antigravity.
+  a step on Grok Build or Antigravity.
 
 ### Output schema
 
@@ -402,7 +407,7 @@ Stop and ask.
 |---|---|---|---|
 | `ask` | Whatever you describe in plain words | `prompt` (the instruction), `model` | One entry per question; for a list to pick from: `selected`, `unselected`; plus `summary` |
 | `select` | A choice from a list | `from` (the list), `modes`, `message` | `{ selected, unselected, mode }` |
-| `approve` | Yes or no, optionally editing the value | `value`, `message` | `{ approved, value, text }`. A rejection cancels the run |
+| `approve` | Yes or no, optionally editing the value | `value`, `message` | `{ approved, value, text }`. A rejection cancels the run. Inside a `loop` there is a third answer, **Ask for changes** (see "Loops") |
 | `input` | Free text and optionally one of several options | `summary`, `options`, `message` | `{ text, option }` |
 
 ### Gates described in plain words (`ask`)
@@ -423,7 +428,7 @@ nodes:
     model: haiku
     prompt: Show me the list and let me cherry-pick which changes go to the database. Ask for an optional note for the executor.
   - id: execute
-    type: map
+    type: for-each
     over: "{{nodes.review.output.selected}}"
     node:
       type: agent
@@ -453,9 +458,10 @@ you did not pick are in the gate's output as `unselected`.
 An `input` gate with an option named `restart` is special: answering with it finishes the run and
 starts a new one, with the feedback text and the unfinished items in `{{inputs.carry-over}}`.
 
-## Map nodes
+## For-each steps
 
-Run one inner node for every element of a list.
+Run one inner step for every element of a list. (Until 0.6 this step was written `type: map`; that
+spelling still reads, and Chief writes it back as `for-each`.)
 
 | Field | Meaning |
 |---|---|
@@ -466,6 +472,211 @@ Run one inner node for every element of a list.
 | `node` | The inner node, an `agent` or a `script`. It uses `{{item}}` |
 
 The output is a list with one entry per element: `{ item, status, output }` (or `error`).
+
+## Loops
+
+Repeat a few steps until the result is good enough: a draft that is revised until you approve it, a
+change that is fixed until the reviewer has nothing left to say.
+
+```yaml
+- id: review-cycle
+  type: loop
+  max-rounds: 5
+  until: "{{round.verdict.output.approved}}"
+  nodes:
+    - id: draft
+      type: agent
+      prompt: |
+        Write the performance review for {{inputs.engineer}}.
+        Feedback on your last draft, if any: {{previous.verdict.output.text}}
+    - { id: verdict, type: gate, kind: approve, value: "{{round.draft.output}}" }
+```
+
+| Field | Meaning |
+|---|---|
+| `nodes` | The steps of one round: `agent`, `script`, `gate`, `wait` or `workflow` steps, each with an `id`. They run in the order written; there are no arrows between them |
+| `until` | One placeholder, read at the end of every round. The loop ends when it is `true` |
+| `max-rounds` | Default 5. When it is reached and the loop is not done, Chief stops and asks: continue for as many rounds again, accept the last round as it is, or stop the run |
+
+Inside the loop, `{{round.<id>.output…}}` is a step of this round that has already run,
+`{{previous.<id>.output…}}` is the same step in the round before (every field is empty in round 1, so
+a prompt can always mention it), and `{{loop.round}}` is the round number.
+
+**Who decides.** End the round with an `approve` gate and you decide: in a loop the gate has a third
+answer, **Ask for changes**, which needs a sentence saying what to change. That text is
+`{{previous.<gate>.output.text}}` in the next round, and the gate's `approved` is `false`. Approve ends
+the loop; Reject still cancels the run. Or end the round with a reviewing agent whose `output-schema`
+is `{ approved: boolean, feedback: string }` and point `until` at its `approved` — and put your own
+approve gate after the loop if you want the last word.
+
+**What a step remembers.** From round 2 on, an agent step continues its own conversation: it already
+holds what it read and wrote, and is sent the round's instructions and whatever is new. Write
+`session: fresh` on a step that should start clean every round — a reviewer that should not be
+anchored on its earlier opinion.
+
+After the loop, other steps read the last round as `{{nodes.<loop>.output.last.<step>…}}`, and
+`{{nodes.<loop>.output.rounds}}` and `.passed` say how it ended. Every round's prompt, reply and
+answer stays in the run's record.
+
+## Waiting for something outside Chief
+
+A `wait` step holds the run until something has happened somewhere else: a reply on a ticket or a
+page, a status that changed, a review that arrived, a file that appeared. It runs one **check** on a
+timer and goes on when the check says yes. The people you are waiting for never open Chief.
+
+```yaml
+- id: reply
+  type: wait
+  every: 30m
+  deadline: 5d
+  until: "{{check.output.replied}}"
+  check:
+    type: agent
+    mcp: [atlassian]
+    model: haiku
+    prompt: |
+      Read only. Has anyone answered my last comment on {{inputs.page}}?
+    output-schema: { replied: boolean, summary: string }
+```
+
+| Field | Meaning |
+|---|---|
+| `check` | One `agent` or `script` step. It starts clean every time, so it sees things as they are now. Give an agent check an `output-schema` with the yes/no field `until` reads |
+| `until` | One placeholder over the check's result, `{{check.output.<field>}}`. The run goes on when it is true |
+| `every` | The gap between two checks: `30s`, `15m`, `2h`, `1d`. Default `15m` |
+| `deadline` | Required. After this long Chief stops checking and asks you: keep waiting as long again, go on without it, or stop the run |
+
+After the step, `{{nodes.<id>.output.result…}}` is what the last check returned (so the next step can
+read the reply it found), `.passed` says whether it happened, and `.checks` how often it looked.
+
+Between checks the run holds no process and costs nothing: it is parked, like a run at a gate, and
+is not counted as waiting for you. On its page you can **Check now**, **Go on without it** or **Stop
+the run**. Three things to know:
+
+- **Chief must be running** for the next check to happen (the app, or `chief serve`). `chief run` in a
+  terminal stops at a wait after its first check.
+- **An agent check spends tokens every time.** Every 5 minutes for a week is about 2,000 calls. Use a
+  long gap, a cheap `model`, and a check that reads one place.
+- **A check that fails once is tried again next time.** Three failures in a row fail the step.
+
+A wait can be a step of a [loop](#loops): post a draft, wait for the reply, revise, and round again.
+
+## Running a workflow as a step
+
+A `workflow` step runs another workflow. It becomes a run of its own, with its own page, gates and
+record, and the step's result is that run's result.
+
+```yaml
+- id: each-ticket
+  type: for-each
+  over: "{{nodes.plan.output.tickets}}"
+  mode: parallel
+  node:
+    type: workflow
+    workflow: build-ticket
+    inputs: { ticket: "{{item.key}}" }
+```
+
+Use it to write a long process as a few small workflows, and as the step of a `for-each` when every
+item needs several steps, a loop or gates of its own. After it, `{{nodes.<id>.output.result}}` is the
+called run's last step, `{{nodes.<id>.output.nodes.<step>}}` any of its top-level steps, and
+`.run_id` its number.
+
+While the called run waits (at a gate, at a `wait`) the calling run waits with it; its page links to
+the run it is waiting for, and answering the gate there is all that is needed. Pausing or cancelling
+the caller does the same to the run it called. What the called run spent counts in the caller's
+totals. A called run gets no takeaway of its own.
+
+| Field | Meaning |
+|---|---|
+| `workflow` | The name of the workflow to run. It must exist when the run starts |
+| `inputs` | The inputs it is started with. Values may be placeholders |
+| `detach` | `true`: start it and go on at once, without waiting for it or reading its result. Chief starts it when it has room (see "Many runs at once") |
+| `key` | With `detach`: a name for the piece of work, such as `review-{{item.key}}`. A run already started under that name is not started again |
+
+`detach` and `key` together are how a workflow **looks for work on a schedule**: a first step lists
+what is waiting (tickets in a status, files in a folder), a `for-each` starts a run for each, and each
+piece is started once however often the workflow looks. Put `keep-runs: 5` on such a workflow so its
+own runs do not fill the list. `examples/review-board.yaml` is one.
+
+## Optional steps
+
+Any step may have `when`: one placeholder. The step runs when the value is true and is skipped
+otherwise. A skipped step counts as done, so the steps after it go on; its result is
+`{ skipped: true }`.
+
+```yaml
+- id: deploy
+  type: agent
+  when: "{{inputs.deploy}}"
+  irreversible: true
+  prompt: Deploy what was merged.
+```
+
+A `when` (or a loop's `until`) that reads a field of a step that was itself skipped reads "no".
+
+## Working on a repository
+
+A workflow that changes code names its repository once, at the top:
+
+```yaml
+repo:
+  path: ~/code/my-service
+  branch: "{{inputs.ticket}}"
+```
+
+Every run then works in **its own copy** of the repository — a git worktree, on its own branch — so
+two runs never write over each other, and the steps' folder is that copy. The branch may use the run's
+inputs; without one it is `chief/run-<number>`. A branch that exists is used as it is (also one that
+exists only on `origin`, such as someone's pull request); otherwise it is made, from `base` if you
+give one. The copy is removed when the run completes or is cancelled and kept when it fails, so a
+failed run can be resumed where it stopped; `keep: true` always keeps it. The branch and every commit
+on it stay in the repository either way. `path` is written out; it cannot be a placeholder.
+
+Steps that need `git` or the GitHub CLI are agent steps with `tools: default` (or a list with
+`Bash`). A script step is sandboxed to its folder and cannot commit from a worktree.
+
+## Many runs at once
+
+Chief drives at most four runs at the same time (Settings › **Runs at once**; `0` is no limit). A run
+started beyond that is **queued** and starts when another ends. Runs parked at a gate or a wait are
+not being driven and do not count, and a run you resume or answer is never held back.
+
+`keep-runs: 5` on a workflow keeps only its five newest finished runs.
+
+## A long process, end to end
+
+Four workflows in `examples/` show the steps above working together, on a process most engineering
+teams have: `feature-to-jira` (review one feature's requirements with their author until both sign
+them off, then plan it on a Jira board as one epic, its stories and their subtasks, revise with the
+team in ticket comments, and estimate), `build-ticket` (implement one ticket in its own copy of the repository and open a pull request),
+`review-pr` (review and fix in rounds, wait for approvals, merge, close the ticket, deploy if asked)
+and `review-board` (on a schedule, start a review for every ticket waiting for one). They are a
+starting point: set `repo.path`, read the prompts, and try each on something small first.
+
+## Takeaways
+
+When a run completes, Chief makes one more short agent call that reads the run's record and writes
+what is worth keeping. It leads with **what to take from this**: up to three ideas that hold beyond
+the run, each with why it holds, where this run showed it, and when you will need it again, and one
+or two questions to check yourself (the answer is behind a click). A routine run that taught nothing
+says so. Then what happened: the outcome in a sentence, at most five points (each linked to the step
+it came from), what you decided at the gates, and what is still open.
+For a workflow you run repeatedly it also says what is new since the last run, and for a run with a
+loop, which feedback you gave more than once — with a button that adds it to that step's prompt.
+
+The **Library** also reads your runs **together**. At its top, *Across your runs* lists what no
+single run shows: ideas that turned up in more than one run, changes those runs suggest to one of your
+workflows (each opens the workflow in Design), and workflows worth making because the same need keeps
+coming back. Every item names the runs it rests on. It is read again after every five new takeaways,
+or when you press **Read again**; when the runs are too few or too different it says so.
+
+A takeaway is shown at the top of its run and collected on the **Library** page, with a box for your own
+note, which is kept when the takeaway is rewritten. The run's record is never changed by it, and if
+you delete the run its takeaway stays in the Library, marked as such.
+
+Switch it off for everything in Settings, for one workflow with `takeaway: false`, or for a process
+with `CHIEF_TAKEAWAYS=off`. It uses Chief bot's agent CLI and model.
 
 ## When a step fails
 
@@ -512,12 +723,12 @@ gate.
 - `chief workflow validate` shows a size estimate for each prompt, and `chief runs show` shows the
   tokens and cost of each node.
 - Use `model` on cheap nodes, and keep `max-parallel` low on maps over long lists.
-- Only Claude Code and OpenCode report cost. Codex and Antigravity report tokens, Cursor nothing;
+- Only Claude Code and OpenCode report cost. Codex and Antigravity report tokens; Grok Build's cost is read but unverified;
   `max-usd` does not stop steps run by those three.
 
 ## Scheduling
 
-In the app, open **Schedules**: the same list with each expression in words, its next run, and
+In the app, open **Workflows › Schedules**: the same list with each expression in words, its next run, and
 buttons to add, disable and remove one. The expression and the inputs are edited **in the list** —
 click, change, and it saves when you leave the field — and each row's `#3` is the schedule's number,
 which is what you quote to Chief bot ("move #3 to 18:00", "pause #3", "remove #3"). Chief bot writes
@@ -536,3 +747,7 @@ terminal stops with that terminal.
 
 A scheduled run stops at its first gate like any other; Chief shows a macOS notification when a
 gate is waiting (setting `notify`).
+
+A schedule **starts** a run at a time. To make a run that has already started **wait** for something,
+use a `wait` step; to start a run for each new piece of work, schedule a workflow that looks for it
+(see "Running a workflow as a step").

@@ -43,7 +43,7 @@ function StepNode({ data }: NodeProps<Node<StepData>>) {
       <Handle type="target" position={Position.Top} className="!bg-slate-400" />
       <div className="flex items-center gap-1 text-2xs font-semibold uppercase tracking-wide opacity-70">
         <span>{d.type}</span>
-        <span className="ml-auto normal-case tracking-normal" data-testid={`diagram-status-${d.nodeId}`}>{MARK[d.status]} {LABEL[d.status]}{d.attempt > 1 ? ` · try ${d.attempt}` : ""}</span>
+        <span className="ml-auto normal-case tracking-normal" data-testid={`diagram-status-${d.nodeId}`}>{d.status === "waiting_gate" && (d.type === "wait" || d.type === "workflow") ? "… waiting" : `${MARK[d.status]} ${LABEL[d.status]}`}{d.attempt > 1 ? ` · try ${d.attempt}` : ""}</span>
       </div>
       <div className="truncate text-sm font-semibold">{d.nodeId}</div>
       {d.progress ? (
@@ -70,7 +70,7 @@ export function stepStatus(nodeRuns: any[], nodeId: string): { status: StepStatu
   const comp = nodeRuns.filter((n) => n.phase === "compensate" && under.has(n.parent_node_run_id)).sort((a, b) => a.id - b.id).at(-1);
   if (comp) return { status: comp.status === "completed" ? "reverted" : comp.status === "failed" ? "failed" : "reverting", attempt: fwd.attempt, progress: null };
   if (fwd.compensated_at) return { status: "reverted", attempt: fwd.attempt, progress: null };
-  const progress = fwd.node_type === "map" ? { done: children.filter((c) => c.status === "completed").length, total: children.length } : null;
+  const progress = fwd.node_type === "for-each" ? { done: children.filter((c) => c.status === "completed").length, total: children.length } : null;
   return { status: fwd.status as StepStatus, attempt: fwd.attempt, progress };
 }
 
@@ -95,8 +95,8 @@ export function RunDiagram({ definition, nodeRuns, workflow, onOpen }: { definit
     const nodes: Node<StepData>[] = defNodes.map((n) => {
       const st = stepStatus(nodeRuns, n.id);
       status[n.id] = st.status;
-      const inner = n.type === "map" ? n.node : n;
-      const detail = n.type === "gate" ? `${n.kind} gate` : n.type === "map" ? `each item → ${inner?.type ?? "agent"}` : inner?.type === "script" ? inner.run ?? "script" : inner?.model ?? "agent";
+      const inner = n.type === "for-each" ? n.node : n;
+      const detail = n.type === "gate" ? `${n.kind} gate` : n.type === "for-each" ? `each item → ${inner?.type ?? "agent"}` : n.type === "loop" ? `repeat: ${(n.nodes ?? []).map((x: any) => x.id).join(" → ")}` : n.type === "wait" ? `checks every ${n.every ?? "15m"}` : n.type === "workflow" ? `workflow ${n.workflow}` : inner?.type === "script" ? inner.run ?? "script" : inner?.model ?? "agent";
       return { id: n.id, type: "step", position: pos[n.id], measured: measured.current.get(n.id), data: { nodeId: n.id, type: n.type, status: st.status, attempt: st.attempt, progress: st.progress, detail }, draggable: false, selectable: false, connectable: false };
     });
     const edges: Edge[] = defEdges.map((e) => {

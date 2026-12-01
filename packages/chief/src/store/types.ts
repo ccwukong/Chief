@@ -26,6 +26,39 @@ export interface WorkflowRow {
   archived_at: string | null;
 }
 
+/** A run's takeaway (migration 015). `body` is null until the first reading is ready. */
+export interface TakeawayBody {
+  outcome: string;
+  points: { text: string; step?: string | null }[];
+  decisions: { text: string; step?: string | null }[];
+  remember: string[];
+  /**
+   * What the person can learn from the run (16.13): an idea that holds beyond it, why it holds, where this run showed
+   * it, and when it will matter again. And questions to check it has landed. Absent on takeaways written before 16.13.
+   */
+  learn?: { idea: string; why: string; here: string; next: string; step?: string | null }[];
+  check?: { q: string; a: string }[];
+  open: string[];
+  lessons: { text: string; step?: string | null }[];
+  new_since_last: string[];
+}
+/** What several runs say together (16.14). Every item names the runs it rests on; one that names none is not kept. */
+export interface PatternsBody {
+  ideas: { idea: string; why: string; next: string; runs: number[] }[];
+  improve: { workflow: string; step: string | null; change: string; because: string; runs: number[] }[];
+  create: { name: string; what: string; because: string; runs: number[] }[];
+}
+export interface PatternsRow {
+  id: number; status: "pending" | "ready" | "failed"; body: PatternsBody | null; covers: number[] | null; through_takeaway_id: number;
+  adapter: string | null; model: string | null; usage: any; error: string | null; created_at: string; updated_at: string;
+}
+export interface TakeawayRow {
+  id: number; run_id: number; workflow_id: number | null; workflow_name: string;
+  status: "pending" | "ready" | "failed"; body: TakeawayBody | null; note: string;
+  adapter: string | null; model: string | null; usage: any; error: string | null;
+  source_deleted_at: string | null; created_at: string; updated_at: string;
+}
+
 export interface RunRow {
   id: number; workflow_id: number; workflow_version: number; definition: any; base_dir: string | null;
   status: RunStatus; inputs: any; budget: { "warn-usd"?: number; "max-usd"?: number } | null;
@@ -34,6 +67,12 @@ export interface RunRow {
   start_from: string | null;
   /** The input data set this run was started from, and its name as it was then — it can be renamed or deleted later. */
   input_set_id: number | null; input_set_name: string | null;
+  /** The `workflow` step that started this run (17.2), whether it waits for it, and the caller's name for the work. */
+  caller_run_id: number | null; caller_node_run_id: number | null; detached: number; run_key: string | null;
+  /** Created and waiting for the server to have room for it (17.6). */
+  queued: number;
+  /** The run's own copy of a repository, when the workflow has `repo:` (17.4). */
+  worktree: { repo: string; dir: string; branch: string } | null;
   tokens_in: number; tokens_out: number; cost_usd: number; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
 }
@@ -48,7 +87,7 @@ export interface NodeRunRow {
 
 export interface GateRow {
   id: number; run_id: number; node_run_id: number | null; node_id: string | null;
-  kind: "ask" | "select" | "approve" | "input"; reason: "node" | "needs_input" | "irreversible" | "budget";
+  kind: "ask" | "select" | "approve" | "input"; reason: "node" | "needs_input" | "irreversible" | "budget" | "loop_limit" | "wait" | "wait_deadline";
   payload: any; answer: any; status: "waiting" | "answered" | "consumed" | "cancelled";
   created_at: string; answered_at: string | null;
 }

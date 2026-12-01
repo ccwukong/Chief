@@ -458,7 +458,7 @@ test("E9.66-1 a placeholder that reads a field the producing step's output schem
  *  * it refused a general question asked while designing ("a random whether question using the AI model
  *    i selected on the designer page") — the designer prompt said it was there to build the workflow, and
  *    the panel was treated as a screen-local tool rather than chief bot;
- *  * it waited for the *cursor-agent* model list, so a Cursor CLI that is installed but not signed in put
+ *  * it waited for the agent CLI's model list (Cursor's then, Grok Build's now), so a CLI that is installed but not signed in put
  *    its raw flags in the composer and left the model dropdown empty, with no way to retry;
  *  * it kept using the agent CLI it was opened with after the default changed in Settings, and would send
  *    that CLI's model id to the new one.
@@ -491,47 +491,47 @@ test("E15.38-2 the model list says how to sign a CLI in, is not cached while it 
   const srv = await chief.serve();
   try {
     await roomyLayout(srv);
-    // A Cursor CLI that is installed but not signed in: `models` exits non-zero with the vendor's wording.
-    const bin = chief.file("cursor-agent", `#!/bin/sh
+    // A Grok Build CLI that is installed but not signed in: `models` exits non-zero with the vendor's wording.
+    const bin = chief.file("grok", `#!/bin/sh
 case "$1" in
-  --version) echo "2026.11.19-f005e9d" ;;
-  models) echo "Error: Authentication required. Run 'agent login'." >&2; exit 1 ;;
+  version) echo "grok 1.4.2" ;;
+  models) echo "Error: Authentication required. Run 'grok login'." >&2; exit 1 ;;
   *) echo "{}" ;;
 esac
 `, 0o755);
-    await srv.api("PUT", "/api/settings", { "cursor.path": bin, cursor: { chosen: true, enabled: true }, "default-adapter": "cursor" });
+    await srv.api("PUT", "/api/settings", { "grok-build.path": bin, "grok-build": { chosen: true, enabled: true }, "default-adapter": "grok-build" });
 
     // The server says what to do, not what the CLI printed.
-    const models = await srv.api("GET", "/api/models?adapter=cursor&refresh=1");
+    const models = await srv.api("GET", "/api/models?adapter=grok-build&refresh=1");
     expect(models.body.models).toEqual([]);
     expect(models.body.signIn).toBe(true);
     expect(models.body.note).toContain("not signed in");
-    expect(models.body.note).toContain("cursor-agent login");
+    expect(models.body.note).toContain("grok login");
     expect(models.body.note).not.toContain("Authentication required");
 
     // Not cached: a failure must not survive the sign-in. The same request answers from the CLI again, so
     // the fixed CLI is picked up at once rather than after the ten-minute cache.
-    const fixed = chief.file("cursor-agent-ok", `#!/bin/sh
+    const fixed = chief.file("grok-ok", `#!/bin/sh
 case "$1" in
-  --version) echo "2026.11.19-f005e9d" ;;
-  models) echo "composer-1"; echo "gpt-5"; ;;
+  version) echo "grok 1.4.2" ;;
+  models) echo "grok-build"; echo "grok-build-fast"; ;;
   *) echo "{}" ;;
 esac
 `, 0o755);
-    await srv.api("PUT", "/api/settings", { "cursor.path": fixed });
-    const again = await srv.api("GET", "/api/models?adapter=cursor");
-    expect(again.body.models.map((m: any) => m.value)).toEqual(["composer-1", "gpt-5"]);
+    await srv.api("PUT", "/api/settings", { "grok-build.path": fixed });
+    const again = await srv.api("GET", "/api/models?adapter=grok-build");
+    expect(again.body.models.map((m: any) => m.value)).toEqual(["grok-build", "grok-build-fast"]);
     expect(again.body.signIn).toBeUndefined();
 
-    // The panel follows the default CLI, and says so; the list itself is in Settings, and it is still Cursor's — the CLI's
+    // The panel follows the default CLI, and says so; the list itself is in Settings, and it is still Grok Build's — the CLI's
     // own list, never one hard-coded here (task 15.87 moved the picker there).
     await page.goto(srv.url + "/#/designer");
     await tid(page, "nav-assistant").click();
-    await expect(tid(page, "assistant-reach")).toContainText("cursor");
+    await expect(tid(page, "assistant-reach")).toContainText("grok-build");
     await page.goto(srv.url + "/#/settings");
-    await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "cursor");
+    await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "grok-build");
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
-    await expect(tid(page, "setting-bot-model")).toContainText("composer-1");
+    await expect(tid(page, "setting-bot-model")).toContainText("grok-build-fast");
     await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
     // And its title is chief bot, not "Assistant".
     await expect(tid(page, "assistant-panel").getByText("Chief bot", { exact: false }).first()).toBeVisible();

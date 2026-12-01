@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_CURSOR, FAKE_OPENCODE, test, type Chief } from "../helpers";
+import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, test, type Chief } from "../helpers";
 
 type Msg = { id: number; run_id: number; workflow_id: number; node_run_id: number | null; node_id: string | null; direction: string; kind: string; content: string; meta: any };
 const replay = (chief: Chief, id = 1, extra: string[] = []): Msg[] => chief.run(["runs", "replay", String(id), "--json", ...extra]).json();
@@ -264,16 +264,16 @@ test("E9.5-1 chief models lists what Claude Code itself offers, without running 
   expect(chief.run(["models", "--adapter", "nope"]).stderr).toContain('unknown agent adapter "nope"');
 });
 
-test("E9.5-2 Codex models come from its config, Cursor's, Antigravity's and OpenCode's from their models command; a missing CLI gives none", ({ chief }) => {
+test("E9.5-2 Codex models come from its config, Grok Build's, Antigravity's and OpenCode's from their models command; a missing CLI gives none", ({ chief }) => {
   mkdirSync(chief.env.CODEX_HOME, { recursive: true });
   writeFileSync(join(chief.env.CODEX_HOME, "config.toml"), 'model = "gpt-5-codex"\n\n[profiles.fast]\nmodel = "gpt-5-mini"\n\n[profiles.same]\nmodel = "gpt-5-codex"\n');
-  const env = { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_CURSOR_BIN: FAKE_CURSOR, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE };
+  const env = { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_GROK_BIN: FAKE_GROK, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE };
   const codex = chief.run(["models", "--adapter", "codex", "--json"], { env }).json();
   expect(codex.models).toEqual([{ value: "gpt-5-codex", label: "gpt-5-codex (configured default)" }, { value: "gpt-5-mini", label: "gpt-5-mini (profile fast)" }]);
   expect(codex.note).toContain("Codex has no model list command");
 
-  const cursor = chief.run(["models", "--adapter", "cursor", "--json"], { env }).json();
-  expect(cursor.models).toEqual([{ value: "auto", label: "auto", description: "Let Cursor choose" }, { value: "gpt-5", label: "gpt-5" }, { value: "sonnet-4.5", label: "sonnet-4.5", description: "Anthropic" }]);
+  const grok = chief.run(["models", "--adapter", "grok-build", "--json"], { env }).json();
+  expect(grok.models).toEqual([{ value: "grok-build", label: "grok-build", description: "The default" }, { value: "grok-build-fast", label: "grok-build-fast" }, { value: "grok-code-1", label: "grok-code-1", description: "Older" }]);
 
   const agy = chief.run(["models", "--adapter", "antigravity", "--json"], { env }).json();
   expect(agy.models).toEqual([{ value: "gemini-3.8-flash-low", label: "Gemini 3.8 Flash (Low)" }, { value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }]);
@@ -284,12 +284,12 @@ test("E9.5-2 Codex models come from its config, Cursor's, Antigravity's and Open
 });
 
 test("E9.5-3 the model list is available over the API, per adapter", async ({ chief }) => {
-  const s = await chief.serve({ env: { CHIEF_CURSOR_BIN: FAKE_CURSOR } });
+  const s = await chief.serve({ env: { CHIEF_GROK_BIN: FAKE_GROK } });
   try {
     const def = await s.api("GET", "/api/models");
     expect(def.body.adapter).toBe("claude-code");
     expect(def.body.models.map((m: any) => m.value)).toEqual(["default", "opus", "sonnet", "haiku"]);
-    expect((await s.api("GET", "/api/models?adapter=cursor")).body.models.map((m: any) => m.value)).toEqual(["auto", "gpt-5", "sonnet-4.5"]);
+    expect((await s.api("GET", "/api/models?adapter=grok-build")).body.models.map((m: any) => m.value)).toEqual(["grok-build", "grok-build-fast", "grok-code-1"]);
     expect((await s.api("GET", "/api/models?adapter=codex")).body).toEqual({ adapter: "codex", models: [], note: "CLI not installed" });
     expect((await s.api("GET", "/api/models?adapter=nope")).status).toBe(400);
   } finally { await s.stop(); }

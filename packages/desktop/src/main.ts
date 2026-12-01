@@ -369,6 +369,12 @@ function buildMenu() {
         { label: "Check for Updates…", click: () => void checkForUpdates({ manual: true }) },
         { type: "separator" },
         { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => openInApp("/#/settings") },
+        // Task 15.6 (a): schedules fire and waiting runs are checked only while Chief runs, so a workflow that takes days
+        // needs Chief to come back after a restart of the Mac. Off unless the person ticks it; the app opens as it does when you start it.
+        {
+          label: "Start Chief at Login", type: "checkbox", checked: app.getLoginItemSettings().openAtLogin,
+          click: (item) => { app.setLoginItemSettings({ openAtLogin: item.checked }); log.note(`start at login: ${item.checked ? "on" : "off"}`); },
+        },
         { type: "separator" },
         // Services is where the system puts the person's own services (an AppleScript, a shortcut).
         { role: "services", submenu: [] },

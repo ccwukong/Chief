@@ -3,15 +3,15 @@ import { which } from "../util/proc.ts";
 import { AntigravityAdapter } from "./antigravity.ts";
 import { ClaudeCodeAdapter } from "./claude-code.ts";
 import { CodexAdapter } from "./codex.ts";
-import { CursorAdapter } from "./cursor.ts";
+import { GrokBuildAdapter } from "./grok-build.ts";
 import { HermesAdapter } from "./hermes.ts";
 import { OpenCodeAdapter } from "./opencode.ts";
 import type { AgentAdapter } from "./types.ts";
 
-export const ADAPTER_NAMES = ["claude-code", "codex", "cursor", "antigravity", "opencode", "hermes"] as const;
+export const ADAPTER_NAMES = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"] as const;
 
-const ENV_BIN: Record<string, string> = { "claude-code": "CHIEF_CLAUDE_BIN", codex: "CHIEF_CODEX_BIN", cursor: "CHIEF_CURSOR_BIN", antigravity: "CHIEF_ANTIGRAVITY_BIN", opencode: "CHIEF_OPENCODE_BIN", hermes: "CHIEF_HERMES_BIN" };
-const DEFAULT_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", cursor: "cursor-agent", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+const ENV_BIN: Record<string, string> = { "claude-code": "CHIEF_CLAUDE_BIN", codex: "CHIEF_CODEX_BIN", "grok-build": "CHIEF_GROK_BIN", antigravity: "CHIEF_ANTIGRAVITY_BIN", opencode: "CHIEF_OPENCODE_BIN", hermes: "CHIEF_HERMES_BIN" };
+const DEFAULT_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
 
 /** CLI path for an adapter: the `<adapter>.path` setting, then the env override, then PATH. */
 export function adapterBin(store: Store, name: string): string {
@@ -52,15 +52,24 @@ export function getAdapterByBin(name: string, bin: string): AgentAdapter {
   switch (name) {
     case "claude-code": return new ClaudeCodeAdapter(bin);
     case "codex": return new CodexAdapter(bin);
-    case "cursor": return new CursorAdapter(bin);
+    case "grok-build": return new GrokBuildAdapter(bin);
     case "antigravity": return new AntigravityAdapter(bin);
     case "opencode": return new OpenCodeAdapter(bin);
     case "hermes": return new HermesAdapter(bin);
-    default: throw new Error(`unknown agent adapter "${name}" (available: ${ADAPTER_NAMES.join(", ")})`);
+    default: throw new Error(unknownAdapter(name));
   }
 }
 
 export function availableAdapters(): string[] { return [...ADAPTER_NAMES]; }
+
+/** Adapters that were renamed, so a workflow that still says the old name is told the new one (task 15.137). */
+const RENAMED: Record<string, string> = { cursor: "grok-build" };
+
+/** What to say about an adapter name chief does not have. */
+export function unknownAdapter(name: string): string {
+  const now = RENAMED[name];
+  return `unknown agent adapter "${name}" (${now ? `it is now "${now}"; ` : ""}available: ${ADAPTER_NAMES.join(", ")})`;
+}
 
 /** Statuses in which the agent CLI cannot use a server. `pending` (still connecting) is fine. */
 const UNAVAILABLE: Record<string, string> = { "needs-auth": "it needs authentication", failed: "the connection failed", disabled: "it is disabled" };

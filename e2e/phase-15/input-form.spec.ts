@@ -181,7 +181,7 @@ test("E15.120-1 a collection's inputs are a form and a JSON view of one value", 
   try {
     await page.setViewportSize({ width: 1280, height: 950 });
     await page.goto(`${srv.url}/#/runs`);
-    // The page opens on Collections (15.126); the editor is where a run's inputs are written.
+    // The editor on the Input data tab is where a run's inputs are written; the helper goes to that tab.
     await openInputSetPanel(page);
     await tid(page, "input-set-workflow").selectOption("formy");
 

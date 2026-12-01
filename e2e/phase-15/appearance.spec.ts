@@ -267,11 +267,11 @@ test("E15.65-1 the rail starts collapsed to icons, and chief bot opens as a colu
   const nav = tid(page, "sidenav");
   expect((await nav.boundingBox())!.width).toBeLessThan(90);
   await expect(tid(page, "nav-collapse"), "there is no expand control").toHaveCount(0);
-  for (const id of ["runs", "designer", "schedules", "settings"]) await expect(tid(page, `nav-${id}`)).toBeVisible();
-  await expect(tid(page, "nav-runs-caption"), "the name is visible, not only for a screen reader").toBeVisible();
-  expect((await tid(page, `nav-runs-caption`).boundingBox())!.height, "one line").toBeLessThan(16);
+  for (const id of ["workflows", "library", "settings"]) await expect(tid(page, `nav-${id}`)).toBeVisible();
+  await expect(tid(page, "nav-workflows-caption"), "the name is visible, not only for a screen reader").toBeVisible();
+  expect((await tid(page, `nav-workflows-caption`).boundingBox())!.height, "one line").toBeLessThan(16);
   // 18 px, smaller than the glyph an expanded sidebar used, so the icon does not compete with its caption.
-  const glyph = (await tid(page, "nav-runs").locator("svg").first().boundingBox())!;
+  const glyph = (await tid(page, "nav-workflows").locator("svg").first().boundingBox())!;
   expect(Math.round(glyph.width)).toBe(18);
 
   // The agent is a column: it opens to the right of the rail, the page begins where it ends, and closing it gives the width back.
@@ -313,9 +313,11 @@ test("E15.66-1 one rail item is current at a time, and its caption stays one lin
   // Collapsed: the item is one tinted block — icon **and** caption — which is where this ended up after the first version
   // tinted the icon alone (see E15.73-1, asked the same day, superseding it). What this case still holds is that only one
   // item is current at a time, and that the caption stays one line.
-  await expect(tid(page, "nav-designer")).toHaveAttribute("aria-current", "page");
-  expect(await tid(page, "nav-designer").evaluate((el) => getComputedStyle(el).backgroundColor), "the item is tinted").not.toBe("rgba(0, 0, 0, 0)");
-  const caption = tid(page, "nav-designer-caption");
+  // The designer is a view of Workflows, so that is the rail item that is current; the view is marked on the tab strip.
+  await expect(tid(page, "nav-workflows")).toHaveAttribute("aria-current", "page");
+  await expect(tid(page, "workflows-tab-designer")).toHaveAttribute("aria-current", "page");
+  expect(await tid(page, "nav-workflows").evaluate((el) => getComputedStyle(el).backgroundColor), "the item is tinted").not.toBe("rgba(0, 0, 0, 0)");
+  const caption = tid(page, "nav-workflows-caption");
   // One line: a caption that wraps out of its highlight was the visible fault.
   const capBox = (await caption.boundingBox())!;
   expect(capBox.height, "one line tall").toBeLessThan(16);
@@ -323,15 +325,17 @@ test("E15.66-1 one rail item is current at a time, and its caption stays one lin
   // Opening the agent takes the highlight; no page is current while it is open.
   await tid(page, "nav-assistant").click();
   await expect(tid(page, "assistant-panel")).toBeVisible();
-  await expect(tid(page, "nav-designer")).not.toHaveAttribute("aria-current", "page");
+  await expect(tid(page, "nav-workflows")).not.toHaveAttribute("aria-current", "page");
   await expect(tid(page, "nav-assistant")).toHaveAttribute("aria-pressed", "true");
 
   // Choosing a page puts the agent away and takes the highlight back: never two current items.
-  await page.getByTestId("nav-runs").click();
+  // Another rail item, so the highlight has to move: Library is the only other page item now that Runs and Designer
+  // are views of Workflows.
+  await page.getByTestId("nav-library").click();
   await expect(tid(page, "assistant-panel")).toHaveCount(0);
-  await expect(tid(page, "nav-runs")).toHaveAttribute("aria-current", "page");
+  await expect(tid(page, "nav-library")).toHaveAttribute("aria-current", "page");
   await expect(tid(page, "nav-assistant")).toHaveAttribute("aria-pressed", "false");
-  expect(await tid(page, "nav-designer").getAttribute("aria-current")).toBeNull();
+  expect(await tid(page, "nav-workflows").getAttribute("aria-current")).toBeNull();
 });
 
 test("E15.70-1 the rail is the icon column always: no collapse control, names under the icons, 18 px glyphs", async ({ chief, page }) => {
@@ -344,9 +348,9 @@ test("E15.70-1 the rail is the icon column always: no collapse control, names un
   await expect(nav).toBeVisible();
   expect((await nav.boundingBox())!.width, "the icon column").toBeLessThan(90);
   // A caption never reaches the item's edge: it is inset on both sides, so the highlight never encloses the text.
-  const itemW = (await tid(page, "nav-schedules").boundingBox())!;
-  const capW = (await tid(page, "nav-schedules-caption").boundingBox())!;
-  // "Schedules" fills the item's width: what matters is that it is inside it and not clipped, not that it is inset.
+  const itemW = (await tid(page, "nav-workflows").boundingBox())!;
+  const capW = (await tid(page, "nav-workflows-caption").boundingBox())!;
+  // "Workflows", the longest name, fills the item's width: what matters is that it is inside it and not clipped, not that it is inset.
   expect(capW.x).toBeGreaterThanOrEqual(itemW.x);
   expect(capW.x + capW.width, "the caption is inside its item").toBeLessThanOrEqual(itemW.x + itemW.width + 1);
   expect(capW.height, "and it is a line, not a hairline").toBeGreaterThanOrEqual(10);
@@ -356,7 +360,7 @@ test("E15.70-1 the rail is the icon column always: no collapse control, names un
   await expect(page.locator('[aria-label*="sidebar"]')).toHaveCount(0);
 
   // Each destination is named under its icon, on one line, and the glyph is smaller than the old 20 px.
-  for (const id of ["runs", "designer", "schedules", "settings"]) {
+  for (const id of ["workflows", "library", "settings"]) {
     await expect(tid(page, `nav-${id}`)).toBeVisible();
     const caption = tid(page, `nav-${id}-caption`);
     await expect(caption).toBeVisible();
@@ -371,16 +375,16 @@ test("E15.70-1 the rail is the icon column always: no collapse control, names un
   await expect(tid(page, "rail-rule-settings")).toHaveCount(1);
   const order = await page.locator('[data-testid="sidenav"] [data-testid^="nav-"]').evaluateAll((els) =>
     els.map((e) => e.getAttribute("data-testid")).filter((id) => !String(id).includes("caption") && !String(id).includes("close")));
-  expect(order).toEqual(["nav-runs", "nav-designer", "nav-schedules", "nav-assistant", "nav-settings"]);
+  expect(order).toEqual(["nav-workflows", "nav-library", "nav-assistant", "nav-settings"]);
   // The caption sits close to its glyph: two pixels, not the twelve the un-deduped classes left behind.
-  const gi = (await tid(page, "nav-runs").locator("svg").first().boundingBox())!;
-  const gc = (await tid(page, "nav-runs-caption").boundingBox())!;
+  const gi = (await tid(page, "nav-workflows").locator("svg").first().boundingBox())!;
+  const gc = (await tid(page, "nav-workflows-caption").boundingBox())!;
   expect(Math.round(gc.y - (gi.y + gi.height)), "caption is tight under the icon").toBeLessThanOrEqual(4);
 
   // Every destination has a **drawn** glyph, not an empty box: `Icon` renders `<path d={PATHS[name]}>`, so a name
   // missing from that table is a blank space where an icon should be, and nothing failed until a person looked at it
   // (the Inputs item shipped that way on 2026-11-24). Void paths are checked because an empty `d` paints nothing.
-  const items = ["nav-runs", "nav-designer", "nav-schedules", "nav-settings"];
+  const items = ["nav-workflows", "nav-library", "nav-settings"];
   for (const id of items) {
     const paths = await tid(page, id).locator("svg path").evaluateAll((els) => els.map((e) => e.getAttribute("d") ?? ""));
     expect(paths.length, `${id} has a glyph`).toBeGreaterThan(0);
@@ -413,20 +417,20 @@ test("E15.71-1 the rail has Figma's structure: a rule under the brand, and Setti
   await expect(top).toHaveCount(1);
   await expect(foot).toHaveCount(1);
 
-  // Their positions, not just their existence: the first is above Runs, the second is above Settings.
+  // Their positions, not just their existence: the first is above Workflows, the second is above Settings.
   const box = async (id: string) => (await tid(page, id).boundingBox())!;
-  expect((await box("rail-rule-top")).y, "the top rule is above Runs").toBeLessThan((await box("nav-runs")).y);
+  expect((await box("rail-rule-top")).y, "the top rule is above Workflows").toBeLessThan((await box("nav-workflows")).y);
   expect((await box("rail-rule-settings")).y, "the foot rule is above Settings").toBeGreaterThan((await box("nav-assistant")).y);
   expect((await box("rail-rule-settings")).y).toBeLessThan((await box("nav-settings")).y);
 
   // The order, straight from the DOM.
   const order = await page.locator('[data-testid="sidenav"] [data-testid^="nav-"]').evaluateAll((els) =>
     els.map((e) => e.getAttribute("data-testid")).filter((id) => !String(id).includes("caption") && !String(id).includes("close")));
-  expect(order).toEqual(["nav-runs", "nav-designer", "nav-schedules", "nav-assistant", "nav-settings"]);
+  expect(order).toEqual(["nav-workflows", "nav-library", "nav-assistant", "nav-settings"]);
 
   // The caption is tight under its glyph — the base spacing used to win over the compact one beside it.
-  const gi = (await tid(page, "nav-runs").locator("svg").first().boundingBox())!;
-  const gc = (await tid(page, "nav-runs-caption").boundingBox())!;
+  const gi = (await tid(page, "nav-workflows").locator("svg").first().boundingBox())!;
+  const gc = (await tid(page, "nav-workflows-caption").boundingBox())!;
   expect(Math.round(gc.y - (gi.y + gi.height)), "caption close to the icon").toBeLessThanOrEqual(4);
 });
 
@@ -537,7 +541,7 @@ test("E15.79-1 every card has its inside margin, and no rail caption is clipped 
     for (const path of ["/#/runs", "/#/runs/1/full", "/#/settings", "/#/schedules"]) {
       await page.goto(srv.url + path);
       await expect(tid(page, "sidenav")).toBeVisible();
-      // The Runs page opens on its Collections tab, whose card is the collection editor (15.126) — opened here so the
+      // The Runs page's card is the input data set editor on its Input data tab (15.126) — opened here so the
       // assertion is about a card that page actually draws.
       if (path === "/#/runs") await openInputSetPanel(page);
       const pads = await page.locator("[class*='bg-card']").evaluateAll((els) =>
@@ -548,7 +552,7 @@ test("E15.79-1 every card has its inside margin, and no rail caption is clipped 
 
     // The rail: the caption is inside the item's box, and the item is taller than shadcn's 36 px button.
     await page.goto(srv.url + "/#/runs");
-    for (const id of ["nav-runs", "nav-assistant", "nav-settings"]) {
+    for (const id of ["nav-workflows", "nav-assistant", "nav-settings"]) {
       const item = tid(page, id);
       const cap = tid(page, `${id}-caption`);
       const ib = (await item.boundingBox())!;
@@ -570,7 +574,7 @@ test("E15.80-1 the rail's rules are dividers: clear on both sides, inset, and on
     await page.goto(srv.url + "/#/runs");
     await expect(tid(page, "sidenav")).toBeVisible();
     const rail = (await tid(page, "sidenav").boundingBox())!;
-    for (const [rule, above, below] of [["rail-rule-top", "brand", "nav-runs"], ["rail-rule-settings", "nav-assistant", "nav-settings"]] as const) {
+    for (const [rule, above, below] of [["rail-rule-top", "brand", "nav-workflows"], ["rail-rule-settings", "nav-assistant", "nav-settings"]] as const) {
       const r = (await tid(page, rule).boundingBox())!;
       const a = (await tid(page, above).boundingBox())!;
       const b = (await tid(page, below).boundingBox())!;

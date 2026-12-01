@@ -1,0 +1,43 @@
+# Look for tickets waiting for review and start a review for each one, once.
+#
+# Give it a schedule (Workflows › Schedules, for example every ten minutes on working days:
+# `*/10 8-19 * * 1-5`). Each run asks Jira for the tickets in the review status and starts `review-pr` for
+# the ones it has not started yet — whoever moved them there, an agent or a person. It keeps only its last
+# five runs, so looking every ten minutes does not fill the list.
+name: review-board
+description: Start a review for every ticket that is waiting for one.
+agent: claude-code
+takeaway: false
+keep-runs: 5
+inputs:
+  project: ""
+  review-status: Dev Review
+input-fields:
+  - { path: project, label: Jira project key, type: text, required: true }
+  - { path: review-status, label: Jira status that means "ready for review", type: text }
+
+nodes:
+  - id: find
+    type: agent
+    mcp: [atlassian]
+    model: haiku
+    prompt: |
+      Read only. In the Jira project {{inputs.project}}, list the tickets whose status is
+      "{{inputs.review-status}}". For each, find the pull request link in its comments or description
+      and the name of that pull request's branch. Leave out a ticket that has no pull request link.
+      `deploy` is true for a ticket labelled `auto-deploy`.
+    output-schema:
+      tickets: [{ key: string, pr: string, branch: string, deploy: boolean }]
+
+  - id: start
+    type: for-each
+    over: "{{nodes.find.output.tickets}}"
+    node:
+      type: workflow
+      workflow: review-pr
+      detach: true
+      key: "review-{{item.pr}}"
+      inputs: { ticket: "{{item.key}}", pr: "{{item.pr}}", branch: "{{item.branch}}", deploy: "{{item.deploy}}" }
+
+edges:
+  - find -> start

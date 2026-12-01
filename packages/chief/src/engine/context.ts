@@ -12,6 +12,8 @@ export interface Ctx {
   runId: number;
   def: Workflow;
   baseDir: string;
+  /** Where the MCP servers of the run's steps were read: the repository itself when the run works in a copy of it (17.4). */
+  mcpDir?: string;
   /** Bumped on every node status change; a pass with no changes means the run is blocked or done. */
   changes: number;
   /** Set for the first pass after `resume` of a failed run: failed nodes get a new attempt. */

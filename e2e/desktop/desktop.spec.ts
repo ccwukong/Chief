@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { join } from "node:path";
-import { CLI, FAKE_CLAUDE, fake } from "../helpers";
+import { CLI, FAKE_CLAUDE, fake, openInputSetPanel } from "../helpers";
 import { expect, test, APP_DIR, ELECTRON_BIN, ROOT_DIR, VERSION } from "./helpers";
 /**
  * The macOS desktop app (dev plan §3 "Desktop application", Phase 10): an Electron window over the
@@ -72,6 +72,7 @@ test("E10.2-1 one sidecar per app, on a port from its own stdout, over SSE", asy
   expect(d.logPath).toBe(join(desktop.root, "logs", "chief.log"));
   // A run started in the window: running, then completed, without a reload (server-sent events).
   await d.page.goto(d.url + "/#/runs");
+  await openInputSetPanel(d.page);
   await d.page.getByTestId("input-set-workflow").selectOption("one");
   await d.page.evaluate(() => { (window as any).__notReloaded = true; });
   await d.page.getByTestId("input-set-start").click();
@@ -182,7 +183,8 @@ test("E10.4-1 links go to the default browser, and the window cannot be navigate
   await d.page.getByTestId("side-effects").getByRole("link", { name: "link" }).click();
   await expect.poll(opened).toEqual(["https://example.test/d1"]);
   const node = (await d.page.locator('[data-testid^="node-run-"][data-node-id="a"]').getAttribute("data-testid"))!.replace("node-run-", "");
-  await d.page.getByTestId(`node-io-${node}`).click();
+  // A finished run opens with its last step's details shown (16.2); the row is opened only if it is not.
+  if ((await d.page.getByTestId(`node-run-${node}`).getAttribute("aria-expanded")) !== "true") await d.page.getByTestId(`node-io-${node}`).click();
   await d.page.getByTestId("node-reply").getByRole("link", { name: "the docs" }).click();
   await expect.poll(opened).toEqual(["https://example.test/d1", "https://example.test/docs"]);
   expect(d.app.windows().length).toBe(1);

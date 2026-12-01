@@ -44,7 +44,7 @@ export function secretPaths(): string[] {
   const h = home();
   return [
     ".ssh", ".aws", ".gnupg", ".netrc", ".npmrc", ".docker", ".kube", ".config/gh", ".config/gcloud",
-    ".claude", ".claude.json", ".codex", ".cursor", ".gemini", ".config/opencode", ".local/share/opencode",
+    ".claude", ".claude.json", ".codex", ".cursor", ".grok", ".gemini", ".config/opencode", ".local/share/opencode",
     "Library/Keychains", "Library/Cookies", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox", "Library/Safari",
   ].map((p) => join(h, p)).concat(real(chiefHome()));
 }

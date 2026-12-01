@@ -8,6 +8,75 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-01
+
+### Added
+
+- **Patterns across runs.** The Library now opens with *Across your runs*: ideas that came up in more
+  than one run, changes those runs suggest to a workflow, and workflows worth making, each linked to
+  the runs it rests on.
+- **Wait for something outside Chief.** A new *Wait* step holds a run until something has happened
+  elsewhere — a reply on a page or a ticket, a status that changed, a pull request that got its
+  approvals — by running one check on a timer. Between checks the run is parked and costs nothing, and
+  it is not shown as waiting for you. After the deadline you set, Chief asks whether to keep waiting,
+  go on or stop.
+- **Workflows inside workflows.** A new *Workflow* step runs another workflow as a run of its own, so a
+  long process can be a few small workflows, and *For each* can give every item several steps, a loop
+  and gates of its own. A step can also start a workflow without waiting for it, once per piece of
+  work — which is how a scheduled workflow picks up new work.
+- **Optional steps.** Any step can have *Only run when*: it is skipped unless a value is true.
+- **A run's own copy of a repository.** A workflow that changes code names its repository, and every
+  run works in its own git worktree on its own branch, so several can run at once.
+- **Runs at once.** Chief drives four runs at a time by default (Settings); more wait their turn.
+- **You hear when a run is over.** A notification when a run fails, and when a long one completes.
+- **Start Chief at Login** in the Mac app's menu.
+- **Four example workflows** for one long process: a feature's requirements reviewed with their
+  author and planned in Jira with the team (`feature-to-jira`), then a ticket built, reviewed, merged
+  and closed.
+
+- **Results you can read.** A step's output opens as something to read — text as text, a list of
+  like things as a table, links as links — instead of a tree of JSON, with the JSON still one click
+  away. A finished run opens on its **Result**, and on its last step rather than its first. At an
+  approve gate you read what you are approving; editing it is a button. You can find text in a result
+  and download it as Markdown.
+- **Loops.** A new *Loop* step repeats a few steps until the result is good: a draft you send back
+  until you approve it, a fix a reviewing agent sends back until it has nothing left to say. At a gate
+  inside a loop there is a third answer, **Ask for changes** — what you write goes to the next round,
+  and the agent that revises keeps its conversation. After five rounds (you choose the number) Chief
+  asks whether to continue, accept what is there, or stop. See "Loops" in the workflow guide.
+- **Takeaways and the Library.** When a run completes, Chief reads its record and writes the few
+  things worth keeping: the outcome, up to five points with a link to the step each came from, what
+  you decided, what to remember. There is a box for your own note. The new **Library** page collects
+  them, and keeps them if you delete the run. For a loop it also lists feedback you gave more than
+  once, with a button that adds it to that step's prompt. Switch it off in Settings, or with
+  `takeaway: false` in a workflow. The run's own record is never changed by it.
+
+### Changed
+
+- **The Runs tab opens on the runs**, not on the input data.
+- **Import lists the templates.** The Import dialog shows every template in the templates repository,
+  by category, to pick from, in place of a box to type a folder into.
+- Dialogs close with a cross; the Design, Runs and Schedules tabs are in the top bar.
+- **A takeaway teaches.** It now leads with what to take from the run — the idea behind a finding, why
+  it holds, where the run showed it and when you will need it again — and one or two questions to
+  check yourself, before what happened. A run that has no takeaway shows a card that says what you
+  would get, with **Write the takeaway**.
+- **Workflows is one page.** Designer is now **Workflows**, and Runs and Schedules are tabs of it,
+  beside **Design**. Every address is the one it was.
+
+- **Map is now For each.** The step that runs once per item of a list is called *For each* and written
+  `type: for-each`. A workflow that says `map` still runs and is saved back with the new word.
+- **Runs comes first on the Runs page.** The two tabs read *Runs · Input data*. The page still opens on
+  your input data, and in that table **Start** now sits level with the bin beside it.
+- **Cursor is now Grok Build.** The agent is called **Grok Build** everywhere in the app, it is written
+  `agent: grok-build` in a workflow, and Chief starts xAI's `grok` program for it instead of
+  `cursor-agent`. Its MCP servers are read from `~/.grok/config.toml` (and `.grok/config.toml` in the
+  workflow's folder), and sign-in is `grok login`. **If you used Cursor:** install and sign in to `grok`,
+  and change `agent: cursor` to `agent: grok-build` — a workflow that still says `cursor` does not run
+  and says so. A path you had set for `cursor-agent` is forgotten, and a default agent of Cursor becomes
+  Grok Build. Settings no longer offers *Log in* beside this agent's MCP servers: `grok` has no command
+  for it. The adapter is written from xAI's documentation and has not been run against the real CLI.
+
 ## [0.5.0] — 2026-11-29
 
 ### Changed

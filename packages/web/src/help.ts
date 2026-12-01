@@ -43,7 +43,8 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
       "Agent — runs a prompt on the agent CLI and returns JSON.",
       "Script — runs a program you wrote, always sandboxed.",
       "Gate — stops and asks you a question, and waits.",
-      "Map — runs one step once for each item of a list.",
+      "For each — runs one step once for each item of a list.",
+      "Loop — repeats a few steps until the result is good.",
     ].join("\n"),
     example: "filter-owned.py, as a script that keeps the issues you own;\na gate between \"collect\" and \"publish\" to approve the list",
   },
@@ -54,7 +55,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   prompt: {
     text: [
       "What the agent should do, in plain language.",
-      "Insert values with {{…}}: run inputs, earlier results, or {{item}} in a map.",
+      "Insert values with {{…}}: run inputs, earlier results, or {{item}} in a for-each step.",
       "JSON and the list of changes are added for you — no need to ask.",
     ].join("\n"),
     example: "Summarise my Slack for the last {{inputs.lookback-hours}} hours.\nList action items with a title and a priority.\nRead only. Do not post anything.",
@@ -73,7 +74,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   agent: { text: [
       "Use a different agent CLI for this step: another account, or a cheaper model for simple work.",
       "It overrides the workflow's choice. The model list and the MCP servers follow the CLI, because they belong to it.",
-    ].join("\n"), example: "cursor" },
+    ].join("\n"), example: "grok-build" },
   model: { text: "The model this step runs on. The list comes from the agent CLI itself. The first entry lets the CLI use its own default. A cheaper model is a good choice for simple steps.", example: "haiku for a quick summary,\nopus for a careful code review" },
   tools: { text: "Which of the agent's built-in tools (not MCP) this step may use. \"none\": only the MCP servers ticked above. \"read-only\": may also read files in the working directory. \"default\": everything the CLI offers, including running commands and editing files.", example: "none for a Slack summary;\nread-only to let it read a repository" },
   "output-schema": { text: [
@@ -87,7 +88,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   run: { text: "The script file to run, relative to the working directory. Python (.py), shell (.sh) and TypeScript or JavaScript (.ts, .js) are recognised. The script reads its input as JSON from standard input and must print JSON.", example: "scripts/summarise.py" },
   interpreter: { text: "The program that runs the script, when the file extension is not enough to tell.", example: "python3.12" },
   timeout: { text: "How long the step may take before it is stopped and marked failed. A number followed by s, m or h.", example: "90s" },
-  input: { text: "What the script receives on standard input, as JSON. Text values may use {{…}}. Leave empty to send the run inputs (and the current item inside a map).", example: '{"items": "{{nodes.plan.output.items}}"}' },
+  input: { text: "What the script receives on standard input, as JSON. Text values may use {{…}}. Leave empty to send the run inputs (and the current item inside a for-each step).", example: '{"items": "{{nodes.plan.output.items}}"}' },
   "sandbox-network": { text: "Scripts run in a sandbox with no network access. Tick this only for a script that must call a service. You will be asked to approve it before the workflow can run." },
   "sandbox-write": { text: "A sandboxed script may change files only in the working directory and in a temporary folder. List further folders it may write to, one per line. Needs your approval. Credentials, start-up files and anything outside your home folder can never be listed.", example: "~/reports" },
   "sandbox-env": { text: "Scripts do not see your environment variables. List the names of the ones this script needs, separated by commas. Needs your approval.", example: "GITHUB_TOKEN" },
@@ -110,9 +111,39 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   summary: { text: "Context shown above the text box, usually the result of the step before.", example: "{{nodes.act.output}}" },
   options: { text: "Buttons offered with the text box, separated by commas. An option named restart finishes the run and starts a new one that carries your feedback over.", example: "done, restart" },
 
-  // ── map node ─────────────────────────────────────────────────────────────
+  // ── loop ─────────────────────────────────────────────────────────────────
+  until: { text: [
+      "The value that says the loop is done. It is read at the end of every round: true ends the loop, anything else starts the next round.",
+      "It is one value, not a formula: an approve gate's `approved`, or a field a reviewing agent returns.",
+    ].join("\n"), example: "{{round.verdict.output.approved}}\n\nor, judged by an agent:\n{{round.review.output.approved}}" },
+  "max-rounds": { text: "How many rounds may run before Chief stops and asks you: continue, accept the last round as it is, or stop the run. It never fails the run by itself.", example: "5" },
+  session: { text: "Whether this step picks up its own conversation from the round before. Continue suits whoever revises: it remembers what it wrote and is told only what changed. Start clean suits a reviewer that should judge each round without its earlier opinion." },
+
+  // ── wait ─────────────────────────────────────────────────────────────────
+  every: { text: "How long Chief waits between two checks. Between checks the run holds nothing and costs nothing. A check by an agent spends tokens each time, so a longer gap is cheaper.", example: "15m\n\nor 30s, 2h, 1d" },
+  deadline: { text: "How long the step waits in all. After that Chief stops checking and asks you: keep waiting as long again, go on without it, or stop the run.", example: "3d" },
+  "wait-until": { text: [
+      "The value that says what you are waiting for has happened. It is read after every check: true lets the run go on, anything else means check again later.",
+      "It is one value from the check's result, not a formula.",
+    ].join("\n"), example: "{{check.output.done}}" },
+  check: { text: "The one step that looks. An agent can read a ticket, a page or a channel through an MCP server and answer in a small result; a script can look at a file or call a program. It starts clean every time, so it sees things as they are now." },
+
+  // ── workflow (a step that runs another workflow) ─────────────────────────
+  "call-workflow": { text: "The workflow this step runs. It becomes a run of its own, with its own page, gates and record; this step's result is that run's result, read as {{nodes.<this step>.output.result}} (its last step) or {{nodes.<this step>.output.nodes.<step>}}." },
+  "call-inputs": { text: "The inputs the other workflow is started with, as JSON. Values may be placeholders.", example: '{ "ticket": "{{item.key}}", "spec": "{{nodes.plan.output.text}}" }' },
+  detach: { text: "Ticked: the other workflow is started and this step is done at once; this run does not wait for it or read its result. Chief starts it when it has room (Settings › Runs at once)." },
+  "call-key": { text: "A name for the piece of work this run does. A run already started under the same name is not started again, so a workflow that looks for work every few minutes starts each piece once.", example: "review-{{item.key}}" },
+  when: { text: [
+      "Makes the step optional: it runs only when this one value is true, and is skipped otherwise.",
+      "A skipped step counts as done, so the steps after it go on. Its result is { skipped: true }.",
+    ].join("\n"), example: "{{inputs.deploy}}\n\nor a field an earlier step returned:\n{{nodes.plan.output.needs-deploy}}" },
+  "wf-repo": { text: "A git repository this workflow changes. Every run then works in its own copy of it (a git worktree) on its own branch, so two runs never write over each other. The copy is removed when the run completes; the branch and its commits stay in the repository.", example: "~/code/my-service" },
+  "wf-repo-branch": { text: "The branch a run works on. It may use the run's inputs. A branch that exists is used as it is (also one that exists only on origin); otherwise it is made. Empty: chief/run-<number>.", example: "feature/{{inputs.ticket}}" },
+  "setting-max-runs": { text: "How many runs Chief drives at the same time. A run started beyond that waits, marked queued, and starts when another ends. Runs waiting for you or for a check do not count. 0 means no limit." },
+
+  // ── for-each ─────────────────────────────────────────────────────────────
   over: { text: "The list to go through. The inner step runs once for each element and refers to it as {{item}}.", example: "{{nodes.choose.output.selected}}" },
-  mode: { text: "Run the elements one after another (sequential) or several at once (parallel). It can also be taken from a select gate's answer.", example: "{{nodes.choose.output.mode}}" },
+  mode: { text: "Run the items one after another (sequential) or several at once (parallel). It can also be taken from a select gate's answer.", example: "{{nodes.choose.output.mode}}" },
   "max-parallel": { text: "In parallel mode, how many elements run at the same time. A low number keeps cost and rate limits under control.", example: "3" },
   "on-error": { text: "What happens when one element fails. fail: stop and fail the run. continue: finish the others and record the failure in the result." },
   "inner-type": { text: "What runs for each element: an agent with a prompt, or a script." },
@@ -132,7 +163,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   // repeating the first CLI's program in all of them (task 15.12).
   "setting-path-claude-code": { text: "Where the Claude Code program is installed. Leave it empty when `claude` can be started by name from a terminal.", example: "/opt/homebrew/bin/claude" },
   "setting-path-codex": { text: "Where the Codex program is installed. Leave it empty when `codex` can be started by name from a terminal.", example: "/opt/homebrew/bin/codex" },
-  "setting-path-cursor": { text: "Where the Cursor agent program is installed: its command is `cursor-agent`, not `cursor`. Leave it empty when `cursor-agent` can be started by name from a terminal.", example: "~/.local/bin/cursor-agent" },
+  "setting-path-grok-build": { text: "Where the Grok Build program is installed: its command is `grok`. Leave it empty when `grok` can be started by name from a terminal.", example: "~/.grok/bin/grok" },
   "setting-path-antigravity": { text: "Where the Antigravity program is installed: its command is `agy`. Leave it empty when `agy` can be started by name from a terminal.", example: "/opt/homebrew/bin/agy" },
   "setting-path-opencode": { text: "Where the OpenCode program is installed. Leave it empty when `opencode` can be started by name from a terminal.", example: "/opt/homebrew/bin/opencode" },
   "setting-path-hermes": { text: "Where the Hermes Agent program is installed. Leave it empty when `hermes` can be started by name from a terminal.", example: "/opt/homebrew/bin/hermes" },

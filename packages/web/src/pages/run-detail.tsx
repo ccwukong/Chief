@@ -8,8 +8,11 @@ import { JsonCode } from "../json-editor";
 import { Replay } from "./replay";
 import { ModelSelect } from "../designer/panel";
 import { RunDiagram } from "../run-diagram";
+import { previewText } from "../reading";
 import { describeInputsOf, getPath, mergeInputs } from "../run-inputs";
 import { usePolling, useReveal } from "../polling";
+import { TakeawayCard, type Takeaway } from "../takeaway";
+import { hashQuery } from "../ui";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
 import { Card } from "../components/ui/card";
@@ -105,7 +108,11 @@ async function streamEvents(runId: number, after: number, onEvent: (e: any) => v
 export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }) {
   const [d, setD] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  /**
+   * Which row's details are open: an attempt id, `null` for none, and `undefined` until the person has chosen — which
+   * is when the page decides for them (`openId` below, task 16.2).
+   */
+  const [open, setOpen] = useState<number | null | undefined>(undefined);
   const [defaultAdapter, setDefaultAdapter] = useState("claude-code");
   const [openPending, setOpenPending] = useState<string | null>(null);
   /** Scrolls a row into view after it renders (see polling.ts). */
@@ -131,6 +138,31 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   const lastEvent = useRef(0);
 
   const load = useCallback(() => get(`/api/runs/${id}`).then(setD).catch((e) => setError(e.message)), [id]);
+
+  /**
+   * The run's takeaway (16.10): what is worth keeping from it, above the result. It is written by the server a moment
+   * after the run completes, so the page asks until it is there — closely while it is being written, and not at all
+   * once it is ready or when takeaways are off for this run.
+   */
+  const [kept, setKept] = useState<{ takeaway: Takeaway | null; on: boolean } | null>(null);
+  const loadKept = useCallback(() => { get(`/api/runs/${id}/takeaway`).then(setKept).catch(() => {}); }, [id]);
+  const runStatus: string | undefined = d?.run?.status;
+  useEffect(() => { if (runStatus === "completed") loadKept(); }, [runStatus, loadKept]);
+  // "Just finished" is what makes waiting worth it: a run from last week that has none is not about to get one.
+  const finishedAt: string | undefined = d?.run?.finished_at;
+  const justFinished = !!finishedAt && Date.now() - new Date(finishedAt).getTime() < 120_000;
+  const expecting = !!kept?.on && !kept.takeaway && justFinished;
+  usePolling(loadKept, runStatus === "completed" && (kept?.takeaway?.status === "pending" || expecting) ? 1500 : null, [loadKept]);
+  /** `#/runs/7/full?step=draft`: a takeaway's "from draft" opens that step. Done once, when the run has loaded. */
+  const wantStep = useRef<string | null>(hashQuery().get("step"));
+  const openStepRef = useRef<((nodeId: string) => void) | null>(null);
+  const loaded = !!d;
+  useEffect(() => {
+    if (!loaded || !wantStep.current) return;
+    const step = wantStep.current;
+    wantStep.current = null;
+    openStepRef.current?.(step);
+  }, [loaded]);
 
   // Live updates: every event from the stream triggers a refetch of the run.
   useEffect(() => {
@@ -208,9 +240,30 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   const gatesOf = (nodeRunId: number) => waiting.filter((g: any) => g.node_run_id === nodeRunId);
   const loose = waiting.filter((g: any) => g.node_run_id == null || !stepIds.has(g.node_run_id));
   const inSteps = waiting.filter((g: any) => !loose.includes(g));
+  // Two kinds of waiting that are not a question to the person (Phase 17): a wait step between two checks, and a step
+  // that is a run of its own and is waiting there. The page says which, so "waiting" never reads as "your move" when it is not.
+  const forYou = inSteps.filter((g: any) => g.reason !== "wait");
+  const onClock = inSteps.filter((g: any) => g.reason === "wait");
+  const onRuns = d.node_runs.filter((n: any) => n.node_type === "workflow" && n.status === "waiting_gate" && n.state?.run_id != null);
   const answered = () => { load(); setStreamKey((k) => k + 1); };
   const children = (parentId: number) => d.node_runs.filter((n: any) => n.parent_node_run_id === parentId);
   const roots = d.node_runs.filter((n: any) => n.parent_node_run_id == null);
+  /**
+   * The top-level step an attempt belongs to. A for-each's items and a loop's rounds are attempts *under* a step, and a
+   * question asked by one of them is a question in that step's tab: without this a gate inside a loop marked no tab as
+   * asking, and "Go to it" selected a tab that does not exist (16.8).
+   */
+  const byId = new Map<number, any>(d.node_runs.map((n: any) => [n.id, n]));
+  const rootOf = (nodeRunId: number | null | undefined): any => {
+    let n = nodeRunId == null ? undefined : byId.get(nodeRunId);
+    while (n?.parent_node_run_id != null && byId.has(n.parent_node_run_id)) n = byId.get(n.parent_node_run_id);
+    return n;
+  };
+  const asks = (root: any) => waiting.some((g: any) => rootOf(g.node_run_id)?.id === root.id);
+  /** A round of a loop is named by its round, not by an index in brackets: `draft · round 2`, where an item reads `act[1]`. */
+  const inLoop = (n: any) => n.parent_node_run_id != null && byId.get(n.parent_node_run_id)?.node_type === "loop";
+  const inWait = (n: any) => n.parent_node_run_id != null && byId.get(n.parent_node_run_id)?.node_type === "wait";
+  const place = (n: any) => (n.item_index == null ? "" : inLoop(n) ? ` · round ${n.item_index + 1}` : inWait(n) ? ` · check ${n.item_index + 1}` : `[${n.item_index}]`);
 
   /** Top-level steps of the run's workflow that have no attempt yet. */
   const notStarted = (run.definition?.nodes ?? []).filter((d: any) => !roots.some((n: any) => n.node_id === d.id));
@@ -218,13 +271,13 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   const currentStep = (nodeId: string) => {
     if (!d.current) return null;
     const c = (d.current.nodes ?? []).find((x: any) => x.id === nodeId);
-    const step = c?.type === "map" ? c.node : c;
+    const step = c?.type === "for-each" ? c.node : c;
     return step?.type === "agent" ? { version: d.current.version, prompt: step.prompt ?? "", model: step.model ?? null } : null;
   };
   /** The step's definition in this run (for a map, its inner agent step). */
   const stepDef = (n: any) => {
     const def = (run.definition?.nodes ?? []).find((x: any) => x.id === n.node_id);
-    return def?.type === "map" ? def.node : def;
+    return def?.type === "for-each" ? def.node : def;
   };
   const stepAdapter = (n: any) => stepDef(n)?.agent ?? run.definition?.agent ?? defaultAdapter;
   /**
@@ -233,7 +286,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
    * designer does not reach it by itself: it is offered here, in one click.
    */
   const outdated: { id: string; patch: { prompt?: string; model?: string | null } }[] = !STOPPED.includes(s) || !d.current ? [] : (run.definition?.nodes ?? []).flatMap((def: any) => {
-    const mine = def.type === "map" ? def.node : def;
+    const mine = def.type === "for-each" ? def.node : def;
     const cur = currentStep(def.id);
     const latest = roots.filter((n: any) => n.node_id === def.id && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
     if (!cur || mine?.type !== "agent" || latest?.status === "completed") return [];
@@ -257,16 +310,42 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   };
   /** Does this run's state offer this action? See `ACTIONS` for the model and the reason for each. */
   const shows = (name: keyof typeof ACTIONS) => (ACTIONS[name] as readonly string[]).includes(s);
-  /** The step a person is most likely to want: the one asking a question, then the one running, then the first. */
-  const needsYou = roots.find((n: any) => waiting.some((g: any) => g.node_run_id === n.id)) ?? roots.find((n: any) => n.status === "running") ?? roots[0];
+  /**
+   * The step a person is most likely to want: the one asking a question, then the one running, then one that failed,
+   * then the **last** one that finished — a finished run is read for what it produced, and that is at its end, not at
+   * its first step (task 16.2; it used to fall back to the first). A failed attempt that was tried again and replaced
+   * is history, not the step that matters, so only a step's latest attempt counts as failed here.
+   */
+  const superseded = (n: any) => roots.some((m: any) => m.node_id === n.node_id && m.phase === n.phase && m.id > n.id);
+  const needsYou = roots.find((n: any) => asks(n))
+    ?? roots.find((n: any) => n.status === "running")
+    ?? roots.findLast((n: any) => n.status === "failed" && !superseded(n))
+    ?? roots.findLast((n: any) => n.status === "completed")
+    ?? roots[roots.length - 1];
   /** The tab in view, falling back to the one that needs attention — never to nothing while there are steps. */
   // "Not started" is a tab of its own and must be openable like any other: the fallback below only applies when the chosen
   // tab no longer names an attempt (a rerun replaced them), and it would otherwise have pulled the view back to the step that
   // is asking every time this one was clicked (found by E15.93-1).
   const shownTab = stepTab === PENDING_TAB ? PENDING_TAB : roots.some((n: any) => String(n.id) === stepTab) ? stepTab : needsYou ? String(needsYou.id) : "";
   /** Waiting questions outside the step in view: they must never be reachable only by guessing which tab they are under. */
-  const waitingElsewhere = roots.filter((n: any) => String(n.id) !== shownTab && waiting.some((g: any) => g.node_run_id === n.id));
+  const waitingElsewhere = roots.filter((n: any) => String(n.id) !== shownTab && asks(n));
   const selectStep = (nodeRunId: number | string) => setStepTab(String(nodeRunId));
+  /**
+   * The row whose details are open. Until the person opens or closes one, it is the step in view **when it has a
+   * result to read**: a finished run used to open with every row closed, so the first thing done on every run page was
+   * a click (task 16.2). A step with nothing to read yet — running, asking, failed — stays a row: its gate form or its
+   * error is already in front of the details. Choosing a tab is a choice, so it shows that step's row as before.
+   */
+  const inView = roots.find((n: any) => String(n.id) === shownTab);
+  const openId: number | null = open !== undefined ? open : inView && inView.output != null ? inView.id : null;
+  /**
+   * What the run produced: the output of the workflow's final steps — the top-level steps nothing follows — as their
+   * latest completed attempt returned it. Only for a completed run: a run that stopped has no result yet.
+   */
+  const results: any[] = s !== "completed" ? [] : (run.definition?.nodes ?? [])
+    .filter((def: any) => !(run.definition?.edges ?? []).some((e: any) => e?.from === def.id))
+    .map((def: any) => roots.findLast((n: any) => n.node_id === def.id && n.phase === "forward" && n.status === "completed" && n.output != null))
+    .filter(Boolean);
 
   /** The inputs the run ran with: its own values over the workflow's defaults. */
   const usedInputs = mergeInputs(run.definition?.inputs, run.inputs);
@@ -275,11 +354,15 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   /** Open a step's row from the diagram: its latest attempt, or its entry under "Not started yet". */
   const openStep = (nodeId: string) => {
     const latest = roots.filter((n: any) => n.node_id === nodeId && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
+    // A step inside a loop or a for-each (a takeaway's "from draft", a gate's own step): its newest attempt, in its step's tab.
+    const inner = latest ? null : (d.node_runs as any[]).filter((n: any) => n.node_id === nodeId && n.parent_node_run_id != null && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
+    if (inner) { const top = rootOf(inner.id); if (top) selectStep(top.id); setOpen(inner.id); reveal(`node-run-${inner.id}`); return; }
     const target = latest ? `node-run-${latest.id}` : `pending-step-${nodeId}`;
     // Into view first: the row only exists inside its own tab, so selecting it is what makes `reveal` find anything.
     if (latest) { selectStep(latest.id); setOpen(latest.id); } else { setStepTab(PENDING_TAB); setOpenPending(nodeId); }
     reveal(target); // scrolls after the row is rendered, instead of racing it with a zero-delay timer
   };
+  openStepRef.current = openStep;
   /** A top-level agent step that has not completed, in a run that is stopped: its model may be changed. */
   /**
    * The steps this run has results for, in the workflow's order: where a partial rerun can start. Starting at the first of
@@ -300,7 +383,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
    */
   const unsetModelSteps = (n: any) => (run.definition?.nodes ?? [])
     .filter((def: any) => {
-      const inner = def.type === "map" ? def.node : def;
+      const inner = def.type === "for-each" ? def.node : def;
       return inner?.type === "agent" && def.id !== n.node_id && !inner.model;
     })
     .map((def: any) => def.id as string)
@@ -311,12 +394,14 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     return (
       <div key={n.id}>
         {/* The whole row opens the node's details. The arrow and the highlight show that, and whether it is open. */}
-        <Button variant="ghost" data-testid={`node-run-${n.id}`} data-node-id={n.node_id} data-status={n.status} data-phase={n.phase} data-item={n.item_index ?? ""} aria-expanded={open === n.id} data-open={open === n.id} title={open === n.id ? "Hide the details" : "Show the full input and output"} className={`flex w-full items-center gap-3 border-l-4 border-t border-t-slate-100 px-3 py-2 text-left text-sm ${open === n.id ? "border-l-primary bg-accent" : "border-l-transparent hover:bg-slate-50"}`} style={{ paddingLeft: 8 + depth * 24 }} onClick={() => setOpen(open === n.id ? null : n.id)}>
-          <span data-testid={`node-arrow-${n.id}`} aria-hidden="true" className={`w-3 shrink-0 text-xs ${open === n.id ? "text-primary" : "text-slate-400"}`}>{open === n.id ? "▾" : "▸"}</span>
+        <Button variant="ghost" data-testid={`node-run-${n.id}`} data-node-id={n.node_id} data-status={n.status} data-phase={n.phase} data-item={n.item_index ?? ""} aria-expanded={openId === n.id} data-open={openId === n.id} title={openId === n.id ? "Hide the details" : "Show the full input and output"} className={`flex w-full items-center gap-3 border-l-4 border-t border-t-slate-100 px-3 py-2 text-left text-sm ${openId === n.id ? "border-l-primary bg-accent" : "border-l-transparent hover:bg-slate-50"}`} style={{ paddingLeft: 8 + depth * 24 }} onClick={() => setOpen(openId === n.id ? null : n.id)}>
+          <span data-testid={`node-arrow-${n.id}`} aria-hidden="true" className={`w-3 shrink-0 text-xs ${openId === n.id ? "text-primary" : "text-slate-400"}`}>{openId === n.id ? "▾" : "▸"}</span>
           {/* The row is five columns wide; on a phone it kept the window at 432 px, so the name gives way first and the
               three secondary ones go (the arrow, the status and the row itself still say everything a thumb needs). */}
           <span className="w-24 shrink-0 truncate font-medium sm:w-40 md:w-64">
-            {n.node_id}{n.item_index != null ? `[${n.item_index}]` : ""}
+            {n.node_id}{place(n)}
+            {n.state?.skipped && <span className="ml-2 rounded bg-slate-200 px-1.5 text-xs text-slate-700" data-testid={`node-skipped-${n.id}`} title="Its `when` was not true, so it did not run">skipped</span>}
+            {n.node_type === "workflow" && n.state?.run_id != null && <span className="ml-2 text-xs text-primary underline" data-testid={`node-called-run-${n.id}`}>run #{n.state.run_id}</span>}
             {n.phase === "compensate" && <span className="ml-2 rounded bg-orange-100 px-1.5 text-xs text-orange-800">compensate</span>}
             {n.attempt > 1 && <span className="ml-2 text-xs text-slate-500">try {n.attempt}</span>}
           </span>
@@ -325,10 +410,10 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           <span className="mono ml-auto min-w-0 truncate text-xs text-slate-600" data-testid={`node-usage-${n.id}`}>
             {[u ? `${u.input_tokens + u.cache_read_tokens + u.cache_write_tokens} in · ${u.output_tokens} out${SHOW_COST ? ` · ${usd(u.cost_usd)}` : ""}` : "", n.input?.est_tokens ? `prompt ~${n.input.est_tokens} tok` : ""].filter(Boolean).join(" · ")}
           </span>
-          <span className="hidden w-16 shrink-0 text-right text-xs text-primary sm:block">{open === n.id ? "Hide" : "Details"}</span>
+          <span className="hidden w-16 shrink-0 text-right text-xs text-primary sm:block">{openId === n.id ? "Hide" : "Details"}</span>
         </Button>
         {/* What went in and what came out, on the node itself. Click the node for the full text. */}
-        {open !== n.id && (n.io?.input != null || n.output != null || n.error) && (
+        {openId !== n.id && (n.io?.input != null || n.output != null || n.error) && (
           <div data-testid={`node-io-${n.id}`} className="grid cursor-pointer grid-cols-1 gap-2 px-3 pb-2 text-xs sm:grid-cols-2" style={{ paddingLeft: 12 + depth * 24 }} onClick={() => setOpen(n.id)} title="Click for the full input and output">
             <div className="min-w-0">
               <div className="text-2xs font-semibold uppercase tracking-wide text-slate-400">{IN_LABEL[n.io?.input_kind] ?? "Input"}</div>
@@ -337,11 +422,12 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             <div className="min-w-0">
               <div className="text-2xs font-semibold uppercase tracking-wide text-slate-400">{n.error ? "Error" : n.node_type === "gate" ? "Answer → output" : "Output"}</div>
               {n.io?.reply && n.io.reply.length > 200 && <div data-testid={`node-reply-note-${n.id}`} className="mb-0.5 text-2xs text-amber-800">This step also wrote {n.io.reply.length} characters of text besides its result (click to read; later steps are given it too).</div>}
-              <Preview testid={`node-out-${n.id}`} error={!!n.error}>{n.error ? preview(n.error) : n.output == null ? (n.status === "waiting_gate" ? "(waiting for your answer)" : "(none yet)") : preview(pretty(n.output))}</Preview>
+              {/* A few readable lines — the first passage, the first facts — not the first 420 characters of JSON (16.2). */}
+              <Preview testid={`node-out-${n.id}`} error={!!n.error} plain>{n.error ? preview(n.error) : n.output == null ? (n.status === "waiting_gate" ? (n.node_type === "wait" || n.node_type === "workflow" ? "(waiting)" : "(waiting for your answer)") : "(none yet)") : previewText(n.output)}</Preview>
             </div>
           </div>
         )}
-        {open !== n.id && changeable(n) && n.status === "failed" && (
+        {openId !== n.id && changeable(n) && n.status === "failed" && (
           <div data-testid={`node-failed-help-${n.id}`} className="px-3 pb-2 text-xs text-red-800" style={{ paddingLeft: 12 + depth * 24 }}>
             {CONTEXT_ERROR.test(n.error ?? "")
               ? "This step ran out of room in the model's context window. "
@@ -356,27 +442,48 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             <GateCard gate={g} onAnswered={answered} onChangeStep={g.reason === "needs_input" && changeable(n) ? () => setOpen(n.id) : undefined} />
           </div>
         ))}
-        {open === n.id && (
+        {openId === n.id && (
           <div data-testid="node-details" data-for={n.node_id} className="border-l-4 border-l-primary bg-accent/40 px-4 py-3 text-xs" style={{ paddingLeft: 16 + depth * 24 }}>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm font-semibold text-primary" data-testid="node-details-title">Details of {n.node_id}{n.item_index != null ? `[${n.item_index}]` : ""} <span className="font-normal text-slate-600">({n.node_type}, {String(n.status).replace("_", " ")})</span></span>
+              <span className="text-sm font-semibold text-primary" data-testid="node-details-title">Details of {n.node_id}{place(n)} <span className="font-normal text-slate-600">({n.node_type}, {String(n.status).replace("_", " ")})</span></span>
               <Button variant="outline" data-testid="node-details-hide"  onClick={() => setOpen(null)}>Hide details</Button>
             </div>
             {n.error && <div className="mb-2 whitespace-pre-wrap text-red-700" data-testid="node-error">{n.error}</div>}
+            {n.node_type === "workflow" && n.state?.run_id != null && (
+              <p className="mb-2 text-sm" data-testid="node-called-run">This step is a run of its own: <a className="text-primary underline" href={`#/runs/${n.state.run_id}`}>open run #{n.state.run_id}</a>. Its gates, steps and record are there.</p>
+            )}
             {changeable(n) && (
               <StepEditor runId={id} nodeId={n.node_id} def={stepDef(n)} adapter={stepAdapter(n)} status={n.status} error={n.error} onSaved={load} current={currentStep(n.node_id)}
                 unsetModelSteps={unsetModelSteps(n)} />
             )}
-            {/* A prompt and what a step wrote are usually markdown: shown formatted, with the raw text one click away. */}
-            <TextSection label={IN_LABEL[n.io?.input_kind] ?? "Input"} text={n.io?.input} testid="node-input" markdown={n.io?.input_kind === "prompt"} empty="(nothing recorded)"
-              appendedAt={n.io?.input_kind === "prompt" ? n.io.appended_at ?? rawPromptBoundary(n.io.input ?? "") : null} />
-            {n.io?.answer && <TextSection label="Your answer" text={n.io.answer} testid="node-answer" />}
+            {/* The result first: it is what the details are opened for. The JSON is one click away in the same block
+                (Parsed, JSON), and a result that is text is shown as the markdown it usually is (task 16.1). */}
+            <TextSection label="Output (the result that is passed on)" text={n.output == null ? null : pretty(n.output)} testid="node-output" markdown={typeof n.output === "string"}
+              download={`run-${id}-${n.node_id}${n.item_index != null ? `-${n.item_index}` : ""}.md`} />
             {n.io?.reply && <TextSection label="Text the step wrote besides its result" text={n.io.reply} testid="node-reply" markdown />}
-            <TextSection label="Output (the result that is passed on)" text={n.output == null ? null : pretty(n.output)} testid="node-output" />
+            {n.io?.answer && <TextSection label="Your answer" text={n.io.answer} testid="node-answer" />}
+            {/* What went in, folded while there is a result to read: a prompt with chief's appended contract is long, and
+                it stood between the heading and the output (task 16.2). Open when the input is all there is. */}
+            <details data-testid="node-input-fold" open={n.output == null ? true : undefined} className="mb-3">
+              <summary data-testid="node-input-toggle" className="cursor-pointer select-none text-xs font-semibold text-slate-600">Input <span className="font-normal text-slate-500">— what this step was given</span></summary>
+              <div className="mt-2">
+                {/* A prompt is usually markdown: shown formatted, with the raw text one click away. */}
+                <TextSection label={IN_LABEL[n.io?.input_kind] ?? "Input"} text={n.io?.input} testid="node-input" markdown={n.io?.input_kind === "prompt"} empty="(nothing recorded)"
+                  appendedAt={n.io?.input_kind === "prompt" ? n.io.appended_at ?? rawPromptBoundary(n.io.input ?? "") : null} />
+              </div>
+            </details>
             {n.session_id && <div className="text-slate-500">session {n.session_id}{u?.model ? ` · ${u.model}` : ""}{u ? ` · ${u.invocations} invocation${u.invocations === 1 ? "" : "s"}` : ""}</div>}
           </div>
         )}
-        {n.phase === "forward" && children(n.id).map((c: any) => row(c, depth + 1))}
+        {n.phase === "forward" && n.node_type !== "loop" && children(n.id).map((c: any) => row(c, depth + 1))}
+        {/* A loop's attempts are its rounds, in order, each with the steps that ran in it: the record of how the result
+            got to where it is, which is what a person looks for when round 3 reads differently from round 1 (16.8). */}
+        {n.phase === "forward" && n.node_type === "loop" && [...new Set<number>(children(n.id).map((c: any) => c.item_index ?? 0))].sort((a, b) => a - b).map((round) => (
+          <div key={round} data-testid={`loop-round-${n.id}-${round + 1}`} className="border-t border-slate-200">
+            <div className="px-3 pt-2 text-2xs font-semibold uppercase tracking-wide text-slate-500" style={{ paddingLeft: 12 + (depth + 1) * 24 }}>Round {round + 1}</div>
+            {children(n.id).filter((c: any) => (c.item_index ?? 0) === round).map((c: any) => row(c, depth + 1))}
+          </div>
+        ))}
       </div>
     );
   };
@@ -387,6 +494,9 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
       <div className="mb-4 mt-2 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold" data-testid="run-title">Run #{run.id} · {run.workflow_name} v{run.workflow_version}</h1>
         <Status value={s} testid="run-status" />
+        {run.queued === 1 && s === "pending" && <span className="text-xs text-slate-600" data-testid="run-queued" title="Other runs are being driven; this one starts when one of them ends (Settings › Runs at once)">queued</span>}
+        {run.caller_run_id != null && <a className="text-xs text-primary underline" data-testid="run-caller" href={`#/runs/${run.caller_run_id}`}>started by run #{run.caller_run_id}</a>}
+        {run.worktree?.branch && <span className="mono text-xs text-slate-600" data-testid="run-branch" title={`This run works in its own copy of ${run.worktree.repo}: ${run.worktree.dir}`}>branch {run.worktree.branch}</span>}
         <span className="mono whitespace-nowrap text-sm text-slate-600" data-testid="run-totals">
           {tokenCount(run.tokens_in)} tokens in · {tokenCount(run.tokens_out)} tokens out{SHOW_COST ? ` · ${usd(run.cost_usd)}` : ""}{SHOW_BUDGETS && d.budget?.["max-usd"] ? ` of ${usd(d.budget["max-usd"])}` : ""}
         </span>
@@ -443,13 +553,57 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         </div>
       )}
       {loose.map((g: any) => <GateCard key={g.id} gate={g} onAnswered={answered} />)}
-      {inSteps.length > 0 && (
+      {forYou.length === 0 && (onClock.length > 0 || onRuns.length > 0) && (
+        <div data-testid="wait-notice" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-slate-300 bg-surface px-3 py-2 text-sm text-slate-700">
+          {onClock.length > 0 && <span>Waiting at <b>{onClock.map((g: any) => g.node_id ?? "?").join(", ")}</b>: Chief checks again by itself. Nothing is needed from you.</span>}
+          {onRuns.length > 0 && <span>Waiting for {onRuns.map((n: any, i: number) => <span key={n.id}>{i ? ", " : ""}<a className="text-primary underline" data-testid={`wait-notice-run-${n.state.run_id}`} href={`#/runs/${n.state.run_id}`}>run #{n.state.run_id}</a></span>)}, which this run started. Open it to see what it is waiting for.</span>}
+          {onClock.length > 0 && <Button variant="outline" size="sm" data-testid="wait-notice-go" onClick={() => { const g = onClock[0]; if (g?.node_run_id != null) selectStep(rootOf(g.node_run_id)?.id ?? g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>}
+        </div>
+      )}
+      {forYou.length > 0 && (
         <div data-testid="gate-notice" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <span>This run is waiting for your answer at {inSteps.length === 1 ? "step" : "steps"} <b>{inSteps.map((g: any) => g.node_id ?? "?").join(", ")}</b>.</span>
+          <span>This run is waiting for your answer at {forYou.length === 1 ? "step" : "steps"} <b>{forYou.map((g: any) => g.node_id ?? "?").join(", ")}</b>.</span>
           {/* The gate's form lives in its own step's tab now, so "go to it" has to bring that step into view and then scroll —
               scrolling alone would find nothing, because the form is not in the DOM until its step is selected (task 15.93). */}
-          <Button variant="outline" data-testid="gate-notice-go" onClick={() => { const g = inSteps[0]; if (g?.node_run_id != null) selectStep(g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>
+          <Button variant="outline" data-testid="gate-notice-go" onClick={() => { const g = forYou[0]; if (g?.node_run_id != null) selectStep(rootOf(g.node_run_id)?.id ?? g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>
         </div>
+      )}
+
+      {/* What to keep from the run, before the run itself: the few lines a person takes away, each leading to the step
+          it came from (16.10). Only a completed run has one. */}
+      {s === "completed" && kept?.takeaway && (
+        <div className="mb-5" data-testid="run-takeaway"><TakeawayCard t={kept.takeaway} onChanged={loadKept} /></div>
+      )}
+      {s === "completed" && kept && !kept.takeaway && !expecting && (
+        // Not a grey line with a small button (it read as an error and nobody found the feature — said 2026-12-01): a
+        // card that says what you get, with the one action as the page's primary button.
+        <Card className="mb-5 border-primary/40" data-testid="run-takeaway-none">
+          <div className="flex flex-wrap items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold text-slate-900">What can you learn from this run?</h2>
+              <p className="mt-1 text-sm text-slate-700">
+                Chief can read the whole record and turn it into a few things worth knowing: the idea behind each finding,
+                why it holds, and when you will need it again — with a question to check it has landed. It is kept in your <a className="text-primary underline" href="#/library">Library</a>.
+              </p>
+              <p className="mt-1 text-xs text-slate-500" data-testid="run-takeaway-why">
+                {kept.on ? "This run has none yet." : "Takeaways are not written automatically for this run (switched off in Settings or in the workflow), so it has none."} One short agent call; the run's record is not changed.
+              </p>
+            </div>
+            <AsyncButton variant="default" data-testid="run-takeaway-write" onClick={() => api("POST", `/api/runs/${id}/takeaway`).then(loadKept).catch((e) => setError(e.message))}>Write the takeaway</AsyncButton>
+          </div>
+        </Card>
+      )}
+
+      {/* The result, before the machinery that produced it: a finished run is opened to read what it made, and that was
+          three clicks down, in the last step's tab (task 16.2). One block per final step, with the same views, Copy,
+          Find and Download as a step's own output. */}
+      {results.length > 0 && (
+        <Card className="mb-5 [&>div:last-child]:mb-0" data-testid="run-result">
+          {results.map((n: any) => (
+            <TextSection key={n.id} label={results.length > 1 ? `Result · ${n.node_id}` : "Result"} text={pretty(n.output)} testid={`run-result-${n.node_id}`} markdown={typeof n.output === "string"}
+              download={results.length > 1 ? `run-${id}-result-${n.node_id}.md` : `run-${id}-result.md`} />
+          ))}
+        </Card>
       )}
 
       {Object.keys(usedInputs).length > 0 && (
@@ -516,7 +670,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               */}
             <TabsList aria-label="Steps" data-testid="node-tabs" className="mx-3 mb-2 flex h-auto flex-wrap justify-start">
               {roots.map((n: any) => {
-                const asking = waiting.some((g: any) => g.node_run_id === n.id);
+                const asking = asks(n);
                 return (
                   <TabsTrigger key={n.id} value={String(n.id)} data-testid={`node-tab-${n.node_id}`} data-node-id={n.node_id} data-status={n.status} data-asking={asking ? "true" : undefined}
                     className="gap-1.5" title={`${n.node_id} · ${n.node_type} · ${String(n.status).replace("_", " ")}`}>
@@ -534,7 +688,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               <TabsContent value={PENDING_TAB} className="mt-0">
                 <div data-testid="not-started" className="border-t border-slate-200 px-3 py-2">
                   {notStarted.map((d: any) => {
-              const agent = (d.type === "map" ? d.node : d)?.type === "agent";
+              const agent = (d.type === "for-each" ? d.node : d)?.type === "agent";
               const editable = agent && STOPPED.includes(s);
               return (
                 <div key={d.id} data-testid={`pending-step-${d.id}`} className="border-b border-slate-100 py-1.5 last:border-b-0">
@@ -546,7 +700,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
                   </Button>
                   {editable && openPending === d.id && (
                     <div className="mt-2 pl-6">
-                      <StepEditor runId={id} nodeId={d.id} def={d.type === "map" ? d.node : d} adapter={(d.type === "map" ? d.node : d)?.agent ?? run.definition?.agent ?? defaultAdapter} status="pending" onSaved={load} current={currentStep(d.id)} />
+                      <StepEditor runId={id} nodeId={d.id} def={d.type === "for-each" ? d.node : d} adapter={(d.type === "for-each" ? d.node : d)?.agent ?? run.definition?.agent ?? defaultAdapter} status="pending" onSaved={load} current={currentStep(d.id)} />
                     </div>
                   )}
                 </div>

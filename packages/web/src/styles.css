@@ -472,6 +472,13 @@ details[open] > summary .caret { transform: rotate(90deg); }
   .md hr { @apply my-3 border-slate-200; }
 }
 
+/*
+ * What Find in a result matched (task 16.4, `useFind` in text-view.tsx). The ranges are registered with the CSS Custom
+ * Highlight API, so this paints them without an element around each match. Amber from the themed ramp: it flips with
+ * the theme like every other amber on the page.
+ */
+::highlight(chief-find) { background-color: var(--color-amber-200); color: inherit; }
+
 /* A panel that slides in from the right edge (the designer's "New workflow"). */
 @keyframes slide-in-right { from { transform: translateX(100%); } to { transform: none; } }
 .slide-in-right { animation: slide-in-right 0.2s ease-out; }
