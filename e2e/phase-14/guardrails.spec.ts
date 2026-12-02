@@ -6,17 +6,13 @@ import { parse } from "yaml";
 import { expect, ROOT_DIR, test } from "../helpers";
 
 /**
- * Task 14.1: the corrections are encoded as rules, not comments.
- *
- * A lint rule that stops matching looks exactly like a clean codebase, so each one is made to fail
- * here on purpose. The sources are linted through ESLint's API with a path inside the repository
- * (`lintText` never writes a file), so this case cannot disturb another worker that is watching the
- * checkout — which is what a probe file did before.
+ * Task 14.1: each lint rule is made to fail on purpose, since a rule that stops matching looks like a clean tree.
+ * `lintText` with an in-repo path writes no file, so parallel workers watching the checkout are not disturbed.
  */
 
 const eslint = new ESLint({ cwd: ROOT_DIR });
 
-/** Lint `source` as if it were the file at `relPath`; returns whether it is an error and the messages. */
+/** Lints `source` as if it were the file at `relPath`. */
 const lintAs = async (relPath: string, source: string) => {
   const results = await eslint.lintText(source, { filePath: join(ROOT_DIR, relPath) });
   const messages = results.flatMap((r) => r.messages);
@@ -47,8 +43,7 @@ test("E14.1-1 the guardrails exist, fire on the mistakes they name, and let the 
   expect(pageIntoEngine.failed, pageIntoEngine.out).toBe(true);
   expect(pageIntoEngine.out).toContain("headless");
 
-  // The page is the renderer; packages/desktop is the main process. Neither may reach into the other,
-  // and the main process may not open the database (the server owns it).
+  // The main process may not open the database either; the server owns it.
   const mainIntoPage = await lintAs("packages/web/src/probe-main.ts", 'import "../../desktop/src/main.ts";\nexport const k = 1;\n');
   expect(mainIntoPage.failed, mainIntoPage.out).toBe(true);
   expect(mainIntoPage.out).toMatch(/never imports Electron|renderer/);
@@ -104,17 +99,14 @@ test("E14.1-1 the guardrails exist, fire on the mistakes they name, and let the 
   const pkg = JSON.parse(readFileSync(join(ROOT_DIR, "package.json"), "utf8"));
   expect(pkg.scripts.lint, "warnings must fail the build").toContain("--max-warnings 0");
   const ci = readFileSync(join(ROOT_DIR, ".github/workflows/ci.yml"), "utf8");
-  // `npm run check` is typecheck + lint (--max-warnings 0) + guardrails, so one step covers the three.
+  // `npm run check` covers typecheck, lint and guardrails.
   for (const step of ["npm ci", "npm run build:web", "npm run check", "npx playwright test"]) expect(ci, step).toContain(step);
-  // The suite runs on macOS, not Linux: the script sandbox has no Linux backend, so the script cases
-  // cannot pass there and a Linux run reports "no script sandbox backend" as 51 unrelated failures
-  // (task 15.19). The platform-independent gate may stay on Linux, and does.
+  // The suite must run on macOS: the script sandbox has no Linux backend (15.19).
   const parsed = parse(ci) as { jobs: Record<string, { "runs-on": string; steps: { run?: string }[] }> };
   const suites = Object.values(parsed.jobs).filter((j) => j.steps.some((s) => String(s.run ?? "").includes("npx playwright test")));
   expect(suites.length, "one job runs the suite").toBe(1);
   expect(suites[0]["runs-on"]).toMatch(/^macos/);
 
-  // The real tree passes the gate it now enforces.
   const whole = spawnSync("npx", ["eslint", "packages", "e2e", "--max-warnings", "0"], { cwd: ROOT_DIR, encoding: "utf8", timeout: 240_000 });
   expect(whole.status, `${whole.stdout}${whole.stderr}`).toBe(0);
 });

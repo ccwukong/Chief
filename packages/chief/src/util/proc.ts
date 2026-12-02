@@ -10,16 +10,8 @@ export interface ProcOptions {
   env?: Record<string, string>;
   stdin?: string;
   timeoutMs?: number;
-  /** Called for every complete stdout line as it arrives. */
   onStdoutLine?: (line: string) => void;
-  /**
-   * Keep stdin open and hand the caller a writer, instead of writing `stdin` once and closing it.
-   *
-   * An MCP login is two-phase: the CLI prints an authorization URL, the person approves it in a browser,
-   * and the redirect comes back on stdin. Nothing can answer that before it is asked, so the pipe has to
-   * outlive the spawn. Everything else here — the process group, the timeout, the kill when chief exits —
-   * applies unchanged.
-   */
+  /** Keep stdin open and hand the caller a writer (MCP login sends the redirect later). */
   stdinOpen?: (write: (text: string) => void) => void;
   /** Called once the process exists, with an identity that survives a chief crash. */
   onSpawn?: (child: ChildIdentity) => void;
@@ -54,12 +46,8 @@ function hookExit() {
 }
 
 /**
- * Spawn a process in its own process group, stream stdout line by line, and enforce
- * timeout / pause / cancel by signalling the whole group.
- *
- * On `node:child_process`: a missing binary arrives as an `error` event rather than a thrown
- * error, `close` (not `exit`) is what says the pipes have been drained, and the input has to be
- * written and ended by hand.
+ * Spawn in its own process group; timeout/pause/cancel signal the whole group. A missing binary arrives as an
+ * `error` event, and `close` (not `exit`) means the pipes are drained.
  */
 export async function runProcess(o: ProcOptions): Promise<ProcResult> {
   hookExit();
@@ -97,8 +85,7 @@ export async function runProcess(o: ProcOptions): Promise<ProcResult> {
       }, 250)
     : undefined;
 
-  // The child may exit before reading its whole input (a `--version` probe, a CLI that ignores
-  // stdin): that is not an error for us.
+  // The child may exit before reading all its input.
   child.stdin?.on("error", () => { /* EPIPE */ });
   if (o.stdinOpen) o.stdinOpen((text) => { try { child.stdin?.write(text); } catch { /* the process is gone */ } });
   else child.stdin?.end(o.stdin ?? "");
@@ -158,11 +145,7 @@ export function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; }
 }
 
-/**
- * Resolve a binary on PATH (or return it unchanged when it is a path that exists).
- * The agent CLIs are found nowhere else, so it has to work for a bare name, a relative path and
- * an absolute one.
- */
+/** Resolve a bare name on PATH; a path that exists is returned unchanged. */
 export function which(bin: string): string | null {
   if (!bin) return null;
   const look = (p: string) => {

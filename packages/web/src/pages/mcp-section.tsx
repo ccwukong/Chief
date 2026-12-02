@@ -1,11 +1,6 @@
 /**
- * Settings › MCP servers: what each agent CLI is connected to, how it is authenticated, and the CLI's own command
- * for adding or removing a server — editable, with its output shown as it arrives.
- *
- * chief holds no MCP configuration of its own (AGENTS.md). Where a CLI has a command, the card puts **that command**
- * in a box with the values to fill in, runs it when asked, and prints what it says: no second form that rebuilds
- * something the person can already read. Where a CLI has no command, the card shows the syntax to paste instead —
- * a form that appears to work and cannot is worse than a snippet.
+ * Settings › MCP servers per agent CLI. chief holds no MCP configuration of its own (AGENTS.md): changes go through
+ * the CLI's own `mcp` command, or a paste-in snippet where the CLI has none.
  */
 import { useEffect, useMemo, useState } from "react";
 import { api, get } from "../api";
@@ -21,13 +16,8 @@ interface Row { name: string; adapter: string; folder: string; source: string; c
 interface Provider { name: string; enabled: boolean; found: boolean }
 const LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
 
-/** Connected or configured is usable; anything else is listed and greyed, with the CLI's own word for it. */
 const usable = (status: unknown) => status === "connected" || status === "configured";
-/**
- * The CLI's own status word, said so a person can act on it. `needs-auth` is about **this connection's**
- * authentication with the service it belongs to — not about signing in to an account, which is what "sign in"
- * would suggest (corrected 2026-11-21).
- */
+// `needs-auth` is this connection's authentication with its service, not an account sign-in.
 const statusText = (s: string) => s === "needs-auth" ? "needs authentication" : s === "failed" ? "could not connect" : s;
 
 function Snippet({ text, testid, onUse, useLabel = "Use this" }: { text: string; testid: string; onUse?: () => void; useLabel?: string }) {
@@ -43,7 +33,6 @@ function Snippet({ text, testid, onUse, useLabel = "Use this" }: { text: string;
   );
 }
 
-/** The output of a command that is running or has finished, printed as it arrives. */
 function Output({ run }: { run: { status: string; lines: string[]; exitCode: number | null } | null }) {
   if (!run) return null;
   const last = run.lines[run.lines.length - 1] ?? "";
@@ -63,14 +52,7 @@ function Output({ run }: { run: { status: string; lines: string[]; exitCode: num
   );
 }
 
-/**
- * The CLI's own command, in a box you can edit, with its output underneath.
- *
- * This replaced a form with Action / Transport / Command / Arguments / Environment / Headers fields. The form
- * rebuilt the exact command the guide below it already printed, which was more to fill in than to type, and it could
- * not show what the CLI said back (reported 2026-11-21: *"the form is so ugly, can you just allow me to run the
- * `claude mcp add …` commands directly … and see the stdio print messages inline?"*).
- */
+/** The CLI's own command, editable, with its output underneath. */
 function CommandBox({ agent, onDone }: { agent: string; onDone: () => Promise<void> | void }) {
   const [text, setText] = useState("");
   const [run, setRun] = useState<{ id: string; status: string; lines: string[]; exitCode: number | null } | null>(null);
@@ -78,7 +60,6 @@ function CommandBox({ agent, onDone }: { agent: string; onDone: () => Promise<vo
   useEffect(() => {
     get(`/api/mcp/command/template?adapter=${encodeURIComponent(agent)}`).then((r) => setText((cur) => cur || String(r.template))).catch(() => {});
   }, [agent]);
-  // Poll only while it runs; a finished command stops asking by itself and the list is read again.
   usePolling(() => {
     if (!run || run.status !== "running") return;
     get(`/api/mcp/command/${run.id}`).then(async (r) => {
@@ -118,11 +99,8 @@ function CommandBox({ agent, onDone }: { agent: string; onDone: () => Promise<vo
 }
 
 /**
- * Authenticate one MCP connection, through the CLI's own login command.
- *
- * An OAuth consent takes as long as the person takes, so this is not one request: chief starts the CLI, the CLI
- * prints an authorization URL, the page shows it, and the URL the browser lands on is posted back. Credentials are
- * the CLI's — the redirect goes through this page to the waiting CLI and is not stored.
+ * Authenticates one MCP connection via the CLI's login command: the CLI prints an auth URL, and the URL the browser
+ * lands on is posted back to the waiting CLI. The redirect is not stored.
  */
 function McpAuth({ agent, name, action, onDone }: { agent: string; name: string; action: "login" | "logout"; onDone: () => Promise<void> | void }) {
   const [flow, setFlow] = useState<{ id: string; status: string; url: string | null; mode: string; error: string | null; command?: string } | null>(null);
@@ -130,7 +108,6 @@ function McpAuth({ agent, name, action, onDone }: { agent: string; name: string;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Poll only while a flow is unfinished: a finished sign-in stops asking by itself.
   usePolling(() => {
     if (!flow || flow.status === "done" || flow.status === "failed" || flow.status === "cancelled") return;
     get(`/api/mcp/auth/${flow.id}`).then((f) => { setFlow(f); if (f.status === "done") void onDone(); }).catch((e) => setError(e.message));
@@ -213,7 +190,6 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
     <Card asChild className="mt-5 mb-5"><section data-testid="settings-mcp">
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">MCP servers</h2>
-        {/* Says the one thing a person needs to know before looking for an Add button. */}
         <span className="text-sm text-slate-500">Chief reads these; adding one runs the CLI's own command</span>
         <AsyncButton data-testid="btn-discover" variant="outline" className="ml-auto" onClick={refresh}>Refresh MCP servers</AsyncButton>
       </div>
@@ -237,8 +213,7 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
           const why = p && !p.found ? "not installed" : p && !p.enabled ? "switched off" : null;
           const guide = MCP_GUIDE[agent];
           const on = list.filter((r) => usable(r.config?.status)).length;
-          // Connectors are the account's, not the CLI's: no command reaches them, so the card says once where they
-          // are authenticated rather than repeating it on every row.
+          // Connectors belong to the account, not the CLI: no command reaches them.
           const connectors = list.filter((r) => r.config?.scope === "connector").length;
           return (
             <div key={agent} data-testid={`settings-mcp-agent-${agent}`} data-count={list.length} data-why={why ?? undefined} data-connectors={connectors}
@@ -274,12 +249,10 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
                       <li key={r.name} data-testid={`settings-mcp-server-${agent}-${r.name}`} data-status={status} className="flex flex-wrap items-baseline gap-x-2 text-sm">
                         <span aria-hidden="true" className={`inline-block h-2 w-2 shrink-0 rounded-full ${usable(status) ? "bg-green-600" : "bg-slate-400"}`} />
                         <span className="font-medium text-slate-800">{r.name}</span>
-                        {/* The target is what the server runs or where it points. Never the headers or env values:
-                            a token shown in a settings page is a token in a screenshot. */}
+                        {/* Never show headers or env values: they may hold tokens. */}
                         {target && <span className="mono truncate text-slate-500" title={target}>{target}</span>}
                         <span className="ml-auto shrink-0 text-slate-500">{statusText(status)}</span>
                         {r.config?.scope === "connector"
-                          // Account-level: not in the CLI's list, so no command reaches it. The card says where to go.
                           ? null
                           : status === "connected"
                             ? (logoutable.includes(agent) ? <McpAuth agent={agent} name={r.name} action="logout" onDone={load} /> : null)
@@ -292,7 +265,6 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
                 </ul>
               )}
 
-              {/* The command itself, editable and runnable — not a form that rebuilds it. */}
               {writable.includes(agent) && <CommandBox agent={agent} onDone={load} />}
               {guide && (
                 <details data-testid={`settings-mcp-how-${agent}`} className="mt-2">

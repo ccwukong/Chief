@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, fake, FAKE_HERMES, test, type Chief } from "../helpers";
 
-/** The Hermes adapter, pointed at its fake CLI. */
 const HERMES = { CHIEF_HERMES_BIN: FAKE_HERMES };
 const show = (chief: Chief, id = 1) => chief.run(["runs", "show", String(id), "--json"]).json();
 const values = (argv: string[], flag: string) => argv.flatMap((a, i) => (a === flag ? [argv[i + 1]] : []));
@@ -62,8 +61,6 @@ nodes:
   expect(call.prompt).toContain("You may use only these MCP servers: linear.");
   expect(call.prompt).toContain("Do not call tools of any other MCP server.");
 
-  // Everything was recorded: the command line without a second copy of the prompt, the prompt, both
-  // text deltas, the tool call and its result, the whole reply from `result.text`, and stderr.
   const msgs = chief.run(["runs", "replay", "1", "--json"]).json();
   const kinds = msgs.map((m: any) => m.kind);
   const command = msgs.find((m: any) => m.kind === "command");
@@ -116,7 +113,6 @@ test("E15.35-4 exit 130 is interruptible and resumable: chief continues the same
   const r = chief.run(["run", "hm4", "--json"], { env: HERMES });
   expect(r.code, r.stdout + r.stderr).toBe(0);
   const [first, second] = chief.calls();
-  // The first turn ended with the documented 130; chief continued it rather than failing the step.
   expect(chief.ends().map((e: any) => e.how)).toEqual(["interrupted", "ok"]);
   expect(values(second.argv, "--resume")).toEqual([first.session]);
   expect(second.prompt).toContain("You were interrupted before finishing.");
@@ -134,14 +130,12 @@ test("E15.35-5 exit 75 names the provider rate-limit distinctly, so it is worth 
   expect(node.error).toContain("rate-limited");
   expect(node.error).toContain("exit code 75");
   expect(node.error).toContain("retry this run");
-  // Not the wording of an ordinary failed turn.
   expect(node.error).not.toContain("simulated agent error");
 });
 
 test("E15.35-6 Hermes is told which servers it may use, and no server / an unknown one is handled", ({ chief }) => {
   hermesConfig(chief);
-  // No server: told so. `tools: default` adds no flag, because Hermes has no documented way to
-  // choose its toolsets per run (the adapter's comment and docs/adapters/hermes.md say so).
+  // `tools: default` adds no flag: Hermes has no documented way to choose toolsets per run.
   chief.importWorkflow(`name: hm6\nagent: hermes\nnodes:\n  - { id: a, type: agent, mcp: [], tools: default, prompt: 'T ${fake({ output: { ok: 1 } })}' }\n`);
   expect(chief.run(["run", "hm6", "--json"], { env: HERMES }).code).toBe(0);
   expect(chief.calls()[0].prompt).toContain("Do not call any MCP server tools in this task.");

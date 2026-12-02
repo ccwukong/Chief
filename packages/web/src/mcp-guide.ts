@@ -1,25 +1,13 @@
 /**
- * How to add an MCP server to each agent CLI, as text for the person to run.
- *
- * chief reads the servers from the CLIs and never writes them: it holds no MCP configuration of its own
- * (AGENTS.md), so the CLI's own file stays the single source of truth. This is the part that was missing —
- * the Settings page could list the servers and refresh them, but said nothing about where a new one comes
- * from, so a person was left to find each CLI's syntax themselves.
- *
- * Every command here was read from the CLI's own `--help` on 2026-11-21, not from memory. Where a CLI has
- * no command for adding a server, the entry says so and shows the config it reads instead; the difference
- * matters, because a form in chief that appears to add a server and cannot is worse than a snippet.
+ * How to add an MCP server to each agent CLI, as text for the person to run: chief never writes MCP config (AGENTS.md).
+ * Commands come from each CLI's own `--help`; verify there before changing them.
  */
 export interface McpGuide {
-  /** Where the servers live, in the words of the thing that owns them. */
   where: string;
-  /** Commands to add one, in order; `snippet` is used instead when the CLI has no command. */
+  /** Empty when the CLI has no command; `snippet` is shown instead. */
   add: string[];
-  /** A config block to paste, for the CLI that only reads a file. */
   snippet?: string;
-  /** How to remove one, when the CLI has a command for it. */
   remove?: string;
-  /** One thing that trips people up about this CLI. */
   note?: string;
 }
 

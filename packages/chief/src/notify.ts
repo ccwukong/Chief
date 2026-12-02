@@ -3,24 +3,17 @@ import { appendFileSync } from "node:fs";
 import type { Store } from "./store/store.ts";
 import type { GateRow } from "./store/types.ts";
 
-/**
- * Tell the user a gate is waiting. macOS notification by default.
- * `CHIEF_NOTIFY_LOG=<file>` appends the message to a file instead (used by tests),
- * and the `notify` setting (default true) turns it off.
- */
+/** macOS notification for a waiting gate. `CHIEF_NOTIFY_LOG=<file>` appends to a file instead (tests); `notify` setting turns it off. */
 export function notifyGate(store: Store, gate: GateRow, workflowName: string) {
   if (store.getSetting<boolean>("notify", true) === false) return;
-  // A `wait` step parked until its next check is not waiting for anyone (17.1). Its deadline is.
+  // A parked `wait` step is not waiting for anyone; only its deadline is (17.1).
   if (gate.reason === "wait") return;
   const what = gate.reason === "wait_deadline" ? "waited long enough; what next?" : gate.reason === "budget" ? "budget reached" : gate.reason === "needs_input" ? "agent needs input" : gate.reason === "irreversible" ? "confirm irreversible step" : `${gate.kind} gate`;
   const message = `${workflowName} run ${gate.run_id}: ${what}${gate.node_id ? ` (${gate.node_id})` : ""}`;
   show(message, "Waiting for you", { gate: gate.id, run: gate.run_id });
 }
 
-/**
- * Tell the user a run is over (task 15.7): one that failed, and one that completed after running long enough that
- * nobody is likely to be watching it (`minMs`). A run started by a step of another run says nothing — its caller does.
- */
+/** Notify a failed run, or one that completed after `minMs` (15.7); a run started by another run's step stays silent. */
 export function notifyRunEnded(store: Store, run: { id: number; status: string; error: string | null; started_at: string | null; caller_run_id: number | null; detached: number }, workflowName: string, minMs = 3 * 60_000) {
   if (store.getSetting<boolean>("notify", true) === false) return;
   if (run.caller_run_id && !run.detached) return;

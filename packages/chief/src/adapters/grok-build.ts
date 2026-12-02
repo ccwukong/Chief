@@ -12,32 +12,26 @@ function readToml(path: string): any {
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 /**
- * Grok Build, xAI's agent CLI, in headless mode (`grok -p "<prompt>" --output-format streaming-json`).
- * It took the place of the Cursor adapter (task 15.137): the product Cursor's agent became.
- * Written from the published documentation; NOT verified against a real CLI (see docs/adapters/grok-build.md).
+ * Grok Build headless (`grok -p "<prompt>" --output-format streaming-json`); replaced the Cursor adapter (15.137).
+ * Written from the docs; NOT verified against a real CLI (docs/adapters/grok-build.md).
  */
 export class GrokBuildAdapter implements AgentAdapter {
   readonly name = "grok-build";
   private bin: string;
   constructor(bin: string = "grok") { this.bin = bin; }
 
-  // No `mcpAuth` and no `mcpWrite`: the documentation lists `grok mcp list|add|remove|doctor` and no
-  // sign-in command, and the argument order of `add` is not written down precisely enough to run it for
-  // someone. Settings shows the config file instead, as it does for Codex.
+  // No `mcpAuth`/`mcpWrite`: no documented sign-in command, and `add`'s argument order is not documented precisely.
 
   async info(): Promise<AdapterInfo> {
     const path = existsSync(this.bin) ? this.bin : which(this.bin);
     if (!path) return { name: this.name, found: false, path: null, version: null, ok: false, note: "not installed" };
-    // `grok version` is the documented command; the format of what it prints is not, so take the first word with a digit.
+    // The output format of `grok version` is undocumented: take the first word with a digit.
     const r = await runProcess({ argv: [path, "version"], timeoutMs: 20_000 });
     const version = r.stdout.trim().split(/\s+/).find((w) => /\d/.test(w))?.replace(/^v(?=\d)/, "") ?? null;
     return { name: this.name, found: true, path, version, ok: !!version, note: version ? "adapter not verified against a real Grok Build CLI" : "could not read the version" };
   }
 
-  /**
-   * Grok Build keeps MCP servers in `[mcp_servers.<name>]` tables of `~/.grok/config.toml` (`GROK_HOME`
-   * moves the folder) and of `.grok/config.toml` in the project, which wins for a name both define.
-   */
+  /** `[mcp_servers.<name>]` in `~/.grok/config.toml` (or `$GROK_HOME`) and the project's `.grok/config.toml`, which wins. */
   async discoverMcp(cwd: string = process.cwd()) {
     const home = process.env.GROK_HOME || join(homedir(), ".grok");
     const defs: Record<string, any> = { ...(readToml(join(home, "config.toml"))?.mcp_servers ?? {}), ...(readToml(join(cwd, ".grok", "config.toml"))?.mcp_servers ?? {}) };
@@ -47,13 +41,12 @@ export class GrokBuildAdapter implements AgentAdapter {
     }));
   }
 
-  /** `grok models` lists the account's models; the layout is not documented, so one id per line is read loosely. */
+  /** `grok models` layout is undocumented, so one id per line is read loosely. */
   async listModels(): Promise<{ models: ModelChoice[]; note?: string }> {
     const r = await runProcess({ argv: [this.bin, "models"], timeoutMs: 30_000, env: process.env as Record<string, string> });
     if (r.spawnError || r.code !== 0) return { models: [], note: `\`${this.bin} models\` failed: ${r.spawnError ?? (r.stderr.trim().slice(0, 200) || `exit code ${r.code}`)}` };
     const models: ModelChoice[] = [];
     for (const line of r.stdout.split("\n")) {
-      // A model id, optionally after a bullet, optionally followed by a description.
       const m = line.match(/^\s*(?:[-*•]\s*)?([A-Za-z0-9][A-Za-z0-9._\/-]*)(?:\s+[-–—]?\s*(.*))?$/);
       if (!m || /^(available|models?|tip|usage)$/i.test(m[1])) continue;
       models.push({ value: m[1], label: m[1], description: m[2]?.trim() || undefined });
@@ -62,7 +55,6 @@ export class GrokBuildAdapter implements AgentAdapter {
   }
 
   buildArgs(req: AgentRequest): string[] {
-    // --no-auto-update: a run must not stop to replace the program it is running.
     const args = ["--output-format", "streaming-json", "--no-auto-update", "--cwd", req.cwd];
     if (req.model) args.push("--model", req.model);
     if (req.resumeSessionId) args.push("--resume", req.resumeSessionId);
@@ -71,10 +63,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     return args;
   }
 
-  /**
-   * Grok Build has no per-invocation switch to hide a configured server, so scoping is by instruction:
-   * the node is told which servers it may use. This is weaker than Claude Code, Codex and OpenCode.
-   */
+  /** No per-run switch to hide a server, so scoping is by instruction only. */
   scopeNote(req: AgentRequest): string {
     if (req.resumeSessionId || req.unrestricted) return "";
     const names = req.servers.map((s) => s.config?.cli_name ?? s.name);
@@ -84,7 +73,6 @@ export class GrokBuildAdapter implements AgentAdapter {
   }
 
   async run(req: AgentRequest): Promise<AgentResult> {
-    // The prompt is the value of `-p`. It is one argv entry, never passed through a shell.
     const prompt = req.prompt + this.scopeNote(req);
     const argv = [this.bin, ...this.buildArgs(req), "-p", prompt.startsWith("-") ? " " + prompt : prompt];
     req.onEvent?.({ type: "sent", argv: argv.slice(0, -1), prompt });
@@ -104,8 +92,7 @@ export class GrokBuildAdapter implements AgentAdapter {
         let d: any;
         try { d = JSON.parse(line); } catch { return; }
         if (!d || typeof d !== "object") return;
-        // One type-tagged event per line. The documentation names the types and `sessionId`; the other
-        // field names are read permissively, because they are not written down (docs/adapters/grok-build.md).
+        // Only the event types and `sessionId` are documented; other fields are read permissively.
         const sid = d.sessionId ?? d.session_id;
         if (typeof sid === "string" && sid) sessionId = sid;
         if (typeof d.model === "string") usage.model = d.model;

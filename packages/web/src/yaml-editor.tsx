@@ -1,11 +1,4 @@
-/**
- * A small code editor for YAML (15.135): colours, line numbers, Tab that indents and Enter that keeps the indent (one
- * level more after a `key:` or a `- ` item). Built the way `JsonEditor` is — a real <Textarea> laid over the coloured
- * text — so what is typed, selected, pasted and undone behaves as in any text box, and no editor library is shipped.
- *
- * The colours are the JSON editor's, so the two read as one family and both themes are already covered: keys sky,
- * strings emerald, numbers and `{{templates}}` amber, true/false/null purple, comments slate.
- */
+/** YAML editor (15.135), built like `JsonEditor`: a transparent <Textarea> over the coloured text; colours match it. */
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Textarea } from "./components/ui/textarea";
 
@@ -15,7 +8,7 @@ const BLOCK_START = /:\s*[|>][-+0-9]*\s*(#.*)?$/;
 
 const span = (key: number, kind: string, cls: string, text: string) => <span key={key} data-yaml={kind} className={cls}>{text}</span>;
 
-/** The rest of a line after its key: strings, templates, flow-map keys, numbers, booleans, a trailing comment. */
+/** The rest of a line after its key. */
 function value(text: string, out: ReactNode[], k: { n: number }) {
   let last = 0;
   for (const m of text.matchAll(VALUE)) {
@@ -33,7 +26,7 @@ function value(text: string, out: ReactNode[], k: { n: number }) {
   if (last < text.length) out.push(text.slice(last));
 }
 
-/** YAML with its syntax coloured. The text of a block scalar (`prompt: |`) is prose: only its `{{templates}}` are coloured. */
+/** Block-scalar text (`prompt: |`) is prose: only its `{{templates}}` are coloured. */
 export function YamlColours({ text }: { text: string }) {
   const out: ReactNode[] = [];
   const k = { n: 0 };
@@ -92,8 +85,7 @@ export function YamlEditor({ value: text, onChange, testid, rows = 14, maxRows =
       e.preventDefault();
       const line = text.slice(text.lastIndexOf("\n", a - 1) + 1, a);
       const indent = line.match(/^\s*/)![0];
-      // After `key:` (or `key: |`) the value goes one level in; after a list item, the next item lines up with it.
-      const deeper = /:\s*([|>][-+0-9]*)?\s*$/.test(line) ? "  " : "";
+          const deeper = /:\s*([|>][-+0-9]*)?\s*$/.test(line) ? "  " : "";
       const item = !deeper && /^\s*-\s+\S/.test(line) ? "- " : "";
       const insert = `\n${indent}${deeper}${item}`;
       edit(a, b, insert, a + insert.length);

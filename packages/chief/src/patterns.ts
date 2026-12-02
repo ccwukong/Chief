@@ -9,16 +9,8 @@ import type { Store } from "./store/store.ts";
 import type { PatternsBody, PatternsRow } from "./store/types.ts";
 
 /**
- * What several runs say together (task 16.14).
- *
- * A takeaway is one run read once. Some things only show when runs are laid side by side: the same idea met in three
- * reviews, the same thing left open every week, the same correction given to the same step. Those are what change how
- * a person works — and how their workflows are built: a pattern in what a step gets wrong is a change to that step,
- * and a chore that keeps being left "still open" is a workflow nobody has made yet.
- *
- * So this is one call over the takeaways (never the runs' records: the takeaways are already the small, bounded form),
- * asked for three things, each of which must name the runs it rests on. An item that cites fewer runs than a pattern
- * needs is dropped here, not trusted: one run is an anecdote.
+ * Patterns across runs (16.14): one call over the takeaways (never the records). Each item must cite the runs it rests
+ * on; one citing too few runs is dropped here.
  */
 const MAX = { takeaways: 40, ideas: 5, improve: 4, create: 3 } as const;
 /** How many new takeaways make a reading worth its call when nobody asked for one. */
@@ -91,7 +83,7 @@ export function patternsPrompt(store: Store): string {
 
 const words = (s: unknown, max = 50) => String(s ?? "").replace(/\s+/g, " ").trim().split(" ").slice(0, max).join(" ");
 
-/** The reply, held to the shape, the limits and the evidence: runs that were not given are not evidence. */
+/** Enforce shape and limits; runs that were not given are not evidence. */
 export function shapePatterns(value: any, covers: Set<number>, workflows: Record<string, string[]>): PatternsBody | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const runs = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter((n) => covers.has(n)))];
@@ -108,7 +100,7 @@ export function shapePatterns(value: any, covers: Set<number>, workflows: Record
 
 let running: Promise<PatternsRow> | null = null;
 
-/** Read the takeaways again. One call, no tools, no session; a reading in progress is the one that is returned. */
+/** One call, no tools, no session; a reading already in progress is returned instead of starting another. */
 export function generatePatterns(store: Store): Promise<PatternsRow> {
   if (running) return running;
   const rows = store.readyTakeaways(MAX.takeaways).filter((t) => t.body);

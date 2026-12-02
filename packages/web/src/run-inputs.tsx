@@ -1,14 +1,6 @@
 /**
- * Run inputs, and the form that asks for them (tasks 15.119–15.121).
- *
- * A workflow may **declare** each input it wants — a label, a type, whether a value must be given — in
- * `input-fields`. Where it does not, the input is still asked for: labelled by its path and typed from
- * its default. The server decides that union (`describeInputs` in `packages/chief/src/workflow/inputs.ts`);
- * this file renders it, and mirrors the same rule for the designer's unsaved working copy and the run
- * page, which have a definition in hand rather than a response.
- *
- * What a run is given stays **one JSON object**: a field writes to its dotted path, so depth costs the
- * form nothing and the JSON view is the same value, not a second one.
+ * Run inputs and their form (15.119–15.121). Mirrors the server's `describeInputs`
+ * (packages/chief/src/workflow/inputs.ts); keep the two in step. Inputs are one JSON object, fields write dotted paths.
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { Input } from "./components/ui/input";
@@ -20,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 
 export interface InputRef { path: string; has_default: boolean; default?: unknown }
 
-/** The form language: the ask gate's types plus `number`, and `json` for a value no control expresses. */
+/** The ask gate's types plus `number`, and `json` for a value no control expresses. */
 export type FieldType = "text" | "long-text" | "number" | "choose-one" | "choose-many" | "yes-no" | "json";
 
 export interface InputField extends InputRef {
@@ -35,7 +27,7 @@ export interface InputField extends InputRef {
 export type Obj = Record<string, unknown>;
 export const isObject = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** The defaults with the given values over them: objects merge level by level, anything else is replaced. Same rule as the server. */
+/** Deep-merges objects, replaces anything else. Same rule as the server. */
 export function mergeInputs(defaults: unknown, given: unknown): Obj {
   const out: Obj = isObject(defaults) ? { ...defaults } : {};
   if (!isObject(given)) return out;
@@ -43,7 +35,6 @@ export function mergeInputs(defaults: unknown, given: unknown): Obj {
   return out;
 }
 
-/** The value at a dotted path, and whether it is there at all (an empty text is there). */
 export function getPath(obj: unknown, dotted: string): { found: boolean; value?: unknown } {
   let cur: any = obj;
   for (const seg of dotted.split(".")) {
@@ -55,7 +46,7 @@ export function getPath(obj: unknown, dotted: string): { found: boolean; value?:
 
 export const hasPath = (obj: unknown, dotted: string) => getPath(obj, dotted).found;
 
-/** Set a value at a dotted path, creating the objects on the way. Returns a new object; the input is not changed. */
+/** Immutable. */
 export function setInputPath(obj: unknown, dotted: string, value: unknown): Obj {
   const segs = dotted.split(".").filter(Boolean);
   const root: Obj = isObject(obj) ? { ...obj } : {};
@@ -68,7 +59,7 @@ export function setInputPath(obj: unknown, dotted: string, value: unknown): Obj 
   return root;
 }
 
-/** Remove a value at a dotted path (a pruned empty section is left alone). */
+/** Immutable; an emptied section is left in place. */
 export function deleteInputPath(obj: unknown, dotted: string): Obj {
   const segs = dotted.split(".").filter(Boolean);
   const root: Obj = isObject(obj) ? { ...obj } : {};
@@ -82,7 +73,7 @@ export function deleteInputPath(obj: unknown, dotted: string): Obj {
   return root;
 }
 
-/** The `{{inputs.<path>}}` references in any value (a definition, a node), each once. Client-side mirror of the server's list. */
+/** Client-side mirror of the server's `{{inputs.<path>}}` scan. */
 export function inputRefsOf(value: unknown): string[] {
   const seen = new Set<string>();
   for (const m of JSON.stringify(value ?? "").matchAll(/\{\{\s*inputs\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*\}\}/g)) seen.add(m[1]);
@@ -95,23 +86,17 @@ export function parseInputs(text: string): Obj | null {
 
 export const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 
-/** The type an input is asked with when nobody declared one: the JSON type of its default, `text` when it has none. */
 export function inferFieldType(value: unknown, has: boolean): FieldType {
   if (!has) return "text";
   if (typeof value === "number") return "number";
   if (typeof value === "boolean") return "yes-no";
   if (value && typeof value === "object") return "json";
-  // Prose is not a one-line field (see the server's own rule, 15.119).
+  // Same rule as the server (15.119).
   if (typeof value === "string" && (/[\r\n]/.test(value) || value.length > 80)) return "long-text";
   return "text";
 }
 
-/**
- * The inputs a definition asks for, mirroring `describeInputs` on the server: declared fields in their
- * order, then inputs the prompts use that nobody declared, then declared fields no prompt reads. A
- * declaration wins for label, type and required; the value side (`has_default`, `default`) is the same
- * either way. Used where a definition is in hand — the designer's unsaved copy, and the run page.
- */
+/** Mirror of the server's `describeInputs`, for a definition in hand (the designer's unsaved copy, the run page). */
 export function describeInputsOf(def: any): InputField[] {
   const given = new Map<string, any>();
   for (const f of Array.isArray(def?.["input-fields"]) ? def["input-fields"] : []) given.set(f.path, f);
@@ -131,7 +116,6 @@ export function describeInputsOf(def: any): InputField[] {
   return out;
 }
 
-/** The values to start from: the workflow's own default where it has one, an empty text where it does not. */
 export function templateFromFields(fields: InputField[]): Obj {
   let out: Obj = {};
   for (const f of fields) out = setInputPath(out, f.path, f.has_default ? f.default ?? "" : "");
@@ -142,15 +126,11 @@ export function templateText(fields: InputField[]): string {
   return fields.length ? pretty(templateFromFields(fields)) : "";
 }
 
-/** The fields the template leaves as an empty text that were not filled in: a blank that would start a run about nothing. */
 export function blankInputs(fields: InputField[], given: unknown): string[] {
   return fields.filter((f) => { const r = getPath(given, f.path); return r.found && r.value === ""; }).map((f) => f.path);
 }
 
-/**
- * Fields this input data set has not answered. A workflow default is not an answer: the set is the values for
- * one run, and the default is the sample on the workflow. `0` and `false` count; an empty text does not.
- */
+/** A workflow default is not an answer; `0` and `false` count, an empty text does not. */
 export function unfilledInputs(fields: InputField[], given: unknown): InputField[] {
   return fields.filter((f) => {
     const r = getPath(given, f.path);
@@ -158,7 +138,6 @@ export function unfilledInputs(fields: InputField[], given: unknown): InputField
   });
 }
 
-/** Required fields with no value. An empty text is no answer. */
 export function missingRequired(fields: InputField[], given: unknown): InputField[] {
   return fields.filter((f) => {
     if (!f.required) return false;
@@ -167,7 +146,7 @@ export function missingRequired(fields: InputField[], given: unknown): InputFiel
   });
 }
 
-/** Group by the first path segment, which is the block a section belongs to: the order of first appearance. */
+/** Groups consecutive fields by the first path segment. */
 export function groupBySection(fields: InputField[]): { section: string | null; fields: InputField[] }[] {
   const out: { section: string | null; fields: InputField[] }[] = [];
   for (const f of fields) {
@@ -179,17 +158,10 @@ export function groupBySection(fields: InputField[]): { section: string | null; 
   return out;
 }
 
-// ── the controls ─────────────────────────────────────────────────────────────
-
-/**
- * A number field keeps a text of its own while it is being typed (`4` then `48`), and writes a **number**
- * only when what is there can be one, so the run record holds a number rather than "48". Anything else is
- * put back to the last value that could be a number when the field is left.
- */
+/** Keeps its own text while typing and emits a number only when the text parses as one. */
 function NumberField({ value, onChange, testid, disabled }: { value: unknown; onChange: (v: unknown) => void; testid: string; disabled?: boolean }) {
   const asText = (v: unknown) => (typeof v === "number" ? String(v) : typeof v === "string" ? v : "");
   const [text, setText] = useState(() => asText(value));
-  // The JSON view may change the number under this field; follow it unless the text is what produced it.
   useEffect(() => {
     const n = text.trim() === "" ? null : Number(text);
     if (n !== (typeof value === "number" ? value : null)) setText(asText(value));
@@ -206,14 +178,12 @@ function NumberField({ value, onChange, testid, disabled }: { value: unknown; on
   );
 }
 
-/** A value as one readable line: whitespace collapsed, so a paragraph cannot stretch a row. */
 export const preview = (v: unknown): string => {
   const s = typeof v === "string" ? v : v == null ? "" : JSON.stringify(v);
   return s.replace(/\s+/g, " ").trim();
 };
 
 
-/** A path as words, for a field nobody declared: `long_text_mbr_review` reads as "Long text mbr review". */
 const words = (path: string) => {
   const last = path.split(".").pop() ?? path;
   const t = last.replace(/[-_]+/g, " ").trim();
@@ -225,13 +195,10 @@ const showPath = (f: InputField) => !f.declared || f.label !== f.path;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 
-/** One input's control, by its type. `id` is the test-id stem, so every type is findable the same way. */
 export function FieldInput({ field, value, onChange, stem, disabled }: { field: InputField; value: unknown; onChange: (v: unknown) => void; stem: string; disabled?: boolean }) {
   const testid = `${stem}-input`;
   switch (field.type) {
     case "long-text": {
-      // A paragraph gets a box sized to it: rows follow the content, within a page-friendly bound, and it can be
-      // dragged bigger. One line of a 500-word review was the "worst UX" report of 2026-11-24.
       const t = typeof value === "string" ? value : value == null ? "" : String(value);
       const lines = Math.min(10, Math.max(3, t.split("\n").length + Math.floor(t.length / 110)));
       return <Textarea data-testid={testid} rows={lines} disabled={disabled} className="min-h-[4.5rem] resize-y font-normal" spellCheck value={t} onChange={(e) => onChange(e.target.value)} />;
@@ -272,7 +239,6 @@ export function FieldInput({ field, value, onChange, stem, disabled }: { field: 
       );
     }
     case "json":
-      // No control can hold this; saying so is better than a text box that would quietly change its type.
       return <p data-testid={`${testid}-json-only`} className="text-sm text-slate-600">An object or a list: edit it in the JSON below.</p>;
     default:
       return <Input data-testid={testid} disabled={disabled} value={typeof value === "string" ? value : value == null ? "" : String(value)} onChange={(e) => onChange(e.target.value)} />;
@@ -280,18 +246,8 @@ export function FieldInput({ field, value, onChange, stem, disabled }: { field: 
 }
 
 /**
- * The form and the JSON as **the tab component, used as a tab component**: one `Tabs` root owning the list, both
- * panels and the wiring between them — `aria-controls`, `aria-labelledby`, one `role="tabpanel"` visible at a time.
- *
- * It was the tabs' *appearance* with none of their behaviour: the triggers were inside a `Tabs` while the panels were
- * hand-rolled `<div hidden>` siblings outside it, so every trigger pointed at an id that did not exist and the page had
- * **no tabpanel at all** (measured 2026-11-24: `tabpanels: 0`, both `aria-controls` dangling). A screen reader
- * announced two tabs that controlled nothing.
- *
- * Both panels are `forceMount`ed **and the inactive one hidden by its own `data-state`**, because a switch must not
- * throw away what the view it is not showing holds — which defaults were opened, the caret in the JSON. `forceMount`
- * alone was not enough: Radix only sets `hidden` when *it* controls presence, so both panels rendered at once, which is
- * the opposite of a switch (measured 2026-11-24).
+ * Form and JSON views in one `Tabs` root. Both panels are `forceMount`ed to keep their state, so the inactive one needs
+ * `data-[state=inactive]:hidden`: Radix sets `hidden` only when it controls presence.
  */
 export function InputFormWithJson({ fields, text, setText, stem, disabled, children }: {
   fields: InputField[];
@@ -304,16 +260,13 @@ export function InputFormWithJson({ fields, text, setText, stem, disabled, child
   const parsed = parseInputs(text);
   const [lastGood, setLastGood] = useState<Obj>(() => parsed ?? {});
   const [view, setView] = useState<"form" | "json">("form");
-  // An invalid text is not a reason to sit in a view that cannot be used: the person is sent to the JSON, where the
-  // problem is, rather than left on a paused form wondering what to do.
+  // Invalid JSON switches to the JSON view, where the problem is.
   useEffect(() => { if (!parsed) setView("json"); }, [parsed]);
   useEffect(() => { if (parsed) setLastGood(parsed); }, [text]);
   const shown = parsed ?? lastGood;
   return (
     <Tabs value={view} onValueChange={(v) => setView(v as "form" | "json")} data-testid={`${stem}-views`} data-view={view} className="min-w-0">
       <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-        {/* The component's own tab look, at the size of a control rather than a footnote: a track with the active tab
-            standing out. Not a black filled button — that was a segmented control wearing tab roles. */}
         <TabsList data-testid={`${stem}-view-switch`} aria-label="How to fill in the inputs"
           className="h-9 gap-0.5 border border-slate-300 bg-slate-100 p-0.5">
           <TabsTrigger value="form" data-testid={`${stem}-view-form`}
@@ -349,19 +302,7 @@ export function InputFormWithJson({ fields, text, setText, stem, disabled, child
   );
 }
 
-/**
- * The form: **every field the workflow asks for, always**, each holding the value the run would get. Nothing to
- * discover and nothing to unfold.
- *
- * It used to fold away every field that had a default — one grey line, "Using the workflow's defaults (5) +", with a
- * `review` link. On an ordinary workflow that made the form **completely invisible**: five inputs, five defaults, not
- * one field on screen (reported 2026-11-24: *"how would anyone be able to know how this thing works and there's a form
- * for the input?"*). The height it saved was not worth a form nobody could see.
- *
- * A field starts with the workflow's own value and says so in small text (`workflow default`), so a person can tell
- * the workflow's value from their own without guessing. Nothing here decides whether the run may start;
- * `missingRequired` does, so the page and the engine agree.
- */
+/** Every field, always shown (never folded away). Whether a run may start is `missingRequired`'s call, not this form's. */
 export function InputForm({ fields, value, onChange, stem = "input", disabled, note }: {
   fields: InputField[];
   value: Obj;
@@ -374,15 +315,12 @@ export function InputForm({ fields, value, onChange, stem = "input", disabled, n
     const n = note?.(f);
     const cur = getPath(value, f.path);
     const held = cur.found ? cur.value : undefined;
-    // Untouched: it is the workflow's value, and saying so is the difference between "this is what the run will use"
-    // and "where did that come from?".
     const fromWorkflow = f.has_default && preview(held) === preview(f.default) && preview(f.default) !== "";
     return (
       <div key={f.path} data-testid={`${stem}-field-${f.path}`} data-type={f.type} data-declared={f.declared} className="mb-3 min-w-0">
         <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
           <span className="text-sm font-semibold">{labelOf(f)}</span>
           {f.required && <span className="text-red-700" title="needs a value">*</span>}
-          {/* The path, so a field can be connected to the prompt that reads it — and so a label can differ from it. */}
           {showPath(f) && <code className="mono text-2xs text-slate-500">{`{{inputs.${f.path}}}`}</code>}
           {fromWorkflow && (
             <span data-testid={`${stem}-from-workflow-${f.path}`} className="rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-600"
@@ -396,7 +334,6 @@ export function InputForm({ fields, value, onChange, stem = "input", disabled, n
     );
   };
 
-  // The blocks, when the paths are sections (`planner.prlink`): one heading per section, in order.
   const sections = groupBySection(fields);
   return (
     <div data-testid={`${stem}-form`} data-fields={fields.length}>

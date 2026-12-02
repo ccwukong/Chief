@@ -10,11 +10,9 @@ import { Checkbox } from "../components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 
 const REASON: Record<string, string> = { needs_input: "The agent needs your input", irreversible: "Confirm an action that cannot be undone", budget: "Budget reached", loop_limit: "The loop reached its round limit", wait: "Waiting for the next check", wait_deadline: "It has waited as long as it was told to", node: "" };
-/** How a wait step's three answers are worded on their buttons. */
 const WAIT_OPTION: Record<string, string> = { "check-now": "Check now", "keep-waiting": "Keep waiting", "go-on": "Go on without it", stop: "Stop the run" };
 const clock = (iso: unknown) => { const d = new Date(String(iso ?? "")); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
 
-/** One waiting gate, answered in place. */
 export function GateCard({ gate, onAnswered, onChangeStep }: { gate: any; onAnswered: () => void; onChangeStep?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -24,8 +22,7 @@ export function GateCard({ gate, onAnswered, onChangeStep }: { gate: any; onAnsw
     catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
-  // A wait step between two checks (task 17.1) is not a question: nobody has to do anything, so it is drawn quietly,
-  // says when it looks next, and offers the three things a person may still want to do about it.
+  // A wait step (17.1) is not a question: drawn quietly, with its optional answers.
   if (gate.reason === "wait") {
     return (
       <div data-testid={`gate-${gate.id}`} data-kind={gate.kind} data-reason={gate.reason} className="mb-4 rounded border border-slate-300 bg-surface p-4 last:mb-0">
@@ -47,7 +44,6 @@ export function GateCard({ gate, onAnswered, onChangeStep }: { gate: any; onAnsw
       <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-800">
         {gate.kind} gate{gate.node_id ? ` · ${gate.node_id}` : ""}{REASON[gate.reason] ? ` · ${REASON[gate.reason]}` : ""}
       </div>
-      {/* The question is written by an author or an agent, and both write markdown (task 16.3). */}
       <div data-testid="gate-message" className="md mb-3 text-sm font-medium"><FormattedMarkdown text={String(gate.payload?.message ?? "")} /></div>
       <ErrorBox error={error} testid="gate-error" />
       {gate.kind === "ask" && <AskGate gate={gate} busy={busy} answer={answer} />}
@@ -66,10 +62,7 @@ export function GateCard({ gate, onAnswered, onChangeStep }: { gate: any; onAnsw
 
 type Props = { gate: any; busy: boolean; answer: (a: unknown) => Promise<void> };
 
-/**
- * A form that was worked out by an agent from the gate's instruction. Nothing here knows what
- * the questions are about: it renders whatever fields came back and returns the answers.
- */
+/** A form an agent derived from the gate's instruction; renders whatever fields came back. */
 function AskGate({ gate, busy, answer }: Props) {
   const fields: any[] = gate.payload.fields ?? [];
   const initial: Record<string, any> = {};
@@ -166,12 +159,7 @@ function ApproveGate({ gate, busy, answer }: Props) {
   const originalText = hasValue ? pretty(original) : "";
   const [value, setValue] = useDraft(`gate:${gate.id}:value`, originalText);
   const [text, setText] = useDraft(`gate:${gate.id}:text`, "");
-  /**
-   * What is being judged is shown for reading, not as JSON in a text box (task 16.3): approving is reading first, and
-   * editing is the exception. The box is one button away — and it is already open when an edit was typed and not yet
-   * sent, since that edit is a draft and comes back with the page. "What will run" was never editable and stays the
-   * exact text.
-   */
+  // The value is shown for reading (16.3); the edit box opens on request or when an unsent draft edit exists.
   const fixed = gate.reason === "irreversible";
   const revisable = !!gate.payload?.revise;
   const [editing, setEditing] = useState(false);
@@ -210,8 +198,7 @@ function ApproveGate({ gate, busy, answer }: Props) {
           <Button variant="outline" size="sm" type="button" data-testid="gate-edit" className="mt-2" onClick={() => setEditing(true)}>Edit before approving</Button>
         </div>
       ))}
-      {/* In a loop the gate has a third answer, and that answer is the text: what to change is what the next round is
-          given, so the note stops being optional the moment it is the point (16.8). */}
+      {/* In a loop (16.8) the text is what the next round is given. */}
       {revisable && (
         <p className="mb-2 text-xs text-amber-900" data-testid="gate-round">
           Round {gate.payload.round}{gate.payload["max-rounds"] ? ` of at most ${gate.payload["max-rounds"]}` : ""}. Approve to finish, or say what should change and it goes round again.
@@ -238,7 +225,6 @@ function InputGate({ gate, busy, answer }: Props) {
   const [text, setText] = useDraft(`gate:${gate.id}:text`, "");
   return (
     <>
-      {/* What the answer is about, for reading: a text as the markdown it is, anything else as a result is read (16.3). */}
       {gate.payload.summary != null && (typeof gate.payload.summary === "string"
         ? <div data-testid="gate-summary" className="md mb-3 max-h-64 overflow-auto rounded bg-surface p-2 text-sm"><FormattedMarkdown text={gate.payload.summary} /></div>
         : <div data-testid="gate-summary" className="mb-3 max-h-64 overflow-auto rounded bg-surface p-2"><ReadingView value={gate.payload.summary} whole /></div>)}

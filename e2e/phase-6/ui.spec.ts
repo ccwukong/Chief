@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
 import { showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel } from "../helpers";
 
-/** `chief` plus a real `chief serve` that is stopped after the test. */
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
     const started: Server[] = [];
@@ -17,13 +16,11 @@ const ITEMS = [
   { title: "Fix prod alert", kind: "other", priority: "P0", url: "https://example.test/alert" },
 ];
 const tid = (page: Page, id: string) => page.getByTestId(id);
-/** The designer's side panel has two tabs: the workflow's settings, and the selected step. */
 const wfTab = (page: Page) => tid(page, "tab-workflow").click();
 const stepTab = (page: Page) => tid(page, "tab-step").click();
 const nodeOf = (d: any, id: string) => d.node_runs.filter((n: any) => n.node_id === id && n.phase === "forward").at(-1);
 const flowNode = (page: Page, id: string) => page.locator(`.react-flow__node:has([data-testid="flow-node-${id}"])`);
 
-/** Drag a palette entry onto the canvas at a position relative to the canvas. */
 async function dropFromPalette(page: Page, palette: string, x: number, y: number) {
   // The MCP servers arrive a moment after the page; until then the entries below them still move.
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
@@ -37,16 +34,14 @@ async function dropFromPalette(page: Page, palette: string, x: number, y: number
   await expect(nodes).toHaveCount(before + 1);
 }
 
-/** Drop an Agent block and restrict it to one MCP server in its panel (servers themselves are not draggable). The node is named after the server. */
+/** Servers are not draggable: drop an Agent block, restrict it to `server`, and name the node after it. */
 async function dropAgentWith(page: Page, server: string, x: number, y: number) {
   await dropFromPalette(page, "palette-agent", x, y);
   await tid(page, "node-id").fill(server);
-  // A new agent node may use all connected servers; restrict it to this one.
   await tid(page, "node-mcp-all").uncheck();
   await tid(page, `node-mcp-${server}`).check();
 }
 
-/** Draw an edge from one node's bottom handle to another node's top handle. */
 async function connect(page: Page, from: string, to: string) {
   const a = await flowNode(page, from).locator(".react-flow__handle-bottom").boundingBox();
   const b = await flowNode(page, to).locator(".react-flow__handle-top").boundingBox();
@@ -56,7 +51,7 @@ async function connect(page: Page, from: string, to: string) {
   await page.mouse.up();
 }
 
-/** There is no Save button. Wait until the designer reports that the canvas is stored as the workflow. */
+/** There is no Save button; waits for the designer's saved state. */
 async function saved(page: Page, name: string, version?: number) {
   const st = tid(page, "autosave-status");
   await expect(st).toHaveAttribute("data-dirty", "false", { timeout: 15_000 });
@@ -98,8 +93,7 @@ test("E6.2-1 the app shell navigates between pages without console errors", asyn
   page.on("pageerror", (e) => problems.push(String(e)));
   await page.goto(srv.url + "/");
   for (const p of ["designer", "settings", "runs"]) {
-    // Settings is a rail item; the designer and the runs are views of Workflows, chosen on its tab strip, which
-    // Settings does not draw — so from there the way back is the rail item first.
+    // Settings is a rail item; designer and runs are tabs of Workflows, which Settings does not draw.
     if (p === "settings") await tid(page, "nav-settings").click();
     else {
       if (!(await tid(page, "workflows-tabs").count())) await tid(page, "nav-workflows").click();
@@ -129,9 +123,7 @@ test("E6.3-1 the runs page lists runs with status and opens one", async ({ chief
   await expect(tid(page, "run-row-1")).toContainText("completed");
   await expect(tid(page, "run-row-2")).toContainText("gated");
   await expect(tid(page, "run-row-2")).toContainText("waiting gate");
-  // The dollar figure is hidden while its usefulness is decided (task 15.24): no Cost column, and no
-  // money in a row. The Tokens column (15.33) and the tick column (15.90) are newer, so with cost hidden
-  // the table has seven columns; what the list is for is still the status, and the tokens are labelled.
+  // Cost is hidden (15.24); Tokens (15.33) and the tick column (15.90) make seven columns.
   await expect(page.getByTestId("runs-table").locator("thead th")).toHaveCount(7);
   await expect(page.getByTestId("runs-table").locator("thead")).toContainText("Tokens");
   await expect(page.getByTestId("runs-table")).not.toContainText("Cost");
@@ -161,9 +153,7 @@ edges: [first -> second]
   await expect(tid(page, "run-title")).toContainText("Run #1 · live");
   await page.evaluate(() => { (window as any).__notReloaded = true; });
 
-  // The steps became tabs (15.93): `data-node-id` is now on both the tab that selects a step and the row that shows it,
-  // and only the selected tab's row is mounted. So the **status** is read from the tab, which is always there and carries
-  // it, and a row's content is read after its tab is selected.
+  // Steps are tabs (15.93) and only the selected row is mounted, so status is read from the tab.
   const tab = (id: string) => tid(page, `node-tab-${id}`);
   await expect(tab("first")).toHaveAttribute("data-status", "running");
   await expect(tid(page, "run-status")).toHaveText("running");
@@ -176,8 +166,7 @@ edges: [first -> second]
   await tab("first").click();
   const first = page.locator('[data-node-id="first"][data-item]');
   await expect(first).toContainText("1000 in · 200 out");
-  // No dollars on the step or in the run's totals while cost is hidden (task 15.24); the token counts,
-  // which is what the number was standing in for, are still there and now say what they are (15.33).
+  // No dollars while cost is hidden (15.24); labelled token counts instead (15.33).
   await expect(first).not.toContainText("$");
   await expect(first).toContainText("prompt ~");
   await expect(tid(page, "run-totals")).toHaveText("1,100 tokens in · 220 tokens out");
@@ -185,9 +174,7 @@ edges: [first -> second]
   await first.click();
   await tid(page, "node-output-json").click();
   await expect(tid(page, "node-output")).toContainText('"answer": 42');
-  // The run's events are in the replay like everything else the run did (task 15.99): there is one record, and the
-  // separate event-log panel that repeated it is gone. `run_completed` is chief's own entry, so it has no `content` and
-  // the row says what it reported instead of "(no content)".
+  // Run events are in the replay (15.99); `run_completed` has no `content`, so the row describes it instead.
   const completed = page.locator('[data-testid^="replay-row-"][data-kind="run_completed"]');
   await expect(completed).toHaveCount(1);
   expect(chief.calls()[0].prompt).toContain("A for ana");
@@ -210,7 +197,7 @@ edges: [writer -> slow]
   await showStep(page, "slow"); // the row lives in its own tab (15.93)
   const slow = page.locator('[data-node-id="slow"][data-phase="forward"]');
   await expect(slow).toHaveAttribute("data-status", "running");
-  // While it runs there is nothing to resume, so Resume is not drawn at all — not a greyed-out button (task 15.90).
+  // Resume is not drawn at all while running, not greyed out (15.90).
   await expect(tid(page, "btn-resume")).toHaveCount(0);
   await expect(tid(page, "btn-pause")).toBeEnabled();
   await expect(tid(page, "btn-cancel")).toBeEnabled();
@@ -219,26 +206,20 @@ edges: [writer -> slow]
   await expect(tid(page, "run-status")).toHaveText("paused");
   await showStep(page, "slow"); // pausing re-picks the tab that needs attention, and this is a tab of its own
   await expect(slow).toHaveAttribute("data-status", "interrupted");
-  // And once it is paused there is nothing to pause: the row offers Resume and Cancel.
   await expect(tid(page, "btn-pause")).toHaveCount(0);
   await expect(tid(page, "btn-resume")).toBeEnabled();
 
   await tid(page, "btn-resume").click();
-  // This waits for the engine to finish a resumed agent turn — spawn the CLI, collect its result, update
-  // the record, then reach the page — not for the page to repaint a value it already has. On a loaded
-  // four-worker runner that round trip exceeded the shared 15 s allowance once (E6.3-3 on 2026-11-21,
-  // `paused` for the whole wait while the run had in fact resumed), so it gets its own budget.
+  // A whole resumed agent turn; slower than 15 s on a loaded runner.
   await expect(tid(page, "run-status")).toHaveText("completed", { timeout: 45_000 });
   expect(chief.calls().at(-1)!.resume).toBe(chief.calls()[1].session);
   await expect(tid(page, "side-effects")).toContainText("t1");
-  // A finished run has nothing to cancel or resume; what is left is Run again and Delete.
   await expect(tid(page, "btn-cancel")).toHaveCount(0);
   await expect(tid(page, "btn-resume")).toHaveCount(0);
   await expect(tid(page, "btn-rerun")).toBeVisible();
   await expect(tid(page, "btn-delete-run")).toBeVisible();
   await expect(tid(page, "btn-revert")).toHaveCount(0);
 
-  // Cancel a second, running run.
   const id2 = await startRun(srv, "ctl");
   await page.goto(`${srv.url}/#/runs/${id2}`);
   await expect(page.locator('[data-node-id="slow"][data-phase="forward"]'), "the row, not its tab").toHaveAttribute("data-status", "running");
@@ -405,7 +386,6 @@ test("E6.5-2 an Agent block dropped on the canvas may use all servers, or the on
   await expect(tid(page, "canvas-empty")).toBeVisible();
   await dropFromPalette(page, "palette-agent", 300, 160);
   await expect(tid(page, "flow-node-agent")).toHaveAttribute("data-node-type", "agent");
-  // The new node is selected. Nothing to set up: it may use every connected server.
   await expect(tid(page, "node-panel")).toHaveAttribute("data-node-type", "agent");
   await expect(tid(page, "node-id")).toHaveValue("agent");
   await expect(tid(page, "node-mcp-all")).toBeChecked();
@@ -417,7 +397,6 @@ test("E6.5-2 an Agent block dropped on the canvas may use all servers, or the on
   await tid(page, "node-mcp-slack").check();
   await expect(tid(page, "flow-node-agent")).toContainText("slack");
   await expect(tid(page, "node-mcp-atlassian")).not.toBeChecked();
-  // A second drop gets its own id.
   await dropFromPalette(page, "palette-agent", 300, 360);
   await expect(tid(page, "flow-node-agent-2")).toBeVisible();
   expect((await srv.api("GET", "/api/meta")).status).toBe(200);
@@ -470,14 +449,12 @@ test("E6.5-3 edges and panel edits end up in the saved definition", async ({ chi
   // Canvas positions are persisted with the nodes.
   expect(plan.position.y).toBeLessThan(choose.position.y);
   expect(typeof plan.position.x).toBe("number");
-  // The CLI sees the same workflow.
   expect(chief.run(["workflow", "export", "designed"]).stdout).toContain("- plan -> choose");
 });
 
 test("E6.5-4 validation problems are shown as you go and keep the workflow from being updated", async ({ boot, page }) => {
   const srv = await boot();
   await page.goto(srv.url + "/#/designer");
-  // There is nothing to click: no Save and no Validate button.
   await expect(tid(page, "btn-save")).toHaveCount(0);
   await expect(tid(page, "btn-validate")).toHaveCount(0);
   await dropAgentWith(page, "slack", 300, 120);
@@ -604,15 +581,12 @@ edges: [plan -> ok, ok -> each]
   await expect(page.locator(".react-flow__edge")).toHaveCount(2);
   await wfTab(page);
   await expect(tid(page, "wf-name")).toHaveValue("imported");
-  // The budget fields are hidden while budgets are (task 15.24), but what the import carried is kept: the
-  // workflow's budget is still there, just not shown.
+  // Budget fields are hidden (15.24), but an imported budget is kept.
   await expect(tid(page, "wf-max")).toHaveCount(0);
-  // An import is saved like any other change.
   await saved(page, "imported", 1);
   expect((await srv.api("GET", "/api/workflows/imported")).status).toBe(200);
   expect((await srv.api("GET", "/api/workflows/imported")).body.definition.budget).toEqual({ "max-usd": 3 });
 
-  // The map's inner node is editable in the panel.
   await flowNode(page, "each").click();
   await expect(tid(page, "node-over")).toHaveValue("{{nodes.plan.output.items}}");
   await expect(tid(page, "inner-prompt")).toHaveValue("Do {{item}}");
@@ -701,7 +675,6 @@ test("E6.5-8 without a sandbox backend the Script entry is greyed out and cannot
   await dropFromPalette(page, "palette-map", 300, 200);
   await expect(tid(page, "flow-node-for-each")).toBeVisible();
   await expect(tid(page, "inner-type").locator('option[value="script"]')).toBeDisabled();
-  // Settings says the same.
   await tid(page, "nav-settings").click();
   await expect(tid(page, "doctor-sandbox")).toContainText("script nodes disabled");
 });
@@ -732,20 +705,17 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await tid(page, "setting-codex-path").fill(codexBin);
   await tid(page, "provider-opencode").click();
   await tid(page, "setting-opencode-path").fill(opencodeBin);
-  // The budget fields are hidden while budgets are (task 15.24), so nothing here sets one: a budget that
-  // already exists is kept by the form, which is what the assertions below check.
+  // Budget fields are hidden (15.24); an existing budget must be kept by the form.
   await expect(tid(page, "setting-warn-usd")).toHaveCount(0);
   await expect(tid(page, "setting-max-usd")).toHaveCount(0);
   await tid(page, "setting-output-size-limit").fill("5000");
   await tid(page, "setting-workspace-dir").fill("~/somewhere-else");
   await tid(page, "setting-notify").uncheck();
-  // No Save button: each change is saved a moment after it is made.
   await expect(tid(page, "settings-save")).toHaveCount(0);
   await expect(tid(page, "settings-status")).toHaveAttribute("data-state", "saved");
   await expect(tid(page, "settings-status")).toContainText("Saved automatically");
 
-  // What was typed in the path fields is stored; the paths detection found are stored too, so the field
-  // of the CLI that was found holds its real path rather than being empty.
+  // Detected paths are stored too, not only typed ones.
   await expect.poll(() => chief.run(["settings", "get", "--json"]).json()).toMatchObject({
     "default-adapter": "claude-code", "codex.path": codexBin, "opencode.path": opencodeBin,
     "output-size-limit": 5000, notify: false, "workspace-dir": "~/somewhere-else",

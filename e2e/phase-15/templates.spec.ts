@@ -4,13 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "../helpers";
 
-/**
- * Workflow templates (15.133): a workflow can be imported from a link to its file — a template in the public templates
- * repository, usually — as well as from a file on disk or pasted text.
- *
- * The files are served from this machine by a small server in its own process: the CLI is started with `spawnSync`,
- * which would block a server running in the test's own process, and a case that needs GitHub to be up is not a case.
- */
+/** Tasks 15.133, 15.135, 17.14: importing workflows from links and templates. */
 
 const BRIEF = `name: topic-brief
 description: Research a topic and write a one-page brief
@@ -21,7 +15,7 @@ nodes:
 edges: [research -> write]
 `;
 
-/** Serve `files` on 127.0.0.1 from a child process; resolves with its origin. */
+/** Serve `files` on 127.0.0.1 from a child process (the CLI runs via `spawnSync`, which would block an in-process server). */
 async function serveFiles(files: Record<string, string>): Promise<{ origin: string; proc: ChildProcess }> {
   const dir = mkdtempSync(join(tmpdir(), "chief-templates-"));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
@@ -44,22 +38,19 @@ async function serveFiles(files: Record<string, string>): Promise<{ origin: stri
 test("E15.133-1 a workflow imports from a link: the CLI saves it, the API fetches it, and bad links say why", async ({ chief }) => {
   const files = await serveFiles({ "topic-brief.yaml": BRIEF, "page.html": "<!doctype html><html><body>a page</body></html>" });
   try {
-    // The CLI takes a link where it takes a file, and saves the workflow as an import from disk would.
     const r = chief.run(["workflow", "import", `${files.origin}/topic-brief.yaml`]);
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toContain("imported topic-brief (version 1)");
     expect(chief.run(["workflow", "export", "topic-brief"]).stdout).toContain("Write a one-page brief");
 
-    // A link that is not a workflow file is refused with the reason, and nothing is saved.
     const page = chief.run(["workflow", "import", `${files.origin}/page.html`]);
     expect(page.code).not.toBe(0);
     expect(page.stderr).toContain("is a web page, not a workflow file");
     const missing = chief.run(["workflow", "import", `${files.origin}/nope.yaml`]);
     expect(missing.stderr).toContain("HTTP 404");
-    // Plain http is for this machine only.
     expect(chief.run(["workflow", "import", "http://example.com/x.yaml"]).stderr).toContain("only https links can be imported");
 
-    // The API fetches the text and saves nothing: the designer shows it for review first.
+// The API fetches the text and saves nothing: the designer shows it for review first.
     const srv = await chief.serve();
     try {
       const meta = await srv.api("GET", "/api/meta");
@@ -82,8 +73,7 @@ test("E15.133-1 a workflow imports from a link: the CLI saves it, the API fetche
 });
 
 test("E15.135-1 Import opens on the templates: a folder name, or a link into it, loads the template onto the canvas", async ({ chief, page }) => {
-  // The server reads templates from `CHIEF_TEMPLATES_RAW`; here, a file server on this machine instead of GitHub.
-  // The repository's index names two templates; the file of the second is not there.
+// The server reads templates from `CHIEF_TEMPLATES_RAW`; the second template's file is absent.
   const index = JSON.stringify({ version: 1, categories: [{ name: "Research", templates: [
     { name: "topic-brief", folder: "Research/topic-brief", file: "Research/topic-brief/topic-brief.yaml", description: "A one-page brief." },
     { name: "nothing-here", folder: "Research/nothing-here", file: "Research/nothing-here/nothing-here.yaml", description: "Listed, and gone." },
@@ -91,8 +81,6 @@ test("E15.135-1 Import opens on the templates: a folder name, or a link into it,
   const files = await serveFiles({ "topic-brief.yaml": BRIEF, "index.json": index });
   const srv = await chief.serve({ env: { CHIEF_TEMPLATES_RAW: files.origin } });
   try {
-    // The API: the folder, a folder page, a file page and a raw link all name the same template; anything else says
-    // what form it wants, and a folder that is not there says so.
     for (const template of ["Research/topic-brief", " /Research/topic-brief/ ",
       "https://github.com/ccwukong/chief-workflow-templates/tree/main/Research/topic-brief",
       "https://github.com/ccwukong/chief-workflow-templates/blob/main/Research/topic-brief/topic-brief.yaml",
@@ -107,7 +95,6 @@ test("E15.135-1 Import opens on the templates: a folder name, or a link into it,
     const none = await srv.api("POST", "/api/workflows/fetch", { template: "Research/nothing-here" });
     expect(none.body.error).toContain('there is no template "Research/nothing-here"');
 
-    // The dialog opens on the templates: a list to pick from, and no field to type a folder or a link into (17.14).
     await page.goto(srv.url + "/#/designer");
     await page.getByTestId("btn-import").click();
     await expect(page.getByTestId("import-tab-template")).toHaveAttribute("data-state", "active");
@@ -117,7 +104,6 @@ test("E15.135-1 Import opens on the templates: a folder name, or a link into it,
     await expect(note.getByRole("link", { name: "workflow templates" })).toHaveAttribute("href", "https://github.com/ccwukong/chief-workflow-templates");
     await expect(note).toContainText("your own responsibility");
 
-    // A template whose file is not there reports why, in the dialog; the right one loads its steps.
     await page.getByTestId("import-template-option-nothing-here").click();
     await page.getByTestId("import-template-load").click();
     await expect(page.getByTestId("import-errors")).toContainText('no template "Research/nothing-here"');
@@ -140,7 +126,6 @@ test("E15.135-2 the YAML tab is a code editor: coloured, numbered, indenting, an
     await page.getByTestId("import-tab-yaml").click();
     const editor = page.getByTestId("import-yaml");
     await editor.fill(BRIEF);
-    // The text is coloured by kind, and a block scalar's prose is not read as YAML.
     const colours = page.getByTestId("import-yaml-colours");
     await expect(colours.locator('[data-yaml="key"]', { hasText: "nodes" })).toHaveCount(1);
     await expect(colours.locator('[data-yaml="key"]', { hasText: /^id$/ })).toHaveCount(2);
@@ -148,7 +133,6 @@ test("E15.135-2 the YAML tab is a code editor: coloured, numbered, indenting, an
     await expect(colours.locator('[data-yaml="key"]', { hasText: "edges" })).toHaveCount(1);
     await expect(page.getByTestId("import-yaml-code")).toContainText("7");
 
-    // Enter after `key:` goes one level in; Tab is two spaces.
     await editor.fill("name: typed\nnodes:");
     await editor.press("End");
     await page.keyboard.press("ControlOrMeta+End");
@@ -164,7 +148,7 @@ test("E15.135-2 the YAML tab is a code editor: coloured, numbered, indenting, an
 });
 
 test("E17.14-1 Import lists the templates in the repository's index, by category, to pick from", async ({ chief, page }) => {
-  // One file says what there is: `index.json` at the repository's root. An entry whose folder is not a template folder is ignored.
+// An entry whose folder is not a template folder is ignored.
   const index = JSON.stringify({ version: 1, categories: [
     { name: "Research", templates: [{ name: "topic-brief", folder: "Research/topic-brief", file: "Research/topic-brief/topic-brief.yaml", description: "Research a topic and get a one-page brief." }] },
     { name: "Lifestyle", templates: [] },
@@ -185,11 +169,9 @@ test("E17.14-1 Import lists the templates in the repository's index, by category
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${srv.url}/#/designer`);
     await page.getByTestId("btn-import").click();
-    // Grouped under the categories that have templates, in the index's order.
     await expect(page.getByTestId("import-template-category")).toHaveText(["Research", "Engineering"]);
     await expect(page.getByTestId("import-template-list").getByRole("radio")).toHaveCount(2);
     await expect(page.getByTestId("import-template-option-topic-brief")).toContainText("Research a topic and get a one-page brief.");
-    // Nothing is chosen yet, so there is nothing to load; picking one loads it.
     await expect(page.getByTestId("import-template-load")).toBeDisabled();
     await page.getByTestId("import-template-option-topic-brief").click();
     await expect(page.getByTestId("import-template-option-topic-brief")).toHaveAttribute("aria-checked", "true");
@@ -200,7 +182,7 @@ test("E17.14-1 Import lists the templates in the repository's index, by category
     files.proc.kill();
   }
 
-  // A repository with no index yet is read from its README's table; one with neither says the list could not be read.
+// Without an index the README's table is read; with neither, the list cannot be read.
   const older = await serveFiles({ "README.md": "| Research | [topic-brief](Research/topic-brief/) | A brief. |" });
   const bare = await serveFiles({ "topic-brief.yaml": BRIEF });
   const srv2 = await chief.serve({ env: { CHIEF_TEMPLATES_RAW: older.origin } });

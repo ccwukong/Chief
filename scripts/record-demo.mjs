@@ -1,9 +1,6 @@
 #!/usr/bin/env node
 /**
- * Record a 25-30s product demo video of chief's local Web UI using Playwright + ffmpeg.
- *
- * Uses the stand-in fake Claude CLI and an isolated temporary state directory so the
- * recording is fast, deterministic, and touches no real user data.
+ * Records a 25-30s demo of the web UI (Playwright + ffmpeg) with the fake Claude CLI and a temporary state dir.
  *
  * Outputs:
  *   - ../chief-site/assets/chief-demo.mp4        (H.264, yuv420p, faststart, no audio, < 2.5 MB)
@@ -81,13 +78,8 @@ mkdirSync(stateDir, { recursive: true });
 mkdirSync(fakeStateDir, { recursive: true });
 
 /**
- * The demo, since Phase 17: **pick a template, run it, answer its gate, read what it did** — the shortest way from
- * nothing to a finished run, and the part of the app a newcomer meets first (asked 2026-12-01: *"i want the landing
- * page to stress on the workflow templates import feature"*). Until then it opened on Chief bot building a workflow.
- *
- * The list is the templates repository's own: the same categories and names, served from this machine as the one
- * `index.json` chief reads. The template that is loaded is `daily-slack`, whose file is this repository's
- * `examples/daily-slack.yaml` — what the published template was made from.
+ * Mirrors the templates repository's `index.json`, served locally. `daily-slack` is loaded from
+ * `examples/daily-slack.yaml`, which the published template was made from.
  */
 const TEMPLATES = { version: 1, categories: [
   { name: "Productivity", templates: [{ name: "daily-slack", description: "Summarise the last day of Slack, pick what to act on, do it with your approval, collect feedback." }] },
@@ -151,7 +143,7 @@ const serverEnv = {
 };
 
 const cliPath = join(root, "packages/chief/src/cli.ts");
-// 8080 is where a person's own Chief usually is; `DEMO_PORT` records beside it without stopping it.
+// Set `DEMO_PORT` to record beside a Chief already on 8080.
 const DEMO_PORT = process.env.DEMO_PORT ?? "8080";
 const server = spawn(process.execPath, [cliPath, "serve", "--port", DEMO_PORT, "--no-open"], {
   cwd: root,
@@ -218,7 +210,7 @@ try {
   await page.locator('[data-testid="palette"][data-ready="true"]').waitFor({ timeout: 15_000 });
   await page.waitForTimeout(1100);
 
-  // 2. Import: the templates there are, by category. Look down the list, then pick one.
+  // 2. Import: browse the template list, then pick one.
   await page.locator('[data-testid="btn-import"]').click();
   const list = page.locator('[data-testid="import-template-list"]');
   await list.waitFor({ timeout: 10_000 });
@@ -230,13 +222,13 @@ try {
   await page.locator('[data-testid="import-template-option-daily-slack"]').click();
   await page.waitForTimeout(800);
 
-  // 3. Load it: the template's steps are on the canvas, ready to read before anything runs. Hold 1500ms+.
+  // 3. Load it onto the canvas. Hold 1500ms+.
   await page.locator('[data-testid="import-template-load"]').click();
   await page.locator('[data-testid="flow-node-plan"]').waitFor({ timeout: 20_000 });
   await page.locator('[data-testid="designer-status"][data-state="saved"]').waitFor({ timeout: 15_000 });
   await page.waitForTimeout(1900);
 
-  // 4. Run it, and let it go until it stops at its gate: the items it found, for you to choose from.
+  // 4. Run it until it stops at its gate.
   await page.locator('[data-testid="btn-run"]').click();
   const firstItem = page.locator('[data-testid="gate-item-0"]');
   await firstItem.waitFor({ timeout: 20_000 });
@@ -251,7 +243,7 @@ try {
   // Hold 2000ms so the gate is unmistakable.
   await page.waitForTimeout(2000);
 
-  // 5. Choose two items and submit; the work is done for each, and the run asks how it went.
+  // 5. Choose two items and submit.
   await firstItem.click();
   await page.waitForTimeout(500);
   await page.locator('[data-testid="gate-item-1"]').click();
@@ -270,7 +262,6 @@ try {
     },
     { timeout: 20_000 },
   );
-  // End on the top of the finished run: its status and its result.
   await page.evaluate(() => document.querySelector('[data-testid="run-title"]')?.scrollIntoView({ block: "center", behavior: "smooth" }));
   await page.waitForTimeout(2400);
 
@@ -321,7 +312,6 @@ runFfmpeg([
   outGif,
 ]);
 
-// Remove temporary .webm and palette files.
 rmSync(videoTmpDir, { recursive: true, force: true });
 const tmpParent = join(root, "tmp");
 try {

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 /**
- * Stand-in for the Claude Code CLI in e2e tests. It reproduces the parts of the headless
- * contract chief relies on (see docs/adapters/claude-code.md): `--version`, `mcp list`,
- * and `-p --output-format stream-json` with sessions, `--resume`, SIGINT and usage.
+ * Stand-in for the Claude Code CLI (headless contract: docs/adapters/claude-code.md).
  *
  * Behaviour is scripted from the prompt: `<fake>{"turns":[{...},{...}]}</fake>`.
  * One entry per turn of the session. Turn fields:
@@ -41,8 +39,7 @@ const mcpListText = process.env.FAKE_CLAUDE_MCP_LIST ? readFileSync(process.env.
   "claude.ai Google Drive: https://drivemcp.googleapis.com/mcp/v1 - ✔ Connected",
   "claude.ai Notion: https://mcp.notion.com/mcp - ! Needs authentication",
 ].join("\n") + (() => {
-  // Servers that this "Claude Code" has only in the folder it runs in (like local scope or .mcp.json):
-  // the lines of fake-mcp-list.txt there, in the same format.
+  // Project-scoped servers: fake-mcp-list.txt in the cwd, same format.
   try { return "\n" + readFileSync(join(process.cwd(), "fake-mcp-list.txt"), "utf8").trim(); } catch { return ""; }
 })();
 
@@ -52,11 +49,8 @@ if (argv[0] === "mcp" && argv[1] === "list") {
   await exitAfterFlush(0);
 }
 
-// The SDK control protocol: answer `control_request` lines, never run a turn.
-//   initialize  → the model list
-//   mcp_status  → the servers and their connection status
-// FAKE_CLAUDE_MCP_SLOW=1: the first answers are empty, then still connecting, like the real CLI
-// right after it starts. FAKE_CLAUDE_NO_INIT_MCP=1: an older CLI without mcp_status.
+// SDK control protocol (`initialize` → models, `mcp_status` → servers); never runs a turn.
+// FAKE_CLAUDE_MCP_SLOW=1: empty, then pending, answers first. FAKE_CLAUDE_NO_INIT_MCP=1: no mcp_status.
 if (argv.includes("--input-format")) {
   const log = (event: string) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ event, ts: Date.now() }) + "\n"); };
   const fileDefs: Record<string, any> = (() => { try { return JSON.parse(readFileSync(join(process.cwd(), ".mcp.json"), "utf8")).mcpServers ?? {}; } catch { return {}; } })();
@@ -99,8 +93,7 @@ if (!argv.includes("-p")) { console.error("fake-claude: only -p, --version and `
 
 const stdinText = await readStdin();
 
-// chief reads the server list from the init line of a throw-away session and then kills it.
-// FAKE_CLAUDE_NO_INIT_MCP=1 simulates a CLI whose init line does not report servers.
+// MCP probe: chief reads servers from the init line, then kills the session.
 if (stdinText.startsWith("chief-mcp-probe")) {
   const servers = [...mcpListText.matchAll(/^(.+?): .+ - (✔|!|✘)/gm)].map((m) => ({ name: m[1], status: m[2] === "✔" ? "connected" : m[2] === "!" ? "needs-auth" : "failed", source: "fake" }));
   if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ event: "mcp-probe", ts: Date.now() }) + "\n");
@@ -125,7 +118,7 @@ if (resume) {
 }
 const save = () => writeFileSync(join(stateDir, `${session.id}.json`), JSON.stringify(session));
 
-// How many sessions have been started with this exact first prompt (for crash_times).
+// Session starts with this first prompt (for crash_times and by_start).
 const promptKey = join(stateDir, `prompt-${createHash("sha1").update(session.first_prompt).digest("hex")}.count`);
 let starts = existsSync(promptKey) ? Number(readFileSync(promptKey, "utf8")) : 0;
 if (!resume) { starts++; writeFileSync(promptKey, String(starts)); }
@@ -138,10 +131,7 @@ const logEnd = (how: string) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSyn
 const m = session.first_prompt.match(/<fake>([\s\S]*?)<\/fake>/);
 let script: any = {};
 if (m) { try { script = JSON.parse(m[1]); } catch (e) { console.error("fake-claude: bad <fake> directive: " + e); await exitAfterFlush(65); } }
-// Prompts that cannot carry a directive (the shipped examples) are scripted from a rules file:
-// FAKE_CLAUDE_RULES=<json file> with [{ "match": "<substring of the first prompt>", "turns": [...] }].
-// A rule marked `"over_directive": true` wins even when the prompt carries a directive: a prompt that *quotes* other
-// prompts (a run's takeaway is written from the run's record) contains their directives without meaning any of them.
+// `"over_directive": true` rules win over a directive: a prompt quoting a run's record contains other prompts' directives.
 let ruled = false;
 if (process.env.FAKE_CLAUDE_RULES) {
   const rule = (JSON.parse(readFileSync(process.env.FAKE_CLAUDE_RULES, "utf8")) as any[]).find((r) => (!m || r.over_directive) && session.first_prompt.includes(r.match));
@@ -170,8 +160,7 @@ if (turn.sleep_ms) {
 
 if (turn.write_file) writeFileSync(turn.write_file.path, turn.write_file.content ?? "");
 
-// Tool calls come before the result, whether the turn ends in an error or not: a CLI can make
-// calls and then fail, and chief's record (and "what went wrong?") shows them.
+// Tool calls are emitted even when the turn then errors.
 for (const [i, t] of (turn.tools ?? []).entries()) {
   emit({ type: "assistant", message: { role: "assistant", model, content: [{ type: "tool_use", id: `toolu_${i}`, name: t.name, input: t.input ?? {} }] }, session_id: session.id });
   emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${i}`, content: t.result ?? "", is_error: !!t.is_error }] }, session_id: session.id });

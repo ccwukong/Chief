@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, get } from "../api";
 import { AsyncButton, ErrorBox, Field, Help, readDraft, removeDraft, writeDraft } from "../ui";
-import { applyAppearance, appearanceNow, BASE_COLORS, followSystem, isBaseColor, isTextScale, isTheme, resolvedTheme, TEXT_SCALES, type BaseColor, type TextScale, type Theme } from "../theme";
+import { applyAppearance, appearanceNow, BASE_COLORS, isBaseColor, isTextScale, isTheme, TEXT_SCALES, useAppTheme, type BaseColor, type TextScale, type Theme } from "../theme";
 import { SHOW_BUDGETS } from "../features";
 import { McpServers } from "./mcp-section";
 import { ModelSelect } from "../designer/panel";
@@ -11,7 +11,7 @@ import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Checkbox } from "../components/ui/checkbox";
 
-/** One agent CLI as Settings shows it (the shape of `/api/doctor`'s `providers`; the web app may not import the engine). */
+/** Shape of `/api/doctor`'s `providers` (the web app may not import the engine). */
 interface ProviderState { name: string; enabled: boolean; chosen: boolean; found: boolean; path: string | null; version: string | null; ok: boolean; note?: string }
 const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
 const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"];
@@ -19,27 +19,21 @@ const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode
 export function Settings() {
   const [f, setF] = useState<Record<string, any> | null>(null);
   const [doctor, setDoctor] = useState<any | null>(null);
-  /** The workspace that applies when the setting is empty, from the server (it depends on where chief runs from). */
   const [defaultWorkspace, setDefaultWorkspace] = useState("");
-  /** Which CLIs chief can add an MCP server for, by running that CLI's own command (task 15.56). */
   const [mcpWritable, setMcpWritable] = useState<string[]>([]);
-  /** Which CLIs can sign in to a server through their own login command (task 15.57). */
   const [mcpAuthable, setMcpAuthable] = useState<string[]>([]);
-  /** Which CLIs can sign out. One that can only sign in shows no Log out. */
   const [mcpLogoutable, setMcpLogoutable] = useState<string[]>([]);
   useEffect(() => { get("/api/meta").then((m) => { setDefaultWorkspace(m?.default_workspace_dir ?? ""); setMcpWritable(Array.isArray(m?.mcp_writable) ? m.mcp_writable : []); setMcpAuthable(Array.isArray(m?.mcp_auth) ? m.mcp_auth : []); setMcpLogoutable(Array.isArray(m?.mcp_logout) ? m.mcp_logout : []); }).catch(() => {}); }, []);
   const [error, setError] = useState<string | null>(null);
 
-  /** There is no Save button: a change is saved a moment after it is made. `invalid` keeps what was typed on screen. */
   const [state, setState] = useState<"saved" | "saving" | "invalid">("saved");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** The form to write next, if a save is already on its way (see `save`). */
   const latest = useRef<Record<string, any> | null>(null);
   const saving = useRef(false);
-  /** Counts every change the person makes, so a save can tell whether what it carries is still the newest. */
+  // Edit counter: a save only clears the draft if nothing was typed while it was in flight.
   const typed = useRef(0);
   const load = () => get("/api/settings").then((s) => {
-    // What was typed but could not be saved yet (an invalid value, or a refresh in mid-typing) comes back.
+    // An unsaved draft (invalid value, or a refresh mid-typing) wins over the server.
     const draft = readDraft<Record<string, any>>("settings");
     const form = {
       adapter: s["default-adapter"] ?? "claude-code",
@@ -50,11 +44,8 @@ export function Settings() {
     setF(form);
     if (draft) void save(form);
   }).catch((e) => setError(e.message));
-  /** Save the whole form. A value that is not valid is not saved; it stays on screen with the reason. */
   const save = async (form: Record<string, any>) => {
-    // One save at a time, and always the newest form: the person types faster than a request takes, so
-    // a second change arriving mid-flight is queued rather than sent in parallel, where the slower one
-    // (an older form) could land last and put a field back.
+    // One save at a time, always the newest form: parallel saves could land out of order and revert a field.
     latest.current = form;
     if (saving.current) return;
     saving.current = true;
@@ -62,10 +53,7 @@ export function Settings() {
       while (latest.current) {
         const next = latest.current;
         latest.current = null;
-        // What was typed when this save began. Typing that happens while it is in flight is newer than
-        // what this request carries, and its draft must survive it (E6.6-2: the workspace directory was
-        // typed, a save of another field finished, the draft was deleted with it, `load()` filled the
-        // field from the server and the next save wrote the empty value back).
+        // Typing during this request must keep its draft (E6.6-2).
         const edits = typed.current;
         const budget: Record<string, number> = {};
         for (const [key, v] of [["warn-usd", next.warn], ["max-usd", next.max]] as const) {
@@ -85,12 +73,8 @@ export function Settings() {
             "default-budget": budget, "output-size-limit": limit, "max-runs": maxRuns, notify: !!next.notify, takeaways: !!next.takeaways, "workspace-dir": String(next.workspace).trim() || null,
           });
         } catch (e: any) { setState("invalid"); setError(e.message); return; }
-        // Tell the rest of the app that the settings moved: the chief bot panel follows the default agent
-        // CLI (its own prompt is built on the server from this setting), so an open panel would otherwise
-        // keep asking the CLI it was opened with until the page was reloaded.
+        // The open chief bot panel follows the default agent CLI.
         window.dispatchEvent(new CustomEvent("chief:settings", { detail: { "default-adapter": next.adapter } }));
-        // The draft goes only when nothing was typed since this request left: what is on screen now is
-        // what the server has. Otherwise the next turn of the loop saves that too.
         if (typed.current === edits && !latest.current) removeDraft("settings");
         setError(null);
         setState("saved");
@@ -104,7 +88,6 @@ export function Settings() {
   useEffect(() => { load(); loadDoctor(); }, []);
 
   if (!f) return <div className="p-6"><ErrorBox error={error} />Loading…</div>;
-  /** Set one setting from a control's value (a text field or a checkbox), then save it a moment later. */
   const setValue = (k: string, value: unknown) => {
     const next = { ...f, [k]: value };
     setF(next);
@@ -140,22 +123,18 @@ export function Settings() {
       <Card className="min-w-0 xl:col-span-2" data-testid="settings-card">
           <Field label="Default agent CLI" hint="What a workflow or a step uses when it does not choose one. Only the CLIs switched on above are offered.">
           <Select data-testid="setting-default-adapter"  value={f.adapter} onChange={set("adapter")}>
-            {/* Only the CLIs that are switched on: the others are not offered to a step either. */}
             {((doctor?.providers ?? []) as ProviderState[]).filter((p) => p.enabled || p.name === f.adapter).map((p) => <option key={p.name} value={p.name}>{AGENT_LABEL[p.name] ?? p.name}</option>)}
             {!doctor && ADAPTERS.map((a) => <option key={a} value={a}>{AGENT_LABEL[a] ?? a}</option>)}
           </Select>
         </Field>
         <div className="grid gap-x-3 sm:grid-cols-2 lg:grid-cols-3">
-          {/* The budget fields are hidden while budgets are (features.ts, task 15.24). What is stored is
-              still sent back by `save`, so hiding the fields does not clear them. */}
+          {/* Hidden with budgets (15.24); `save` still sends the stored values, so hiding does not clear them. */}
           {SHOW_BUDGETS && (
             <>
               <Field label="Default budget: warn (USD)" help="setting-warn-usd"><Input data-testid="setting-warn-usd"  value={f.warn} onChange={set("warn")} /></Field>
               <Field label="Default budget: max (USD)" help="setting-max-usd" hint="Used when a workflow sets none"><Input data-testid="setting-max-usd"  value={f.max} onChange={set("max")} /></Field>
             </>
           )}
-          {/* The hint says what the tooltip used to: the `?` was a second copy of the same sentence on a
-              field that already explains itself (reported 2026-11-21: "this tool tip is not necessary"). */}
           <Field label="Output size limit (chars)" hint="Larger outputs are truncated in prompts"><Input data-testid="setting-output-size-limit"  value={f.limit} onChange={set("limit")} /></Field>
           <Field label="Runs at once" help="setting-max-runs" hint="More than this wait their turn; 0 is no limit"><Input data-testid="setting-max-runs" value={f.maxRuns} onChange={set("maxRuns")} /></Field>
         </div>
@@ -182,40 +161,34 @@ export function Settings() {
         )}
       </Card>
       </div>
-      {/* Read-only, and outside the two-column grid: it is a reference list, not a setting that is typed. */}
       {doctor && <McpServers writable={mcpWritable} authable={mcpAuthable} logoutable={mcpLogoutable} providers={((doctor.providers ?? []) as ProviderState[]).map((p) => ({ name: p.name, enabled: p.enabled, found: p.found }))} />}
     </div>
     </div>
   );
 }
 
-/**
- * Appearance: the theme and the text size (task 15.8). Both save the moment they are chosen — there is
- * no Save button — and both apply to the whole page at once, so what you pick is what you see. The
- * choice is chief's own setting, not this browser's, so the desktop window and the browser agree.
- */
+/** Appearance (15.8): applied at once, stored as chief's setting (not the browser's) so the desktop app and browser agree. */
 function Appearance() {
   const [theme, setTheme] = useState<Theme>(() => appearanceNow().theme);
   const [scale, setScale] = useState<TextScale>(() => appearanceNow().scale);
-  /** The neutral ramp: shadcn's five base colours, `neutral` by default. */
   const [base, setBase] = useState<BaseColor>(() => appearanceNow().base);
   const [error, setError] = useState<string | null>(null);
-  // The page is already painted in these (main.tsx applied them before the first render).
+  // main.tsx already applied these before the first render.
   useEffect(() => {
     get("/api/settings").then((s) => {
       setTheme(isTheme(s.theme) ? s.theme : "system");
       setScale(isTextScale(s["font-size"]) ? s["font-size"] : "default");
       setBase(isBaseColor(s["base-color"]) ? s["base-color"] : "neutral");
     }).catch((e) => setError(e.message));
-    followSystem();
   }, []);
+  // What `system` resolves to now (main.tsx installs the OS listener).
+  const painted = useAppTheme();
 
   const choose = async (next: { theme?: Theme; scale?: TextScale; base?: BaseColor }) => {
     const t = next.theme ?? theme, s = next.scale ?? scale, b = next.base ?? base;
     setTheme(t); setScale(s); setBase(b);
     applyAppearance(t, s, b);
     try {
-      // Nothing waits for the save: the choice is already on screen.
       await api("PUT", "/api/settings", { theme: t, "font-size": s, "base-color": b });
       setError(null);
     } catch (e: any) { setError(e.message); }
@@ -235,7 +208,7 @@ function Appearance() {
             ))}
           </div>
           <p className="mt-1 text-sm text-slate-500" data-testid="theme-now">
-            {theme === "system" ? `Following the system, which is ${resolvedTheme("system")} right now.` : `Always ${theme}.`}
+            {theme === "system" ? `Following the system, which is ${painted} right now.` : `Always ${theme}.`}
           </p>
         </div>
         <div className="min-w-0">
@@ -245,7 +218,6 @@ function Appearance() {
                 <Button variant="outline" key={value} type="button" data-testid={`base-${value}`} aria-pressed={base === value}
                   title={`${BASE_COLORS[value]} greys`} onClick={() => void choose({ base: value })}
                   className={`h-auto flex-col gap-1 px-2 py-1.5 ${base === value ? "ring-2 ring-ring" : ""}`}>
-                  {/* The swatch is the ramp itself, not a colour name. */}
                   <span aria-hidden="true" className="flex overflow-hidden rounded-sm border border-slate-300" data-base-swatch={value}>
                     {BASE_SWATCH[value].map((colour) => <span key={colour} className="block h-3 w-3" style={{ background: colour }} />)}
                   </span>
@@ -261,9 +233,7 @@ function Appearance() {
               {(Object.keys(TEXT_SCALES) as TextScale[]).map((k) => <option key={k} value={k}>{SCALE_NAMES[k]}</option>)}
             </Select>
           </Field>
-          {/* The three sizes in the app, at this scale, so a size is chosen by sight and not by name. The rows keep their
-              own sizes — this is the one place where small text is the *subject*, not a caption — which is why the
-              settings-wide step up left them alone. */}
+          {/* The preview rows keep their own sizes on purpose. */}
           <div className="rounded border border-slate-200 p-2" data-testid="font-preview">
             <div className="text-sm" data-size="body">Body text · the prompt you write and the results you read</div>
             <div className="text-xs text-slate-600" data-size="code">Code and hints · a JSON result or a path</div>
@@ -275,12 +245,7 @@ function Appearance() {
   );
 }
 
-/**
- * Three steps of each base colour, for the swatch.
- *
- * Literal values, not `var(--color-slate-*)`: that token is the *chosen* ramp, so five swatches reading it would all look
- * like the one selected — a picker whose options are identical. These are Tailwind's own values for each family.
- */
+// Literal Tailwind values, not `var(--color-slate-*)`: that token is the chosen ramp, so every swatch would look the same.
 const BASE_SWATCH: Record<BaseColor, string[]> = {
   neutral: ["oklch(87% 0 none)", "oklch(55.6% 0 none)", "oklch(37.1% 0 none)"],
   gray: ["oklch(87.2% 0.01 258.338)", "oklch(55.1% 0.027 264.364)", "oklch(37.3% 0.034 259.733)"],
@@ -291,36 +256,14 @@ const BASE_SWATCH: Record<BaseColor, string[]> = {
 
 const SCALE_NAMES: Record<TextScale, string> = { default: "Default", large: "Large", larger: "Larger", largest: "Largest" };
 
-/**
- * The agent CLIs, as cards (task 15.14). Each card is the CLI's name, whether chief found it, and the
- * switch that decides whether chief may use it. The paths are found — `doctor` writes what it detected
- * into the setting — so a card's path field is filled in already, and is only there to be corrected
- * when something was not found or was found in the wrong place.
- *
- * A card that is switched off disappears from every agent picker (the designer's step panel, the
- * workflow's setting, the default here): chief never offers a CLI the person has said not to use.
- */
-/**
- * § chief bot's own configuration (task 15.87).
- *
- * The bot was configured from inside its panel: a model picker and two dropdowns for what it may reach, parked in the
- * strip above the composer on every reply. Those are settings, not conversation controls — a person chooses once and
- * then talks — so they live here with the rest of chief's settings, and the panel keeps a line saying what is in force.
- * Every field saves as it changes; there is no Save button.
- *
- * **Only installed, switched-on CLIs are offered.** A choice that cannot answer is worse than no choice, and the switch
- * above already says which CLIs chief may use.
- *
- * `Auto` is the default and is not a CLI: it keeps the bot following the page, which is what makes a question asked on a
- * run's page answer with that run's CLI, and one asked on the canvas answer with the workflow's own.
- */
+/** chief bot settings (15.87). `auto` is not a CLI: the bot follows the page (a run's CLI, or the workflow's). */
 function BotSettings({ providers }: { providers: ProviderState[] | null }) {
   const [adapter, setAdapter] = useState("auto");
   const [model, setModel] = useState("");
   const [tools, setTools] = useState("read-only");
   const [mcp, setMcp] = useState("none");
   const [defaultAdapter, setDefaultAdapter] = useState("claude-code");
-  /** Mirrors `DEFAULT_CONTEXT_BUDGET` in `ask.ts`: the two must agree, and a case (E15.98-1) checks the default. */
+  // Must match `DEFAULT_CONTEXT_BUDGET` in `ask.ts` (checked by E15.98-1).
   const CONTEXT_BUDGET_DEFAULT = 100_000;
   const [budget, setBudget] = useState(String(CONTEXT_BUDGET_DEFAULT));
   const [loaded, setLoaded] = useState(false);
@@ -343,18 +286,15 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
     catch (e: any) { setError(e.message); }
   };
 
-  // A model belongs to the CLI that offered it: Claude's id sent to Grok Build is rejected by the CLI with a message about
-  // models rather than about the real problem. So changing the CLI clears the model, the rule the panel used.
+  // A model id belongs to its CLI, so changing the CLI clears the model.
   const chooseAdapter = (next: string) => {
     setAdapter(next);
     if (next !== adapter) { setModel(""); void save({ "assistant-adapter": next, "assistant-model": "" }); }
   };
 
-  // The CLI whose models are offered. `auto` has no list of its own — the page decides — so it shows chief's default
-  // CLI's, which is what a run with no opinion of its own would use.
+  // `auto` has no model list of its own: offer the default CLI's.
   const listAdapter = adapter === "auto" ? defaultAdapter : adapter;
-  // Only switched-on CLIs, plus the stored choice itself when its CLI has since been switched off: an option list that
-  // silently dropped it would leave the field reading `Auto` while chief answered with something else.
+  // Keep a stored choice whose CLI was since switched off, or the field would misleadingly read `Auto`.
   const offered = providers ?? [];
   const enabled = offered.filter((p) => p.enabled);
   const shown = adapter === "auto" || offered.some((p) => p.name === adapter);
@@ -377,9 +317,7 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
           </Select>
         </Field>
         <div className="sm:col-span-2 lg:col-span-1" data-testid="setting-bot-model-field">
-          {/* The list is the CLI's, as every model choice in chief is — never one hard-coded here. */}
-          {/* `saySource={false}`: the line under it is the hint, and it is the one that can also say what "Auto" means
-              (which CLI the page will be on). Two of them said the same thing twice, in two names. */}
+          {/* `saySource={false}`: the hint below says the source, including for `auto`. */}
           <ModelSelect adapter={listAdapter} value={model || undefined} testid="setting-bot-model" saySource={false}
             onChange={(v) => { setModel(v); void save({ "assistant-model": v }); }} />
           <p className="mt-1 text-sm text-slate-500" data-testid="bot-model-hint">{modelHint}</p>
@@ -403,19 +341,19 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
           <Input data-testid="setting-bot-context-budget" inputMode="numeric" value={budget} disabled={!loaded}
             onChange={(e) => setBudget(e.target.value)}
             onBlur={(e) => {
-              // Written on blur rather than per keystroke: half a number is not a setting, and "1" would compact at once.
+              // On blur, not per keystroke: a partly typed number would compact at once.
               const n = Number(e.target.value);
               if (!Number.isFinite(n) || n < 10_000) { setBudget(String(CONTEXT_BUDGET_DEFAULT)); void save({ "assistant-context-budget": CONTEXT_BUDGET_DEFAULT }); }
               else void save({ "assistant-context-budget": Math.round(n) });
             }} />
         </Field>
       </div>
-      {/* The safety model, said once where the controls are, rather than in a tooltip nobody opens. */}
       <p className="mt-2 text-xs text-slate-500">Chief never writes MCP configuration itself: the servers are the CLI's, and its own settings decide which of them the bot may call.</p>
     </Card>
   );
 }
 
+/** Agent CLI cards (15.14). A switched-off CLI is offered by no agent picker. */
 function Providers({ providers, loading, defaultAdapter, onChange }: { providers: ProviderState[] | null; loading: boolean; defaultAdapter: string; onChange: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -425,8 +363,7 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
   useEffect(() => {
     if (!providers) return;
     setOpen((cur) => cur ?? providers.find((p) => p.found)?.name ?? providers[0]?.name ?? null);
-    // Seed a field once. Re-seeding on every refresh would overwrite what is being typed: a save calls
-    // back into this component, and the refresh arrives before the next keystroke.
+    // Seed each path once: re-seeding on refresh would overwrite typing.
     setPaths((cur) => {
       const next = { ...cur };
       for (const p of providers) if (next[p.name] === undefined) next[p.name] = p.path ?? "";
@@ -438,20 +375,15 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
     setError(null);
     try {
       if (!on && p.name === defaultAdapter) {
-        // Turning off the CLI every new step uses would leave chief with no default: say so first.
         setError(`${AGENT_LABEL[p.name] ?? p.name} is the default agent CLI. Choose another default below before switching it off.`);
         return;
       }
-      // `.chosen` is what makes this a person's decision, so detection stops overriding it.
+      // `.chosen` stops detection from overriding the person's choice.
       await api("PUT", "/api/settings", { [`${p.name}.enabled`]: on, [`${p.name}.chosen`]: true });
       onChange();
     } catch (e: any) { setError(e.message); }
   };
 
-  /**
-   * A path is saved as it is typed (after a pause), like every other field: there is no Save button, and
-   * a refresh must not lose what was typed (AGENTS.md, "Nothing typed in the web UI may be lost").
-   */
   const pathTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const typePath = (name: string, value: string) => {
     setPaths((cur) => ({ ...cur, [name]: value }));
@@ -493,7 +425,6 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
                 {p.found ? `CLI detected${p.version ? ` · ${p.version}` : ""}` : "CLI not detected"}
               </div>
             </div>
-            {/* A switch, not a checkbox: off means "chief may not use this CLI". */}
             <Button variant="ghost" type="button" role="switch" aria-checked={p.enabled} aria-label={`Use ${AGENT_LABEL[p.name] ?? p.name}`} data-testid={`provider-switch-${p.name}`} disabled={!p.found} title={p.found ? (p.enabled ? "Stop offering this CLI" : "Offer this CLI again") : "Not found: set its path below, or install it"} onClick={(e) => { e.stopPropagation(); void toggle(p, !p.enabled); }}
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${p.enabled ? "bg-primary" : "bg-slate-300"}`}>
               <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-surface shadow transition-all ${p.enabled ? "left-[1.375rem]" : "left-0.5"}`} />

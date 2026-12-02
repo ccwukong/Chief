@@ -8,13 +8,9 @@ import { decideNavigation, decideWindowOpen, readDataUrl } from "./navigation.ts
 import { Sidecar, SidecarError } from "./sidecar.ts";
 import { statusPage } from "./status-page.ts";
 import { checkForUpdate, downloadDmg, type Release } from "./update.ts";
-/**
- * The main process: a window over a `chief serve` it starts itself (dev plan §3 "Desktop
- * application"). The page is the web UI, loaded over HTTP like in a browser, so the REST API and
- * the SSE stream work unchanged; nothing in the window has Node.
- */
+/** Main process: a window over a `chief serve` it starts itself (dev plan §3). The page is loaded over HTTP and has no Node. */
 const root = chiefRoot();
-// Electron's profile (cache, cookies, its own preferences) goes under ~/.chief too, not Application Support.
+// Keeps Electron's profile under ~/.chief, not Application Support.
 app.setPath("userData", profileDir(root));
 app.setName("Chief");
 const log = new Log(logFile(root));
@@ -28,21 +24,15 @@ let quitting = false;
 let confirmingQuit = false;
 let restarts = 0;
 let restarting = false;
-/** Where the bundled server is: beside the app's resources when packaged, `server/` beside the app folder otherwise. */
 function serverScript(): string {
   if (process.env.CHIEF_DESKTOP_SERVER) return process.env.CHIEF_DESKTOP_SERVER;
   const packaged = join(process.resourcesPath, "server", "chief.mjs");
   return existsSync(packaged) ? packaged : join(app.getAppPath(), "..", "server", "chief.mjs");
 }
 const origin = () => (sidecar?.port ? `http://127.0.0.1:${sidecar.port}` : "");
-/**
- * `npm run dev:desktop` sets this to the Vite page. The window is then that page and starts no server
- * of its own: the development loop runs the server from source and the UI keeps its own hot reload.
- */
+/** Set by `npm run dev:desktop` to the Vite page; the window then starts no server of its own. */
 const devUrl = process.env.CHIEF_DESKTOP_DEV_URL?.trim() ?? "";
-/** What the window is allowed to be: its own page's origin, which in a development run is Vite's. */
 const appOrigin = () => origin() || (devUrl ? new URL(devUrl).origin : "");
-/** The app's own page, wherever it is today: the server's URL, or Vite's in a development run. */
 function homeUrl(): string {
   if (devUrl) return devUrl + (lastPath === "/" ? "" : lastPath);
   return origin() ? `${origin()}${lastPath}` : "";
@@ -51,12 +41,11 @@ function show(page: string) {
   win?.loadURL(page).catch(() => { /* replaced by a newer page while loading */ });
   if (win && !win.isVisible()) win.show();
 }
-/** A page of the app, e.g. `#/settings`, wherever the app is today: the server's URL or Vite's. */
 function openInApp(path: string) {
   const base = devUrl || origin();
   if (base) show(`${base}${path}`);
 }
-// ── window geometry, kept in the database like the web UI's other choices about itself ──
+// Window geometry is stored server-side as a draft.
 interface Saved { x: number; y: number; width: number; height: number; maximized?: boolean }
 async function loadBounds(): Promise<Saved | null> {
   try {
@@ -73,7 +62,7 @@ async function saveBounds() {
     await fetch(`${origin()}/api/drafts/${encodeURIComponent(WINDOW_KEY)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }), signal: AbortSignal.timeout(3000) });
   } catch { /* the server is gone; the next launch uses the default */ }
 }
-/** A saved position is used only when it is still on a screen (a disconnected monitor must not hide the window). */
+/** A saved position is used only while it is still on a screen (a monitor may have been disconnected). */
 function visible(b: Rectangle): boolean {
   const d = screen.getDisplayMatching(b).workArea;
   return b.x + b.width > d.x + 60 && b.x < d.x + d.width - 60 && b.y >= d.y - 5 && b.y < d.y + d.height - 60;
@@ -81,14 +70,11 @@ function visible(b: Rectangle): boolean {
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 480, minHeight: 400, show: false, title: "Chief", backgroundColor: nativeTheme.shouldUseDarkColors ? PAGE_DARK : PAGE_LIGHT,
-    // Frameless inset titlebar on macOS (task 15.130): removes the separate native titlebar strip so the app
-    // surface extends to the top edge, with traffic lights centred inside the 72 px left rail.
+    // Inset titlebar (15.130): traffic lights sit inside the 72 px left rail.
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 10, y: 12 } } : {}),
-    // The page is a plain web page: no Node, isolated context, sandboxed renderer.
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   const w = win;
-  // The page's own <title> is "Chief"; keep the window's title that regardless of the page.
   w.on("page-title-updated", (e) => e.preventDefault());
   let timer: NodeJS.Timeout | undefined;
   const later = () => { clearTimeout(timer); timer = setTimeout(() => void saveBounds(), 400); };
@@ -96,14 +82,8 @@ function createWindow() {
   w.on("move", later);
   w.on("closed", () => { win = null; });
   /**
-   * Hide the window and leave chief running. Quit (⌘Q) is what stops the server.
-   *
-   * On macOS a window in **native fullscreen** does not live on the desktop: it has a Space of its own, and
-   * `hide()` on a window inside that Space leaves the Space there with nothing drawn in it — a black screen
-   * that only Quit gets rid of (reported 2026-11-23: *"why everytime i closed the chief desktop app from the
-   * fullscreen mode, it just shows a black screen"*). So the Space has to be given up **first**, and the window
-   * hidden after macOS has finished the transition: `setFullScreen(false)` is asynchronous and returns
-   * immediately, so hiding straight after it hides a window that is still in the Space.
+   * Closing hides the window; only Quit stops the server. A native-fullscreen window must leave its Space
+   * before `hide()`, or macOS leaves a black Space; `setFullScreen(false)` is async, so hide on `leave-full-screen`.
    */
   const hideToBackground = () => {
     w.hide();
@@ -117,11 +97,8 @@ function createWindow() {
     if (leavingFullScreen) return; // a second ⌘W while the Space is closing is not a second close
     if (!w.isFullScreen()) { hideToBackground(); return; }
     leavingFullScreen = true;
-    // The animation takes a moment. The listener is `once` and also catches the case macOS drops the window out
-    // of the Space on its own.
     w.once("leave-full-screen", () => {
       leavingFullScreen = false;
-      // The window may have been asked to quit while the Space was closing.
       if (!win || win.isDestroyed() || quitting) return;
       hideToBackground();
     });
@@ -130,7 +107,6 @@ function createWindow() {
   const wc = w.webContents;
   wc.on("did-navigate", (_e, url) => remember(url));
   wc.on("did-navigate-in-page", (_e, url) => remember(url));
-  // A click on a link, `window.open`, `target="_blank"`: external pages go to the default browser, nothing else is opened.
   wc.setWindowOpenHandler(({ url }) => {
     const d = decideWindowOpen(url, appOrigin());
     if (d.action === "external") { log.note(`opened in the default browser: ${d.url}`); void shell.openExternal(d.url); }
@@ -144,7 +120,6 @@ function createWindow() {
     e.preventDefault();
     log.note(`refused to navigate the window to ${url}: ${d.reason}`);
   });
-  // Page-initiated reloads are the page's own; ⌘R reloads the page, never the process (the menu's role).
   return w;
 }
 function remember(url: string) {
@@ -152,14 +127,13 @@ function remember(url: string) {
   if (!app || !url.startsWith(app)) return;
   lastPath = url.slice(app.length) || "/";
 }
-// ── downloads: a save dialog, never a silent write ──
 function watchDownloads() {
   session.defaultSession.on("will-download", (event, item) => {
     const name = item.getFilename() || "download";
     const url = item.getURL();
     const data = url.startsWith("data:") ? readDataUrl(url) : null;
     if (!data) { item.setSaveDialogOptions({ defaultPath: join(app.getPath("downloads"), name) }); return; }
-    // The designer's Download is a data: URL; the bytes are in hand, so write them where the person says.
+    // The designer's Download is a data: URL; write the bytes ourselves after a save dialog.
     event.preventDefault();
     void (async () => {
       const r = await dialog.showSaveDialog(win ?? undefined as any, { defaultPath: join(app.getPath("downloads"), name) });
@@ -175,24 +149,17 @@ function watchDownloads() {
     })();
   });
 }
-// ── the server ──
 function newSidecar(): Sidecar {
   return new Sidecar({
     runtime: process.execPath, script: serverScript(), env: serverEnv, log,
     onLost: (why) => void recoverFromLoss(why.lines),
   });
 }
-/**
- * The colour behind the page while it loads, so the window never flashes the other theme. It is known
- * for certain once the server has answered (`applyWindowTheme`); before that the system's own setting
- * is the best guess, and it is right for everyone who chose "system" (task 15.8).
- */
+/** Window background while the page loads, so it never flashes the other theme (15.8). */
 const PAGE_LIGHT = "#f6f7f9";
 const PAGE_DARK = "#080c12";
-/** Start the server, then show the app. A server that does not start gets a page that says why. */
 async function boot(): Promise<boolean> {
   if (devUrl) {
-    // The development loop owns the server; the window is only the page, so nothing is started or waited for.
     log.note(`development mode: showing ${devUrl} and starting no server of its own`);
     show(homeUrl());
     await applyWindowTheme();
@@ -221,7 +188,7 @@ async function boot(): Promise<boolean> {
   await applyWindowTheme();
   return true;
 }
-/** The server ended on its own: say so in the window, start it again with a growing delay, and come back to the same page. */
+/** The server ended on its own: restart it with backoff and return to the same page. */
 async function recoverFromLoss(lines: string[]) {
   if (quitting || restarting) return;
   restarting = true;
@@ -244,7 +211,6 @@ async function recoverFromLoss(lines: string[]) {
     show(statusPage({ title: "Chief could not bring its server back", message: "It stopped and did not start again after several tries.", lines, logPath: log.file }));
   } finally { restarting = false; }
 }
-/** Bring the window back, from the Dock icon, a second launch or the Dock's own menu. */
 function revealWindow() {
   if (!win) {
     if (!app.isReady()) return;
@@ -256,11 +222,7 @@ function revealWindow() {
   win.show();
   win.focus();
 }
-/**
- * Quit stops the server, and with it any run in progress (it is marked interrupted and can be
- * resumed). So a run in flight is worth one question; sitting at a gate is not, since nothing is
- * being executed for it.
- */
+/** Quit interrupts running runs, so confirm when any are running; runs waiting at a gate do not count. */
 async function confirmAndQuit(): Promise<void> {
   confirmingQuit = true;
   try {
@@ -289,10 +251,7 @@ async function confirmAndQuit(): Promise<void> {
     confirmingQuit = false;
   }
 }
-/**
- * Keep Electron's native chrome (`nativeTheme.themeSource`) and window background in sync with the
- * theme the person chose in Settings › Appearance (tasks 15.8, 15.130).
- */
+/** Syncs `nativeTheme.themeSource` and the window background with Settings › Appearance (15.8, 15.130). */
 async function applyWindowTheme(): Promise<void> {
   const base = devUrl || origin();
   if (!base || !win || win.isDestroyed()) return;
@@ -306,7 +265,6 @@ async function applyWindowTheme(): Promise<void> {
   const dark = source === "dark" || (source === "system" && nativeTheme.shouldUseDarkColors);
   win.setBackgroundColor(dark ? PAGE_DARK : PAGE_LIGHT);
 }
-/** Re-sync the window theme whenever Settings › Appearance writes `/api/settings` or macOS flips appearance. */
 function watchThemeChanges() {
   session.defaultSession.webRequest.onCompleted(
     { urls: ["http://127.0.0.1:*/api/settings*", "http://localhost:*/api/settings*"] },
@@ -324,7 +282,6 @@ function watchThemeChanges() {
 async function restartServer() {
   if (restarting) return;
   if (devUrl) {
-    // No server here to restart: the development loop owns it (and restarts it on a change).
     log.note("development mode: reloading the page; the server is the development loop's");
     win?.webContents.reload();
     return;
@@ -336,8 +293,6 @@ async function restartServer() {
   } finally { restarting = false; }
   await boot();
 }
-// ── menu ──
-/** What a bug report needs: the versions, where the state is, and which page the window shows. */
 function diagnostics(): string {
   return [
     `Chief ${app.getVersion()}`,
@@ -351,10 +306,7 @@ function diagnostics(): string {
 }
 function buildMenu() {
   const version = app.getVersion();
-  // The native About panel, as every macOS app has it: chief's icon, name and version. No copyright
-  // line and no person's name: the notice that has to travel with a copy of chief is in the app's own
-  // `LICENSE` (`Contents/Resources/server/LICENSE`), which is where Apache-2.0 §4 asks for it. A name in
-  // a menu adds nothing a licence file does not already say, and the licence is the copy that travels.
+  // No copyright line here: the notice travels in the bundled `LICENSE` (Contents/Resources/server/LICENSE).
   app.setAboutPanelOptions({
     applicationName: "Chief",
     applicationVersion: version,
@@ -369,14 +321,12 @@ function buildMenu() {
         { label: "Check for Updates…", click: () => void checkForUpdates({ manual: true }) },
         { type: "separator" },
         { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => openInApp("/#/settings") },
-        // Task 15.6 (a): schedules fire and waiting runs are checked only while Chief runs, so a workflow that takes days
-        // needs Chief to come back after a restart of the Mac. Off unless the person ticks it; the app opens as it does when you start it.
+        // Schedules fire only while Chief runs (15.6). Off by default.
         {
           label: "Start Chief at Login", type: "checkbox", checked: app.getLoginItemSettings().openAtLogin,
           click: (item) => { app.setLoginItemSettings({ openAtLogin: item.checked }); log.note(`start at login: ${item.checked ? "on" : "off"}`); },
         },
         { type: "separator" },
-        // Services is where the system puts the person's own services (an AppleScript, a shortcut).
         { role: "services", submenu: [] },
         { type: "separator" },
         { role: "hide" },
@@ -407,7 +357,6 @@ function buildMenu() {
         { role: "zoomOut", label: "Zoom Out" },
         { type: "separator" },
         { role: "togglefullscreen" },
-        // A development run may open them; a release has no console to open.
         ...(app.isPackaged ? [] : [{ type: "separator" } as const, { role: "toggleDevTools" } as const]),
       ],
     },
@@ -421,22 +370,13 @@ function buildMenu() {
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-  // No window open? The Dock icon is how chief is found and quit (right-click it), which is the whole
-  // point of keeping the app running in the background.
   app.dock?.setMenu(Menu.buildFromTemplate([
     { label: "Open Chief", click: () => revealWindow() },
     { type: "separator" },
     { role: "quit", label: "Quit Chief" },
   ]));
 }
-/**
- * Ask GitHub for the newest release and offer it. This is the one request chief makes on its own: it
- * is in the README and on the landing page as such, and `CHIEF_NO_UPDATE_CHECK=1` turns it off.
- *
- * There is no silent install (see `update.ts`: Squirrel needs a Developer ID, and chief is signed
- * ad hoc). It downloads the `.dmg` the release publishes and opens it, so the same drag-to-Applications
- * window appears as on a first install — the update is one drag, not an invisible swap.
- */
+/** Offers the newest release's .dmg; no silent install (see update.ts). `CHIEF_NO_UPDATE_CHECK=1` skips the automatic check. */
 let checking = false;
 async function checkForUpdates(opts: { manual?: boolean } = {}): Promise<void> {
   if (checking) return;
@@ -461,14 +401,12 @@ async function checkForUpdates(opts: { manual?: boolean } = {}): Promise<void> {
     if (response !== 0) return;
     await offerDownload(release);
   } catch (e: any) {
-    // A check that cannot reach GitHub is not an error a person needs: the app works offline.
     log.note(`could not check for updates: ${e?.message ?? e}`);
     if (opts.manual) await dialog.showMessageBox({ type: "warning", message: "Could not check for updates.", detail: String(e?.message ?? e), buttons: ["OK"] });
   } finally {
     checking = false;
   }
 }
-/** Download to ~/Downloads and open it (which mounts the image and shows the installer window). */
 async function offerDownload(release: Release): Promise<void> {
   const dir = app.getPath("downloads");
   try {
@@ -488,10 +426,7 @@ async function offerDownload(release: Release): Promise<void> {
     }).then(({ response }) => { if (response === 0) void shell.openExternal(release.page); });
   }
 }
-/**
- * How many runs are in flight right now (a run being driven, not one waiting at a gate or paused).
- * Read from the server, so it is the engine's own answer; 0 when the server is not up.
- */async function runningCount(): Promise<number> {
+async function runningCount(): Promise<number> {
   const base = devUrl || origin();
   if (!base) return 0;
   try {
@@ -501,9 +436,8 @@ async function offerDownload(release: Release): Promise<void> {
     return runs.filter((r) => r.status === "running").length;
   } catch { return 0; }
 }
-// ── lifecycle ──
 if (!app.requestSingleInstanceLock()) {
-  // Two windows would be two servers and two schedulers over one database.
+  // A second instance would mean two servers and schedulers over one database.
   log.note("another Chief window is already open; leaving it to that one");
   app.exit(0);
 } else {
@@ -515,9 +449,7 @@ if (!app.requestSingleInstanceLock()) {
     e.preventDefault();
     void confirmAndQuit();
   });
-  // Closing the window is not quitting: chief keeps its server, its runs and its scheduler until
-  // Quit (⌘Q, the Dock's menu, or chief → Quit chief). Schedules that only fire while a window is
-  // open would be no schedule at all, and a run in progress must not be cut by a closed window.
+  // Closing the window is not quitting: the server, runs and scheduler keep going until Quit.
   app.on("window-all-closed", () => { /* macOS keeps the app running; nothing to do */ });
   app.on("activate", () => {
     if (!app.isReady()) return;
@@ -531,13 +463,12 @@ if (!app.requestSingleInstanceLock()) {
     watchThemeChanges();
     createWindow();
     if (!devUrl) {
-      // In a development run there is no sidecar to hand an environment to.
       const login = await loginEnvironment(process.env);
       log.note(`environment from ${login.from}`);
       serverEnv = login.env;
     }
     await boot();
-    // After the server and the window: a check that fails or is slow must never delay chief starting.
+    // Last, so a slow or failing check never delays startup.
     void checkForUpdates();
   });
 }

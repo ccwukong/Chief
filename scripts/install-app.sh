@@ -47,8 +47,7 @@ command -v curl >/dev/null 2>&1 || die "curl is needed to download the app"
 command -v hdiutil >/dev/null 2>&1 || die "hdiutil is needed to open the disk image"
 
 # ── which release ───────────────────────────────────────────────────────────────────────────────
-# The newest tag from the redirect on /releases/latest, so no JSON parser is needed and the answer is
-# the same one github.com/releases sends a browser to.
+# Newest tag from the /releases/latest redirect, so no JSON parser is needed.
 if [ -z "$VERSION" ]; then
   VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -n 's#.*/tag/v##p')"
   [ -n "$VERSION" ] || die "could not read the newest version from GitHub; pass --version x.y.z"
@@ -78,15 +77,12 @@ trap cleanup EXIT INT TERM
 
 say "downloading…"
 curl -fsSL -o "$WORK/$ASSET" "$BASE/$ASSET" || die "download failed: $BASE/$ASSET"
-# The release publishes the digest beside the image, so a truncated or swapped file is caught here
-# rather than at launch. A missing digest is a failure, not a warning.
+# A missing digest is a failure, not a warning.
 curl -fsSL -o "$WORK/$ASSET.sha256" "$BASE/$ASSET.sha256" || die "the release has no .sha256 for $ASSET; refusing to install unverified"
 ( cd "$WORK" && shasum -a 256 -c "$ASSET.sha256" ) || die "the download does not match its published sha256; nothing was installed"
 
 # ── copy the app into place ─────────────────────────────────────────────────────────────────────
-# Two ways to mount, because `hdiutil attach -mountpoint` is deprecated and on macOS 26 fails outright
-# with "Device not configured" (found 2026-11-21 by running it). `diskutil image attach` is the modern
-# form; the plain `hdiutil attach` without `-mountpoint` is the fallback for older systems.
+# `hdiutil attach -mountpoint` fails on macOS 26 ("Device not configured"); plain `hdiutil attach` is the fallback for older systems.
 MOUNT=""
 ATTACH_WITH=""
 attach() {
@@ -105,26 +101,22 @@ detach() {
 }
 
 attach "$WORK/$ASSET" "$MOUNT" || die "could not open the disk image"
-# The bundle is `Chief.app` from 0.5.0 and `chief.app` before it; an older version can be asked for, so the name
-# is the one on the disk image, as it is spelled there.
+# `Chief.app` from 0.5.0, `chief.app` before; use the spelling on the image.
 APP=$(ls "$MOUNT" | grep -ix 'chief\.app' | head -n 1)
 [ -n "$APP" ] && [ -d "$MOUNT/$APP" ] || die "the disk image has no Chief.app in it"
 
 mkdir -p "$DEST" 2>/dev/null || true
-# /Applications is writable by an admin user; when it is not, ~/Applications is the sanctioned place
-# for a per-user app and needs no sudo. Never silently escalate.
+# Fall back to ~/Applications rather than escalating with sudo.
 if [ ! -w "$DEST" ]; then
   DEST="$HOME/Applications"
   mkdir -p "$DEST"
   say "  ($DEST is not writable; installing to $DEST instead)"
 fi
 
-# Either spelling is the same app: `chief.app` before 0.5.0. On a disk that ignores case they are one path;
-# on one that does not, both are looked for, so an upgrade never leaves the old one beside the new.
+# Check both spellings so a case-sensitive disk never keeps the pre-0.5.0 copy beside the new one.
 if [ -e "$DEST/Chief.app" ] || [ -e "$DEST/chief.app" ]; then
   say "replacing the Chief in $DEST"
-  # A running copy holds its files open and the copy below would leave a mixed bundle. Its process is
-  # `Chief`, or `chief` before 0.5.0: matched without case.
+  # Copying over a running app leaves a mixed bundle; the process name is matched without case.
   if pgrep -ix chief >/dev/null 2>&1; then
     say "  quitting the running Chief first"
     osascript -e 'quit app id "dev.chief.app"' >/dev/null 2>&1 || true
@@ -135,13 +127,10 @@ if [ -e "$DEST/Chief.app" ] || [ -e "$DEST/chief.app" ]; then
   rm -rf "$DEST/Chief.app" "$DEST/chief.app"
 fi
 
-# `ditto` keeps the bundle's permissions and resource forks, and copies the signature as it is.
 ditto "$MOUNT/$APP" "$DEST/$APP" || die "could not copy $APP to $DEST"
 detach
 
-# A copy fetched with curl has no quarantine flag, and this says so rather than assuming it: if the
-# flag is there (an older script, a manual download into the same place), print the one line that
-# clears it instead of clearing it silently.
+# Never clear the quarantine flag silently; print the command instead.
 if xattr -p com.apple.quarantine "$DEST/$APP" >/dev/null 2>&1; then
   say ""
   say "installed, but it carries the quarantine flag; clear it with:"

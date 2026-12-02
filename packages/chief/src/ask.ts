@@ -14,18 +14,10 @@ import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUC
 import { addSchedule, checkSchedule, setSchedule } from "./ops.ts";
 import { describeCron, minuteKey, nextRun } from "./util/cron.ts";
 
-/**
- * Ask about a run (task 9.62): a person asks a question about one run and an agent answers it from
- * the run's own record. The agent is given no tools and no MCP servers, so it can only read what
- * chief hands it here, and it cannot run or change anything: it explains and suggests. Everything
- * is written to the run's record like any other exchange with a worker.
- *
- * Nothing in here knows what a workflow is for: the record is described the same way for every run.
- */
+/** Ask about a run (9.62): an agent answers from the run's own record; the exchange is written to that record. */
 
-/** Kinds of the record rows that belong to the conversation about a run. They carry no step. */
+/** Message kinds of the ask conversation; these rows carry no step. */
 export const ASK_KINDS = { question: "ask_question", prompt: "ask_prompt", answer: "ask_answer" } as const;
-/** Record rows of these kinds are the conversation; everything else is the run's own record. */
 const ASK_PREFIX = "ask_";
 
 export interface AskTurn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; error?: string | null } }
@@ -36,18 +28,15 @@ export interface AskResult {
   model: string | null;
   session_id: string | null;
   cost_usd: number;
-  /** The CLI session of the previous answer was continued (the run's record had not changed). */
   resumed: boolean;
   conversation: AskTurn[];
 }
 
-/** The agent CLI that answers: the workflow's, or the default from Settings. */
 export function askAdapter(store: Store, run: RunRow): string {
   const own = run.definition?.agent;
   return typeof own === "string" && own && own !== "default" ? own : store.getSetting<string>("default-adapter", "claude-code");
 }
 
-/** The questions asked about a run and their answers, oldest first. */
 export function askConversation(store: Store, runId: number): AskTurn[] {
   if (!store.getRun(runId)) throw new EngineError(`run ${runId} not found`);
   return store.messages(runId, { kinds: [ASK_KINDS.question, ASK_KINDS.answer] }).map((m) => m.kind === ASK_KINDS.question
@@ -64,9 +53,7 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
   const adapter = getAdapter(store, adapterName);
   const model = v.model || null;
 
-  // A follow-up continues the previous answer's CLI session as long as the run's record has not
-  // grown since (nothing ran, no gate was answered). Otherwise the agent gets the whole record
-  // again, with the earlier questions and answers, in a fresh session.
+  // Resume the previous CLI session only while the run's record has not grown; otherwise start fresh with the full record.
   const recordSize = store.messageCount(runId, { excludeKindPrefix: ASK_PREFIX });
   const earlier = askConversation(store, runId);
   const last = store.messages(runId, { kinds: [ASK_KINDS.answer] }).at(-1);
@@ -80,7 +67,6 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
     let argv: string[] = [];
     const res = await adapter.run({
       prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
-      // The bot is an agent: the same tools and servers a step may use, chosen in the panel (see `assistantTooling`).
       ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin }; })(),
       onEvent: (e) => {
         if (e.type === "sent") { argv = e.argv; store.addMessage(runId, { direction: "in", kind: ASK_KINDS.prompt, content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume } }); }
@@ -92,7 +78,7 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
   let resumed = canResume;
   let { res } = await call(resumed ? followUpPrompt(run, question) : fullPrompt(store, run, question, earlier), resumed ? last!.meta.session_id : null);
   if (res.error && resumed) {
-    // The session is gone (the CLI forgot it, or it is another machine): start over with the whole record.
+    // The CLI may have lost the session: retry fresh.
     resumed = false;
     ({ res } = await call(fullPrompt(store, run, question, earlier), null));
   }
@@ -103,8 +89,6 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
     direction: "out", kind: ASK_KINDS.answer, content: text,
     meta: { adapter: adapterName, model, session_id: res.sessionId, usage: res.usage, cost_usd: cost, resumed, record_messages: recordSize, error },
   });
-  // The CLI's own words, then chief's reading of them: "usage limit" and "model not in your plan" need different
-  // actions, and a generic "agent exited (code 1)" left both looking the same (reported 2026-11-22).
   if (error) {
     const why = explainAgentError(error);
     throw new EngineError(`${adapterName} could not answer: ${error}${why ? `\n\n${why}` : ""}`);
@@ -126,13 +110,7 @@ const INSTRUCTIONS = [
   ...SCHEDULE_INSTRUCTIONS,
 ];
 
-/**
- * What the agent is told about its own reach.
- *
- * It has the underlying CLI's tools and, if allowed, its MCP servers — so the old sentence ("you have no tools … do not
- * pretend to have looked anything up") would make it refuse work it can do, and would be false besides. What it says
- * instead is tied to the settings, so a step-less bot with `tools: none` is told the truth for that case too.
- */
+/** Must match what the call is actually given, or the agent refuses work it can do (or claims work it cannot). */
 function reachInstructions(t: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }): string[] {
   const hasTools = t.builtin !== "none";
   const hasMcp = t.servers.length > 0;
@@ -150,15 +128,7 @@ function reachInstructions(t: { builtin: BuiltinTools; servers: McpServerRow[]; 
   return lines;
 }
 
-/**
- * Creating a workflow from the panel when it is **not** in the designer: a `chief-workflow` block is a proposal for a
- * **new** workflow, which chief offers and the person creates.
- *
- * This is the half that was missing on 2026-11-23. Outside the designer the agent was given neither the workflow format
- * nor any way to send one, so a person who described a workflow from the run list was told *"chief hasn't given me a
- * format for workflow changes in this conversation"* — true, and useless. It had the format in the designer and nowhere
- * else, although describing a workflow is what the panel is for.
- */
+/** Outside the designer a `chief-workflow` block proposes a new workflow, which the person creates. */
 const NEW_WORKFLOW_INSTRUCTIONS = [
   "## Proposing a workflow",
   "- You are **not** in the designer, so there is no canvas to change. When the person asks for a workflow to be built or changed, end your reply with the COMPLETE workflow as one JSON object in a fenced block whose first line is ```chief-workflow — the same format as above. Chief checks it and offers it as a new workflow; the person creates it with one click and lands in the designer with it open. Nothing is created until they do.",
@@ -166,7 +136,6 @@ const NEW_WORKFLOW_INSTRUCTIONS = [
   "- A new workflow cannot carry `model`, `agent` or a script step's `sandbox`: those are the person's choices in the designer, and Chief refuses a workflow that sets them. Leave them out.",
 ];
 
-/** The system prompt for one call: the shared rules plus what this particular agent may reach. */
 function instructionsFor(t: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }): string {
   return [...INSTRUCTIONS, ...reachInstructions(t), ...ASK_WHEN_THIN, ...WORKFLOW_FORMAT, ...NEW_WORKFLOW_INSTRUCTIONS, ""].join("\n");
 }
@@ -186,7 +155,7 @@ function fullPrompt(store: Store, run: RunRow, question: string, earlier: AskTur
 
 // ── the run's record, described for the agent ──────────────────────────────
 
-/** Characters kept per piece. The rest is cut with a marker, so the agent knows it is not seeing all of it. */
+/** Characters kept per piece; the rest is cut with a marker. */
 const LIMIT = { prompt: 3000, result: 3000, reply: 1500, trail: 800, trailRows: 24, answer: 1500, inputs: 2000, total: 160_000 };
 
 function clip(s: string, n: number): string {
@@ -200,7 +169,6 @@ export function describeRun(store: Store, run: RunRow): string {
   if (run.error) out.push(`Run error: ${run.error}`);
   out.push(`Created ${run.created_at}${run.started_at ? `, started ${run.started_at}` : ""}${run.finished_at ? `, finished ${run.finished_at}` : ""}. Cost so far $${(run.cost_usd ?? 0).toFixed(4)} (${run.tokens_in} tokens in, ${run.tokens_out} out).`);
   const def = run.definition ?? {};
-  // The inputs the run ran with: its own values over the workflow's defaults.
   const inputs = mergeInputs(def.inputs, run.inputs);
   if (inputs && Object.keys(inputs).length) out.push("Inputs the run ran with:", "```json", clip(j(inputs), LIMIT.inputs), "```");
   out.push("", "## The workflow's steps, as drawn", "");
@@ -220,7 +188,6 @@ export function describeRun(store: Store, run: RunRow): string {
   const edges = (def.edges ?? []).map((e: any) => (typeof e === "string" ? e : `${e.from} -> ${e.to}`));
   if (edges.length) out.push(`Connections: ${edges.join(", ")}`);
 
-  // The record, grouped by step attempt.
   const byNodeRun = new Map<number, MessageRow[]>();
   for (const m of store.messages(run.id)) if (m.node_run_id != null) (byNodeRun.get(m.node_run_id) ?? byNodeRun.set(m.node_run_id, []).get(m.node_run_id)!).push(m);
   const gates = store.gates({ runId: run.id });
@@ -272,7 +239,6 @@ function describeStep(n: NodeRunRow, msgs: MessageRow[], gates: ReturnType<Store
   if (sent) head.push("", sent.kind === "prompt" ? "Prompt sent to the agent (cut to its start):" : sent.kind === "stdin" ? "What the script was given on stdin:" : "What the person was asked:", clip(sent.content, LIMIT.prompt));
   for (const g of gates) if (g.status !== "waiting") head.push(`The person answered the gate (${g.kind}): ${clip(j(g.answer), LIMIT.reply)}`); else head.push(`This gate is still waiting for the person (${g.kind}, ${g.reason}).`);
 
-  // Tool use, in short: how many calls, which tools.
   const tools = msgs.filter((m) => m.kind === "tool_use");
   if (tools.length) {
     const counts = new Map<string, number>();
@@ -289,7 +255,6 @@ function describeStep(n: NodeRunRow, msgs: MessageRow[], gates: ReturnType<Store
   const stderr = msgs.filter((m) => m.kind === "stderr").at(-1);
   if (stderr?.content.trim()) head.push("", "stderr:", clip(stderr.content, LIMIT.trail));
 
-  // A step that did not complete: its last recorded activity, so that the cause can be seen.
   if (n.status !== "completed") {
     const trail = msgs.filter((m) => ["tool_use", "tool_result", "agent_text", "result", "stdout"].includes(m.kind)).slice(-LIMIT.trailRows);
     if (trail.length) {
@@ -303,50 +268,37 @@ function describeStep(n: NodeRunRow, msgs: MessageRow[], gates: ReturnType<Store
   return head;
 }
 
-// ── the assistant (task 9.64): the chat panel's one conversation, about chief as a whole ──────
+// ── the assistant (9.64): the chat panel ─────────────────────────────────
 
 export interface AssistantTurn {
   id: number; ts: string; role: "user" | "assistant"; text: string;
   meta?: {
     adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null;
-    /** The workflow that was on the designer's canvas when this was asked (task 9.65). */
+    /** The designer canvas's workflow when asked (9.65). */
     workflow?: string | null;
-    /** The change the assistant made to that workflow, if any. */
     change?: WorkflowChange | null;
-    /** Why a change the assistant tried to make was not accepted. */
     change_error?: string | null;
-    /** The schedule it asked chief to write, if any: the page sends it to `/api/schedules`. */
     schedule?: ScheduleChange | null;
-    /** Why a schedule it asked for was not accepted. */
     schedule_error?: string | null;
-    /** Choices the assistant offers for the next message. */
     options?: AssistantOptions | null;
   };
 }
 
-/** A schedule the assistant asked for, checked against the store: what the page should write, and what it is in words. */
+/** A schedule the assistant asked for, checked against the store. */
 export interface ScheduleChange {
   action: "create" | "update" | "delete";
   workflow: string;
-  /** The schedule to change, for an update; null for a new one (the page learns the id when it is written). */
+  /** null for a create until written. */
   id: number | null;
   cron?: string;
   inputs?: Record<string, unknown>;
   enabled?: boolean;
-  /** What it will do, in words, so the panel and the log say the same thing. */
   description: string;
 }
 
 export interface AssistantResult { answer: string; adapter: string; model: string | null; session_id: string | null; cost_usd: number; resumed: boolean; run_id: number | null; workflow: string | null; change: WorkflowChange | null; change_error: string | null; schedule: ScheduleChange | null; schedule_error: string | null; options: AssistantOptions | null; conversation: AssistantTurn[] }
 
-/** The conversation held in the chat panel, oldest first (the prompts sent are kept but not shown). */
-/**
- * What the agent did, in order: one entry per tool call with its result.
- *
- * A conversation with tools is a run, so the panel shows the calls beside the answer instead of hiding them in the
- * record — the same reason a step's row lists its tool calls (asked 2026-11-22: the bot should "implement the full
- * feature of an agent", and an agent whose actions are invisible is a chat box).
- */
+/** The bot's tool calls in order, each paired with its result. */
 export function assistantActions(store: Store, thread?: number): { tool: string; input: unknown; result: string | null; isError: boolean }[] {
   const rows = store.assistantMessages({ roles: ["tool"], thread: thread ?? store.currentAssistantThread() });
   const out: { tool: string; input: unknown; result: string | null; isError: boolean }[] = [];
@@ -370,18 +322,12 @@ export function assistantConversation(store: Store, thread?: number): AssistantT
     : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
 }
 
-/** How many of the latest exchanges a fresh session is reminded of. */
+/** Exchanges a fresh session is reminded of. */
 const HISTORY = 10;
-/** How many exchanges the notes are written from: more than a fresh prompt gets, because the notes *replace* them. */
+/** Exchanges compaction notes are written from; more than HISTORY because the notes replace them. */
 const COMPACT_TURNS = 40;
 
-/**
- * How large a resumed conversation may get before chief compacts it, in tokens as the CLI reports them.
- *
- * A default, and a setting: `assistant-context-budget`. 100k is below Claude's window and above what a CLI
- * with no compaction will hold, so a conversation is compacted before any CLI has to refuse. Measured against the last answer's
- * `input_tokens`, which is what the CLI actually read — not against a model's window, which chief does not know.
- */
+/** Tokens (the last answer's `input_tokens`) a resumed session may reach before compaction; setting `assistant-context-budget`. */
 const DEFAULT_CONTEXT_BUDGET = 100_000;
 export const contextBudget = (store: Store): number => {
   const n = Number(store.getSetting<number>("assistant-context-budget", DEFAULT_CONTEXT_BUDGET));
@@ -389,14 +335,8 @@ export const contextBudget = (store: Store): number => {
 };
 
 /**
- * Write the conversation's memory: a compact, dated summary of everything before `through`, made by asking the CLI.
- *
- * **Why chief does this rather than the CLI.** A resumed session's context is the CLI's own; chief cannot see into it or
- * trim it. Claude Code compacts its own session, but not every CLI does (`cursor-agent`, where this was found, refused outright once it was full) — so a
- * conversation that outgrows a session is only survivable if chief can start a *fresh* one, and a fresh one needs to know
- * what came before. That is this: one call with no session and no tools, and the last exchange of the conversation.
- *
- * The prompt is bounded and the answer is capped, so compaction cannot itself become the thing that overflows.
+ * Chief compacts because not every CLI compacts its own session (cursor-agent refuses once full). Prompt and answer are
+ * both bounded so compaction cannot itself overflow.
  */
 export function compactionPrompt(history: AssistantTurn[]): string {
   return [
@@ -411,38 +351,17 @@ export function compactionPrompt(history: AssistantTurn[]): string {
   ].join("\n");
 }
 
-/** Everything a fresh session should be told about a conversation's past, clipped so it cannot dominate the prompt. */
 export function memoryBlock(memory: string): string {
   return ["## What this conversation has already established", "(Notes Chief wrote when the earlier session grew too large. They are the summary of the conversation before this point.)", "", clip(memory.trim(), 6000)].join("\n");
 }
 
-/** The designer's canvas, sent along with a question asked there: the working copy, valid or not. */
+/** The designer's working copy, valid or not. */
 export interface CanvasInput { definition: unknown; base_dir?: string | null }
 
-/**
- * Answer a question asked in the chat panel. The agent is given an overview of chief (workflows,
- * recent runs, waiting gates) and, when the page shows a run, that run's full record. A follow-up
- * continues the previous CLI session as long as nothing has happened since (same page, no new
- * event, the run's record unchanged); otherwise a fresh session is given everything again, with
- * the latest exchanges of the conversation. The agent has no tools.
- *
- * Asked in the designer (`workflow`, task 9.65), the agent is given the canvas instead and may
- * answer with a changed workflow, which is checked here and returned as `change` for the page to
- * put on the canvas. Nothing is written to the workflow here: the designer's autosave does that.
- * It may also ask for a schedule (`chief-schedule`), which is written here through the same
- * operations the Schedules page uses: a schedule is not a draft, and the answer records what was
- * written (task 15.33).
- */
-/**
- * The answer in flight, and the way to stop it.
- *
- * An agent that can read a repository can also take a while, and an action nobody can stop is not a tool a person will
- * trust. The panel disables Ask while it waits, so one at a time is the true shape of it.
- */
+// One answer at a time: the panel disables Ask while it waits.
 let answering = false;
 let cancelling = false;
 
-/** Stop the answer being written, if there is one: the CLI is signalled the same way a paused run is. */
 export function cancelAssistantAnswer(): boolean {
   if (!answering) return false;
   cancelling = true;
@@ -450,15 +369,8 @@ export function cancelAssistantAnswer(): boolean {
 }
 
 /**
- * What chief bot may reach: its own tools and MCP servers, chosen in the panel and stored as settings.
- *
- * This is what makes it an **agent** rather than a prompt form. An Agent step can read the repository and use the
- * CLI's servers; the bot that designs that step had `builtinTools: "none"` and `servers: []`, so it could not look at
- * the code the step runs on (found 2026-11-22: "chief bot should be a full agent, no?").
- *
- * The loop stays the CLI's — chief never calls a model — and the defaults stay conservative, because the bot can
- * rewrite the canvas: **read-only tools** (Read, Grep, Glob) and **no MCP servers** until the person says otherwise.
- * A write-capable bot reading an untrusted file is how a workflow gets rewritten by something it was asked to read.
+ * The bot's tools and MCP servers, from settings. Defaults are read-only tools and no MCP servers: the bot can rewrite
+ * the canvas, so a write-capable bot reading an untrusted file is a prompt-injection path.
  */
 export function assistantTooling(store: Store, folder: string): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string } {
   const tools = store.getSetting<string>("assistant-tools", "read-only");
@@ -476,30 +388,21 @@ export function assistantTooling(store: Store, folder: string): { builtin: Built
 }
 
 /**
- * The CLI the assistant answers with — **one** answer to that question, used by the picker and by the call.
- *
- * The order is the run's own adapter (a run's page talks about that run), then the workflow's on the canvas (the
- * designer is about that workflow), then the default. This existed in two places before: the panel's `GET` reported
- * the *setting* while the answer used the canvas, so the picker read "from cursor" beside an answer from opencode
- * (reported 2026-11-22). Anything that shows or uses the adapter now asks here.
+ * The single source for the assistant's CLI, used by both the picker and the call. Order: Settings choice, the run's
+ * adapter, the canvas workflow's, then the default if enabled (15.87).
  */
 export function assistantAdapterFor(store: Store, v: { run?: RunRow | null; canvas?: { definition: any } | null }): string {
-  // A CLI chosen for chief bot in Settings wins everywhere: it is a decision about the assistant itself, and a person
-  // who has just said "answer with this one" should not get a different one on a run's page (task 15.87).
   const chosen = store.getSetting<string>("assistant-adapter", "");
   if (chosen && chosen !== "auto") return chosen;
   if (v.run) return askAdapter(store, v.run);
   const own = v.canvas?.definition?.agent;
   if (typeof own === "string" && own && own !== "default") return own;
-  // The default, but only if chief may use it: `default-adapter` can name a CLI that has since been switched off (this
-  // machine's did — `cursor`, off), and the bot would then fail on every question with the CLI's own error. The first
-  // CLI chief may use is the honest fallback, and the panel line says which one answered (task 15.87).
+  // `default-adapter` may name a CLI since switched off.
   const fallback = store.getSetting<string>("default-adapter", "claude-code");
   const may = enabledProviders(store);
   return may.includes(fallback) ? fallback : (may[0] ?? fallback);
 }
 
-/** What a CLI error actually was, said in terms a person can act on. */
 export function explainAgentError(text: string): string | null {
   if (/usage limit|weekly usage|quota|credit|rate.?limit|actionrequired/i.test(text)) {
     return "This CLI's plan or quota refused the request, so this is not something Chief can retry. The message above is the CLI's own: it names the limit and when it resets, or which model is not included. Switch the model in the box below, or use another CLI in Settings › Agent CLIs.";
@@ -514,7 +417,6 @@ export function explainAgentError(text: string): string | null {
 }
 
 export async function assistantAnswer(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null }): Promise<AssistantResult> {
-  // Registered for as long as the answer takes: `cancelAssistantAnswer` signals the CLI's process group.
   cancelling = false;
   answering = true;
   try {
@@ -534,8 +436,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const runId = run?.id ?? null;
   const adapterName = assistantAdapterFor(store, { run, canvas });
   const adapter = getAdapter(store, adapterName);
-  // The model Setting is the default; a request may still name one (the designer's own step models, and the cases that
-  // set one explicitly). An empty setting means the CLI's default, which is what `null` says to the adapter.
+  // null means the CLI's default model.
   const model = v.model || store.getSetting<string>("assistant-model", "") || null;
   const workflowName = canvas ? String(canvas.definition.name ?? "") : null;
 
@@ -545,16 +446,11 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const last = store.assistantMessages({ roles: ["assistant"], limit: 1 })[0];
   const thread = store.currentAssistantThread();
   const memory = store.assistantThreadMemory(thread);
-  // A schedule it just wrote is why a session is not continued: the new schedule's id is one the
-  // conversation has never seen, so the next question starts from a prompt that lists it.
-  //
-  // A **compacted** session is retired too: `compacted_through` is the last message that went into the memory, so a
-  // session whose newest message is at or before it must not be resumed — the next question starts fresh from the
-  // memory. A session begun *after* a compaction resumes normally, which is why this is an id and not a flag.
+  // Not resumed after writing a schedule (the prompt must list its new id) or once compacted. `compactedThrough` is an
+  // id, not a flag, so a session begun after a compaction still resumes.
   const retired = memory.compactedThrough != null && (last?.id ?? 0) <= memory.compactedThrough;
   const canResume = !!last?.meta?.session_id && last.meta.adapter === adapterName && last.meta.fingerprint === fingerprint && !last.meta.error && !last.meta.schedule && !retired;
   const history = assistantConversation(store).slice(-HISTORY * 2);
-  // A fresh session is given the memory; a resumed one does not need it (its own context has all of it).
   const remembered = canResume ? null : memory.memory;
 
   store.addAssistantMessage({ role: "user", content: question, meta: { run_id: runId, model, workflow: workflowName } });
@@ -565,31 +461,20 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const call = (prompt: string, resume: string | null) => adapter.run({
     prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
     ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin }; })(),
-    // A cancel reaches the CLI as a signal to its process group, which is how every other long action in chief stops.
     shouldStop: () => (cancelling ? "cancel" : null),
     onEvent: (e) => {
       if (e.type === "sent") store.addAssistantMessage({ role: "prompt", content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume, run_id: runId, workflow: workflowName } });
-      // The agent's own tool loop, written down as it happens: a conversation with tools is a run, and a run is
-      // recorded in full (AGENTS.md). Without this the bot would be the one execution path in chief with no trace.
+      // Every execution path is recorded in full (AGENTS.md), the bot's tool loop included.
       else if (e.type === "tool_use") store.addAssistantMessage({ role: "tool", content: String(e.name ?? ""), meta: { call: "use", input: e.input ?? null, adapter: adapterName, model } });
       else if (e.type === "tool_result") store.addAssistantMessage({ role: "tool", content: String(e.content ?? "").slice(0, 4000), meta: { call: "result", is_error: !!e.is_error, adapter: adapterName, model } });
     },
   });
-  // The prompt and the call are built from **one** description of the agent's reach, so they cannot disagree: an agent
-  // told it has tools while given none (or the reverse) is what made it refuse work it could do (found 2026-11-22).
+  // The prompt and the call share one description of the agent's reach, so they cannot disagree.
   const reach = () => assistantTooling(store, cwd);
   let memoryNow = remembered;
   const full = () => canvas ? designPrompt(store, canvas, adapterName, question, history, memoryNow) : assistantPrompt(store, run, question, history, reach(), memoryNow);
 
-  /**
-   * Compact first, if this session has grown past the budget.
-   *
-   * On a **resumed** session the context is the CLI's, so the only way to shrink it is to stop using that session: ask it
-   * to write the conversation down, retire the session by recording the message it was compacted through, and answer from
-   * a fresh one that starts with those notes. Doing it here, before the answer, means the answer that follows is the first
-   * one that benefits — and a failure to compact is **not** a failure to answer: the question still goes through on the
-   * session it would have used, because losing the conversation is worse than a large prompt.
-   */
+  // Compact before answering, retiring the session. A failed compaction is not a failed answer: the old session is used.
   const compactedFrom = canResume ? store.assistantThreadSessionTokens(thread) : 0;
   let compacted: number | null = null;
   if (canResume && compactedFrom >= contextBudget(store)) {
@@ -601,8 +486,6 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     if (note) {
       const through = last?.id ?? 0;
       store.setAssistantThreadMemory(thread, note, through);
-      // Recorded as its own row: it was a real invocation with a prompt of its own, and "every run is recorded" applies to
-      // the bot's internal calls too. It is not a conversation turn, so the panel does not show it.
       store.addAssistantMessage({ role: "tool", content: note, thread, meta: { call: "compaction", adapter: adapterName, model, tokens: compactedFrom } });
       memoryNow = note;
       compacted = compactedFrom;
@@ -615,18 +498,11 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   let cost = res.usage?.cost_usd ?? 0;
   const replies = [res.text];
 
-  // A schedule it asked for is checked and written in either mode — the designer's canvas, or the panel
-  // opened on a run or on chief as a whole (task 15.32): scheduling is authoring, and a person who asks
-  // "can you schedule this?" from the run list should not be told no. The workflow it belongs to is the
-  // canvas in the designer, and must be named anywhere else.
+  // Schedules are accepted in every mode (15.32); outside the designer the block must name its workflow.
   const canvasName = canvas ? workflowName : null;
-  // In the designer the agent may also send a whole workflow. One correction is asked for when either the
-  // workflow or the schedule is not acceptable.
+  // One correction round is asked for when the workflow or schedule is refused.
   let text = res.text.trim();
-  /**
-   * A workflow the agent proposed from outside the designer — a new one, checked, waiting for the person to create it.
-   * `null` when it proposed none; `proposalError` when what it sent would not be accepted as a workflow.
-   */
+  /** A new workflow proposed outside the designer, checked, awaiting the person. */
   let proposal: { name: string; definition: any; steps: number } | null = null;
   let proposalError: string | null = null;
   let change: WorkflowChange | null = null;
@@ -637,11 +513,9 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   if (!res.error) {
     let reply = readReply(text);
     let checked = canvas && reply.workflow ? checkProposal(canvas.definition, reply.workflow) : null;
-    // A workflow block is checked in **both** modes now: as a change to the canvas, or — with no canvas — as a new
-    // workflow to propose. A new one is checked against an empty definition, so nothing is inherited from anywhere.
+    // Without a canvas, a proposal is checked against an empty definition so nothing is inherited.
     const proposalProblems = (w: unknown, err: string | undefined, prior: string[]) => {
-      // Nothing sent back when a block was asked for: the reason it was refused still stands, exactly as the canvas path
-      // does it. Without `prior`, a correction that never arrived erased the refusal and the proposal looked like none.
+      // A correction that never arrived keeps the earlier refusal.
       if (!w) return prior;
       if (err) return [err];
       const v = checkProposal({ nodes: [] }, w);
@@ -651,8 +525,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     let sched = checkScheduleReply(store, canvasName, reply, !!canvas);
     let schedProblems = reply.scheduleError ? [reply.scheduleError] : sched.error ? [sched.error] : [];
     if ((problems.length || schedProblems.length) && res.sessionId) {
-      // Kept, because if the correction does not come the reason it was refused is what the person needs
-      // to see — "no corrected schedule was sent" on its own says nothing about what was wrong.
+      // Kept so a correction that never comes still reports the original reason.
       const workflowReasons = problems;
       const scheduleReasons = schedProblems;
       const want = [workflowReasons.length ? "the complete corrected workflow in a ```chief-workflow block" : null, scheduleReasons.length ? "the corrected schedule in a ```chief-schedule block" : null].filter(Boolean).join(" and ");
@@ -663,7 +536,6 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
         res = again;
         reply = readReply(again.text.trim());
         checked = canvas && reply.workflow ? checkProposal(canvas.definition, reply.workflow) : null;
-        // A problem it was asked to fix and did not send again is still that problem.
         problems = canvas
           ? (reply.workflowError ? [reply.workflowError] : checked && !checked.ok ? checked.errors : workflowReasons.length && !reply.workflow ? workflowReasons : [])
           : proposalProblems(reply.workflow, reply.workflowError, workflowReasons);
@@ -673,11 +545,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     }
     text = reply.text;
     options = reply.options ?? null;
-    // Outside the designer a workflow block is a proposal for a **new** workflow, checked like any other: the same rules
-    // (a step's `model`, `agent` and `sandbox` are the person's), against an empty canvas so nothing is inherited. The
-    // reason goes in `proposalError` whether or not a corrected block came back — a correction that did not arrive is
-    // still a refusal the person needs the reason for (the mistake the first version made: it recorded the reason in
-    // `changeError`, which is the canvas's field, so a refused proposal looked like no proposal at all).
+    // Without a canvas a refusal belongs in `proposalError`, not `changeError` (the canvas's field).
     if (!canvas && problems.length) proposalError = problems.join("\n");
     else if (!canvas && reply.workflow) {
       const v = checkProposal({ nodes: [] }, reply.workflow);
@@ -690,8 +558,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     }
     if (schedProblems.length) scheduleError = schedProblems.join("\n");
     else if (sched.change) {
-      // Written here, through the same operation the Schedules page calls: a schedule the person asked for
-      // in the chat is not a draft on a canvas, and the answer then records what was really written.
+      // Written now, not drafted (15.33), so the answer records what was really written.
       try {
         schedule = writeSchedule(store, sched.change);
         if (!text) text = schedule.action === "create" ? "Scheduled." : "Changed the schedule.";
@@ -699,9 +566,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     }
   }
 
-  // A **user's** Stop is not a failure and must not be reported as one: the adapter's `res.error` for that case is the bare
-  // word "cancelled", which the panel rendered in red as "could not answer: cancelled" after a deliberate press. When the
-  // flag came from `cancelAssistantAnswer`, the answer was stopped and that is all that happened; the conversation stays.
+  // A person's Stop is not reported as a failure.
   const stoppedByPerson = cancelling || res.cancelled;
   const error = stoppedByPerson
     ? (res.error && !/cancel|stop|abort|interrupt/i.test(res.error) ? res.error : "stopped")
@@ -710,9 +575,9 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     role: "assistant", content: text,
     meta: {
       adapter: adapterName, model, session_id: res.sessionId, usage: res.usage, cost_usd: cost, resumed, run_id: runId, error,
-      // Set only on the answer that followed a compaction: what the conversation was, in tokens, before it.
+      // Tokens before compaction; set only on the answer that followed one.
       ...(compacted ? { compacted_from: compacted } : {}),
-      // What the canvas is expected to be after this answer: the next question continues the session while it still is.
+      // The canvas expected after this answer; the session resumes while it still matches.
       fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition) }) : fingerprint,
       ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, options, replies }),
     },
@@ -732,18 +597,13 @@ function designFollowUp(question: string): string {
   return ["Follow-up (the canvas is as you last saw or left it).", "", question, "", DESIGN_REMINDER].join("\n");
 }
 
-/**
- * Check a schedule the assistant asked for: the workflow exists, the expression parses and the inputs are
- * enough — the same check the Schedules form gets — and, for a change, that the id belongs to this workflow.
- * Returns what the page should write, or why it cannot.
- */
+/** The Schedules form's check, plus: a change's id must belong to this workflow. */
 function checkScheduleReply(store: Store, canvasName: string | null, reply: { schedule?: ScheduleProposal }, inDesigner = true): { change: ScheduleChange | null; error: string | null } {
   const p = reply.schedule;
   if (!p) return { change: null, error: null };
   try {
     if (p.action === "create") {
-      // The canvas's workflow unless another is named. Outside the designer nothing is implied, so the
-      // block has to say which workflow — the panel is not looking at one.
+      // Outside the designer the workflow must be named.
       const name = p.workflow ?? canvasName;
       if (!name) throw new EngineError(inDesigner ? "this workflow has no name yet: name it before scheduling it" : "say which workflow to schedule, by its name");
       if (!p.workflow && !inDesigner) throw new EngineError("say which workflow to schedule, by its name");
@@ -755,20 +615,15 @@ function checkScheduleReply(store: Store, canvasName: string | null, reply: { sc
     const row = store.schedule(p.id!);
     if (!row) throw new EngineError(`schedule ${p.id} not found`);
     if (p.action === "delete") {
-      // The same ownership rule as an update: a conversation about one workflow does not reach into another's schedule.
       const targetName = p.workflow ?? canvasName;
       if (targetName && targetName !== row.workflow_name) throw new EngineError(`schedule ${p.id} belongs to "${row.workflow_name}", not "${targetName}"`);
-      // The cron and inputs travel with the change, so the answer can say exactly what went and what to write to bring it
-      // back: a delete is not recoverable in place, and a person who asked for the wrong #id has to be able to undo it.
+      // Cron and inputs are kept so a mistaken delete can be recreated.
       return { change: { action: "delete", workflow: row.workflow_name, id: row.id, cron: row.cron, inputs: row.inputs ?? {}, description: cronPhrase(row.cron) }, error: null };
     }
-    // Which workflow this is about: the one named, or the one on the canvas. Changing a schedule of
-    // another workflow is only done when that workflow is named, so a conversation about this canvas
-    // cannot quietly reach into a different one.
+    // Another workflow's schedule is touched only when that workflow is named.
     const target = p.workflow ?? canvasName;
     if (target && target !== row.workflow_name) throw new EngineError(`schedule ${p.id} belongs to "${row.workflow_name}", not "${target}"`);
-    // The pair it will become is what is checked, not just the field that changed: a new expression with
-    // the old inputs may need an input the old one did not.
+    // Check the resulting cron+inputs pair: a new cron may need inputs the old one did not.
     const checked = checkSchedule(store, row.workflow_name, p.cron ?? row.cron, p.inputs ?? row.inputs ?? {});
     const enabled = p.enabled ?? !!row.enabled;
     return {
@@ -780,13 +635,11 @@ function checkScheduleReply(store: Store, canvasName: string | null, reply: { sc
   }
 }
 
-/** An expression in words and when it next fires, so a reply can be checked at a glance. */
 function cronPhrase(cron: string): string {
   const next = nextRun(cron);
   return `${describeCron(cron)}${next ? ` (next ${minuteKey(next)})` : ""}`;
 }
 
-/** Write a schedule the assistant asked for, through the same operations the Schedules page uses, and return it with its id. */
 function writeSchedule(store: Store, c: ScheduleChange): ScheduleChange {
   if (c.action === "delete") {
     if (!store.removeSchedule(c.id!)) throw new EngineError(`schedule ${c.id} not found`);
@@ -805,17 +658,13 @@ function writeSchedule(store: Store, c: ScheduleChange): ScheduleChange {
 function designPrompt(store: Store, canvas: { definition: any; baseDir: string | null }, adapterName: string, question: string, history: AssistantTurn[], memory?: string | null): string {
   const name = typeof canvas.definition.name === "string" ? canvas.definition.name : "";
   const stored = name ? store.getWorkflow(name) : null;
-  // The folder its steps run in: the one typed, the stored one, or the default one for its name (as the designer's server list does).
+  // Same folder resolution as the designer's server list.
   const set = store.getSetting<string | null>("workspace-dir", null);
   const workspace = resolve(set ? set.replace(/^~(?=$|\/)/, homedir()) : defaultWorkspace());
   const folder = canvas.baseDir ?? stored?.base_dir ?? (name ? join(workspace, name) : workspace);
-  // What the CLI reported there; chief keeps no server list of its own.
   const rows = store.mcpServers(adapterName, resolve(folder));
   const servers = (rows.length ? rows : store.mcpServers(adapterName, workspace)).map((s) => ({ name: s.name, status: String(s.config?.status ?? "unknown") }));
   const parts = [DESIGN_INSTRUCTIONS, "", "## What the person says", "", question, "", describeCanvas({ definition: canvas.definition, version: stored?.version ?? null, baseDir: folder, servers, taken: store.listWorkflows().map((w) => w.name), schedules: name ? store.schedules().filter((s) => s.workflow_name === name).map((s) => ({ id: s.id, cron: s.cron, inputs: s.inputs, enabled: !!s.enabled })) : [] })];
-  // The rest of chief, so a question asked here ("which runs failed?", "what is waiting for me?") gets an
-  // answer about this machine instead of a refusal: the panel follows the page, and people ask it whatever
-  // is on their mind while designing (reported 2026-11-21: it declined a question it could have answered).
   parts.push("", describeOverview(store, null));
   if (memory) parts.push("", memoryBlock(memory));
   if (history.length) {
@@ -831,7 +680,6 @@ function assistantFollowUp(run: RunRow | null, question: string): string {
 
 function assistantPrompt(store: Store, run: RunRow | null, question: string, history: AssistantTurn[], reach?: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }, memory?: string | null): string {
   const parts = [reach ? instructionsFor(reach) : INSTRUCTIONS.join("\n"), "", "## The question", "", run ? `(The person is looking at the page of run #${run.id}.)` : "(The person is not looking at a particular run.)", "", question, "", describeOverview(store, run?.id ?? null)];
-  // Before the earlier questions: this is the conversation compressed, and the turns below are only the recent ones.
   if (memory) parts.push("", memoryBlock(memory));
   if (run) parts.push("", "# The run the person is looking at", "", describeRun(store, run));
   if (history.length) {
@@ -841,7 +689,6 @@ function assistantPrompt(store: Store, run: RunRow | null, question: string, his
   return parts.join("\n");
 }
 
-/** Chief as a whole, in short: the workflows, the recent runs and the gates waiting for the person. */
 function describeOverview(store: Store, openRunId: number | null): string {
   const out: string[] = ["# Chief right now", "", "## Workflows", ""];
   const workflows = store.listWorkflows();
@@ -850,8 +697,7 @@ function describeOverview(store: Store, openRunId: number | null): string {
     const steps = (w.definition?.nodes ?? []).map((n: any) => `${n.id} (${n.type})`);
     out.push(`- ${w.name} (version ${w.version}): ${steps.length ? steps.join(", ") : "no steps"}`);
   }
-  // Each workflow's schedules, with the ids the schedule block needs: without them "pause the daily one"
-  // cannot be carried out from this panel, which is where people ask (task 15.32).
+  // Ids are listed because the schedule block needs them (15.32).
   const all = store.schedules();
   out.push("", "## Schedules", "");
   if (!all.length) out.push("None yet. A schedule is how a workflow starts by itself.");

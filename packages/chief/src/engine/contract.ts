@@ -40,17 +40,14 @@ export function answerPrompt(answer: { decision?: string; value?: unknown; text?
   return parts.join("\n");
 }
 
-/** Pull the final JSON value out of an agent reply: last fenced block, else the last parseable object. */
-/**
- * What an agent wrote besides its JSON result: the reply with the final fenced JSON block taken
- * out. Kept so that content a step put in prose is not lost to the steps after it.
- */
+/** The reply with the final fenced JSON block taken out, so prose is not lost to later steps. */
 export function proseOf(text: string): string {
   const fences = [...text.matchAll(/```(?:json)?\s*\n[\s\S]*?```/g)];
   const last = fences.at(-1);
   return (last ? text.slice(0, last.index) + text.slice(last.index! + last[0].length) : text).trim();
 }
 
+/** The final JSON value of an agent reply: last fenced block, else the last parseable object. */
 export function extractJson(text: string): { ok: true; value: any } | { ok: false; problem: string } {
   const tryParse = (s: string) => { try { return { ok: true as const, value: JSON.parse(s) }; } catch { return null; } };
   const fences = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map((m) => m[1].trim());

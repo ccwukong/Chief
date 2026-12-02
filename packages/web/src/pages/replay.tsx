@@ -8,13 +8,7 @@ import { Card } from "../components/ui/card";
 
 interface Msg { id: number; node_id: string | null; node_run_id: number | null; ts: string; direction: "in" | "out" | "user" | "system"; kind: string; content: string; meta: any }
 
-/**
- * One line for an event chief wrote into the record: its payload, as `key value · key value`.
- *
- * Events have no `content` — the payload lives in `meta`, because it is what the engine reported rather than something a
- * worker was sent or said. Without this the row read "(no content)" and the facts were two clicks away in Details, which is
- * why a separate event-log panel existed. `node_id` is already in the row's own label, so it is left out here.
- */
+/** An engine event's payload (events keep it in `meta`, not `content`) as `key value · key value`; `node_id` is omitted. */
 function payloadLine(meta: any): string {
   if (!meta || typeof meta !== "object") return "";
   return Object.entries(meta)
@@ -30,11 +24,7 @@ const WHO: Record<string, [string, string]> = {
   system: ["· Chief", "bg-slate-100 text-slate-700"],
 };
 
-/**
- * Plays back everything recorded for a run, in order: prompts as sent, agent replies, tool calls
- * and their results, script input and output, your answers, status changes and errors.
- * It reads the stored record; nothing is executed again.
- */
+/** Plays back a run's stored record in order; nothing is executed again. */
 export function Replay({ runId, count }: { runId: number; count: number }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [node, setNode] = useState("");
@@ -65,8 +55,7 @@ export function Replay({ runId, count }: { runId: number; count: number }) {
     return () => clearTimeout(t);
   }, [playing, at, shown.length]);
 
-  // Keep the current message in view inside the list of messages. Only the list is scrolled, never the
-  // page: scrolling the page here moved a run that had just been opened down to its replay.
+  // Scroll only the message list, never the page.
   useEffect(() => {
     const row = document.querySelector<HTMLElement>(`[data-replay-row="${cur?.id}"]`);
     let list = row?.parentElement ?? null;
@@ -119,8 +108,7 @@ export function Replay({ runId, count }: { runId: number; count: number }) {
                 ? <JsonCode testid="replay-content" maxRows={20} value={cur.content} />
                 : cur.content || payloadLine(cur.meta)
                   ? <pre data-testid="replay-content" className="mono max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 text-xs">{cur.content || payloadLine(cur.meta)}</pre>
-                  // A transition chief reported with nothing in it (`run_started`, `run_completed`): the head above already
-                  // says which one it was and when. A "(nothing reported)" box here would be a third way of saying nothing.
+                  // An empty transition (`run_started`, …): the head already says it all.
                   : null}
               {cur.meta && Object.keys(cur.meta).length > 0 && (
                 <details className="mt-1 text-xs text-slate-600"><summary className="cursor-pointer">Details</summary><div className="mt-1"><JsonCode testid="replay-meta" maxRows={12} value={JSON.stringify(cur.meta, null, 2)} /></div></details>

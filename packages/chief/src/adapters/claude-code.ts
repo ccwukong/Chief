@@ -7,14 +7,11 @@ import { compareVersions, emptyUsage, redact, slugServer, type AdapterInfo, type
 
 const MIN_VERSION = "2.1.300";
 
-/** Tool-name prefix Claude Code gives a server: `mcp__` + the name with unsafe characters replaced. */
 export const claudeToolPrefix = (cliName: string) => "mcp__" + cliName.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 /**
- * Built-in tools that change something, run code, reach the network or start other agents.
- * `ListAgents`, `ReportFindings` and `TaskStop` are deliberately NOT listed: when ToolSearch is the
- * only built-in tool left, Claude Code 2.1.311 stops offering ToolSearch to the model, and with it
- * every MCP connector. Those three are inert in a headless session.
+ * Built-in tools that act. `ListAgents`, `ReportFindings` and `TaskStop` are deliberately absent: if ToolSearch
+ * is the only built-in left, Claude Code stops offering it, and with it every MCP connector.
  */
 const ACTING_TOOLS = [
   "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Workflow", "Skill",
@@ -24,27 +21,19 @@ const ACTING_TOOLS = [
 ];
 const READ_TOOLS = ["Read", "Grep", "Glob"];
 
-/** Prompt of the throw-away session used to read the server list. The session is killed before it matters. */
 export const MCP_PROBE_PROMPT = "chief-mcp-probe: reply with the single word ok";
 
 function readJson(path: string): any {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-/**
- * Claude Code in headless mode (`claude -p --output-format stream-json`).
- * See docs/adapters/claude-code.md for the spiked contract.
- */
+/** Claude Code headless (`claude -p --output-format stream-json`); contract in docs/adapters/claude-code.md. */
 export class ClaudeCodeAdapter implements AgentAdapter {
   readonly name = "claude-code";
   private bin: string;
   constructor(bin: string = "claude") { this.bin = bin; }
 
-  /**
-   * `claude mcp add` / `remove`, which is the supported way in — chief does not touch `~/.claude.json`.
-   * That file is Claude Code's own state (66 top-level keys, five thousand lines, rewritten on every
-   * launch), so editing it by hand would be a race against the CLI; this asks the CLI instead.
-   */
+  /** Never edit `~/.claude.json` directly: the CLI rewrites it on every launch. */
   mcpWrite(req: McpWriteRequest): McpWritePlan {
     const scope = req.scope && ["local", "user", "project"].includes(req.scope) ? ["--scope", req.scope] : [];
     if (req.action === "remove") {
@@ -61,12 +50,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return { argv, command: redact(argv).join(" ") };
   }
 
-  /**
-   * `claude mcp login <name> --no-browser`: the CLI prints an authorization URL and waits for the
-   * redirect on stdin, which is what makes the whole flow possible inside chief's window instead of a
-   * terminal. `--no-browser` is the documented flag for a headless session ("paste the redirect URL
-   * back when prompted"), not a hack. Credentials go to the CLI — chief never sees or stores them.
-   */
+  /** `--no-browser`: the CLI prints the auth URL and reads the redirect on stdin. Credentials stay with the CLI. */
   mcpAuth(req: { action: "login" | "logout"; name: string }): McpAuthPlan {
     if (req.action === "logout") {
       const argv = [this.bin, "mcp", "logout", req.name];
@@ -85,11 +69,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return { name: this.name, found: true, path, version, minVersion: MIN_VERSION, ok, note: ok ? undefined : `needs ${MIN_VERSION} or newer` };
   }
 
-  /**
-   * The servers Claude Code itself has, with their connection status, read from the `init` line
-   * of a throw-away headless session (about 2 s). The session is ended as soon as that line
-   * arrives. chief keeps no MCP configuration of its own: this list is the only source.
-   */
+  /** Servers and status from the `init` line of a throw-away session, killed as soon as that line arrives. */
   private async probe(cwd: string): Promise<{ name: string; status: string }[] | null> {
     let servers: { name: string; status: string }[] | null = null;
     await runProcess({
@@ -120,10 +100,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return out;
   }
 
-  /**
-   * Ask Claude Code over its SDK control protocol. A stream-json session answers `control_request`
-   * lines without any prompt or model call. `onResponse` returns true when it has what it needs.
-   */
+  /** SDK control protocol: a stream-json session answers `control_request` lines with no model call. `onResponse` returns true when done. */
   private async control(cwd: string, first: object, onResponse: (response: any, send: (request: object) => void, elapsedMs: number) => boolean, timeoutMs: number): Promise<boolean> {
     let proc: ChildProcess;
     try {
@@ -155,12 +132,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return done;
   }
 
-  /**
-   * The servers Claude Code has and whether it is connected to each, from the control request
-   * `mcp_status`. Servers connect in the background after the session starts, so the first
-   * answers can be empty or "pending": the request is repeated until the list has stopped
-   * changing and nothing is pending (seen to take about 4 s with 51 servers), at most 12 s.
-   */
+  /** `mcp_status`, polled: servers connect in the background, so early answers are empty or "pending". */
   private async mcpStatus(cwd: string): Promise<{ name: string; status: string; scope?: string; config?: any }[] | null> {
     let last: any[] | null = null;
     let stable = 0;
@@ -181,16 +153,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   async discoverMcp(cwd: string = process.cwd()) {
-    // 1. The control protocol: complete and settled. 2. The session's init line: fast, but it can
-    // list nothing when the servers have not loaded yet, so an empty answer there is not believed.
-    // 3. `claude mcp list`: slow (it health-checks every server), always complete.
+    // Control protocol, then the init line (an empty answer there is not believed), then slow `claude mcp list`.
     let found: { name: string; status: string; detail?: string; scope?: string; config?: any }[] | null = await this.mcpStatus(cwd);
     if (!found) {
       const probed = await this.probe(cwd);
       found = probed && probed.length ? probed : null;
     }
     if (!found) found = await this.listCommand(cwd);
-    // Definitions of servers configured in files, needed to scope them with --strict-mcp-config.
+    // File-configured definitions, needed for --strict-mcp-config.
     const defs: Record<string, any> = {};
     const userCfg = readJson(join(homedir(), ".claude.json"));
     Object.assign(defs, userCfg?.mcpServers ?? {}, userCfg?.projects?.[cwd]?.mcpServers ?? {}, readJson(join(cwd, ".mcp.json"))?.mcpServers ?? {});
@@ -219,10 +189,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return out;
   }
 
-  /**
-   * Claude Code's own model list, read through its SDK control protocol: an `initialize` control
-   * request on a stream-json session returns `models` without any prompt or model call (about 0.2 s).
-   */
+  /** `initialize` over the control protocol returns `models` without a model call. */
   async listModels(): Promise<{ models: ModelChoice[]; note?: string }> {
     let models: any[] | null = null;
     await this.control(process.cwd(), { subtype: "initialize" }, (response) => { models = (response?.response ?? response)?.models ?? []; return true; }, 20_000);
@@ -247,8 +214,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const prefix = (s: { config: any }) => s.config?.tool_prefix as string;
     for (const s of req.servers) allowed.push(prefix(s));
 
-    // Only file-configured servers can be passed explicitly. When the node uses nothing else,
-    // strict mode keeps every other server (and its tool definitions) out of the session.
+    // Only file-configured servers can be passed explicitly; otherwise the rest are denied by tool prefix.
     if (req.servers.every((s) => s.config?.scope === "config" && s.config?.def)) {
       const mcpServers = Object.fromEntries(req.servers.map((s) => [s.config.cli_name, s.config.def]));
       args.push("--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers }));
@@ -257,9 +223,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       for (const s of req.allServers) if (!chosen.has(s.name) && prefix(s)) disallowed.push(prefix(s));
     }
 
-    // Built-in tools are hidden with a deny list. `--tools` cannot be used for this: it also
-    // removes every MCP server from the session (observed on 2.1.311). Anything the list misses
-    // still needs a permission nobody can grant (`--permission-prompts none`).
+    // Deny list, not `--tools`: `--tools` also removes every MCP server from the session.
     if (req.builtinTools !== "default") {
       const keep = req.builtinTools === "none" ? [] : req.builtinTools === "read-only" ? READ_TOOLS : req.builtinTools;
       allowed.push(...keep);
@@ -271,11 +235,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return args;
   }
 
-  /**
-   * Connectors start as "pending" in headless mode, so their tools are not listed up front and
-   * the model may conclude it has none. Telling it which servers it has, and how to load their
-   * tools, makes that reliable (observed with the real CLI, case E2.2-5).
-   */
+  /** Headless connectors start "pending", so the model may think it has none unless told (E2.2-5). */
   mcpHint(req: AgentRequest): string {
     if (req.resumeSessionId || !req.servers.length) return "";
     const list = req.servers.map((s) => `${s.config?.cli_name ?? s.name} (tool names start with \`${s.config?.tool_prefix}__\`)`).join("; ");

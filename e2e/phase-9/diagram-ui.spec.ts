@@ -26,7 +26,6 @@ edges: [plan -> slow, slow -> check, check -> each]
   await srv.api("POST", "/api/runs", { workflow: "live" });
   await page.goto(srv.url + "/#/runs/1");
 
-  // While the slow step works: the first step is done, the slow one is in progress with the arrow into it moving, the rest not reached.
   const diagram = tid(page, "run-diagram");
   await expect(diagram).toBeVisible();
   await expect(tid(page, "diagram-node-slow")).toHaveAttribute("data-status", "running");
@@ -39,13 +38,11 @@ edges: [plan -> slow, slow -> check, check -> each]
   await expect(tid(page, "diagram-node-each")).toHaveAttribute("data-status", "pending");
   await expect(tid(page, "diagram-legend")).toContainText("in progress");
 
-  // The gate: marked as waiting for an answer; the arrow into it moves now.
   await expect(tid(page, "diagram-node-check")).toHaveAttribute("data-status", "waiting_gate", { timeout: 20_000 });
   await expect(tid(page, "diagram-node-slow")).toHaveAttribute("data-status", "completed");
   await expect(edge(page, "slow", "check")).toHaveClass(/animated/);
   await expect(edge(page, "plan", "slow")).not.toHaveClass(/animated/);
 
-  // Clicking a step of the diagram opens its row; a step not reached opens its entry under "Not started yet".
   await tid(page, "diagram-node-plan").click();
   await expect(tid(page, "node-details")).toHaveAttribute("data-for", "plan");
   await tid(page, "diagram-node-check").click();
@@ -53,8 +50,7 @@ edges: [plan -> slow, slow -> check, check -> each]
   await tid(page, "diagram-node-each").click();
   await expect(tid(page, "pending-step-each").locator("button").first()).toHaveAttribute("aria-expanded", "true");
 
-  // After the answer the map reports its items and every step ends green. The card is inside the gate's own tab, and
-  // opening the not-started entry above left the view there.
+  // The card is inside the gate's own tab; opening the not-started entry above left the view there.
   await showStep(page, "check");
   await tid(page, "gate-approve").click();
   await expect(tid(page, "run-status")).toHaveText("completed");
@@ -81,7 +77,6 @@ edges: [a -> b, b -> c]
   await expect(tid(page, "diagram-node-c")).toHaveAttribute("data-status", "pending");
   await expect(tid(page, "diagram-node-a")).toHaveAttribute("data-status", "completed");
 
-  // Change its model from the row the diagram opens, resume: in progress (try 2), then green.
   await tid(page, "diagram-node-b").click();
   await expect(tid(page, "node-details")).toHaveAttribute("data-for", "b");
   await tid(page, "step-model-select").selectOption("opus");
@@ -95,11 +90,7 @@ edges: [a -> b, b -> c]
 });
 
 test("E9.57-1 the run diagram keeps the wheel for the page, and a step still opens on click", async ({ chief, boot, page }) => {
-  // This case used to assert that the diagram "cannot be dragged, scrolled or zoomed away". That was the
-  // design until 2026-11-21, when it was reported as the bug: a workflow wider than the box could not be
-  // read, and there was no way back after panning. It now pans and zooms (E15.48-1), so what is left here
-  // is the part that is still a rule — the wheel belongs to the page this diagram sits in, so scrolling
-  // over it moves the page rather than being trapped in a 288 px band.
+  // The wheel belongs to the page: scrolling over the diagram moves the page instead of being trapped in its 288 px band.
   chief.importWorkflow(`
 name: still
 nodes:
@@ -112,9 +103,7 @@ edges: [a -> b]
   await page.goto(srv.url + "/#/runs/1");
   await expect(tid(page, "run-status")).toHaveText("completed");
   const node = tid(page, "diagram-node-a"), canvas = tid(page, "run-diagram-canvas");
-  // The wheel over the diagram scrolls the page instead of being swallowed by the canvas. The resize comes
-  // first and the canvas is brought back into view after it: resizing a page that was scrolled moves the
-  // diagram off screen, and a wheel at a point outside the window goes nowhere (this case failed that way).
+  // Resize first, then bring the canvas back into view: a wheel at a point outside the window goes nowhere.
   await page.setViewportSize({ width: 1100, height: 400 });
   await canvas.scrollIntoViewIfNeeded();
   const c = (await canvas.boundingBox())!;
@@ -124,7 +113,6 @@ edges: [a -> b]
   const y0 = (await canvas.boundingBox())!.y;
   await page.mouse.wheel(0, 200);
   await expect.poll(async () => (await canvas.boundingBox())!.y).toBeLessThan(y0);
-  // A step can still be clicked to open its row, which is what the diagram is for.
   await node.click();
   await expect(tid(page, "node-details")).toHaveAttribute("data-for", "a");
 });
@@ -142,7 +130,7 @@ edges: [first -> second]
   await page.goto(srv.url + "/#/runs/1");
   const node = tid(page, "diagram-node-first");
   await expect(node).toBeVisible();
-  // It sits below the run's header and gates: a mouse drag needs it on screen, not merely in the document.
+  // A mouse drag needs it on screen, not merely in the document.
   await tid(page, "run-diagram-canvas").scrollIntoViewIfNeeded();
 
   // The pane's own transform: what "moved" and "zoomed" mean, without trusting a control's label.
@@ -152,13 +140,10 @@ edges: [first -> second]
     const box = (await node.boundingBox())!, pane = (await tid(page, "run-diagram-canvas").boundingBox())!;
     return box.x >= pane.x - 1 && box.x + box.width <= pane.x + pane.width + 1 && box.y >= pane.y - 1 && box.y + box.height <= pane.y + pane.height + 1;
   };
-  // It opens fitted: the whole workflow is in the box.
   expect(await shown(), "the workflow is fitted when the diagram opens").toBe(true);
   const opened = await transform();
 
-  // Dragging the background moves it (reported 2026-11-21: "a user still can't move around the canvas").
-  // The drag must start on an empty spot: a step is not draggable, so starting on one would move nothing —
-  // and that is the mistake this case made first.
+  // The drag starts on an empty spot: a step is not draggable.
   const pane = (await tid(page, "run-diagram-canvas").boundingBox())!;
   const steps = await page.locator(".react-flow__node").evaluateAll((els) => els.map((e) => {
     const r = e.getBoundingClientRect();
@@ -180,7 +165,6 @@ edges: [first -> second]
   await page.waitForTimeout(600);
   expect(await transform(), "the chosen view survives a resize").toBe(panned);
 
-  // The way back: one labelled control, and the whole workflow is in the box again.
   const fit = tid(page, "diagram-fit");
   await expect(fit).toHaveAttribute("aria-label", "Fit the whole workflow in the diagram");
   await fit.click();
@@ -188,17 +172,14 @@ edges: [first -> second]
   // Polled: the view is animated into place, so a single read can catch the frame before it moves.
   await expect.poll(transform, { message: "the fit control moves the view back" }).not.toBe(panned);
 
-  // Zooming: the library's zoom-in control changes the scale, and double-click on the background does too.
   const scale = async () => Number(/matrix\(([^)]+)\)/.exec(await transform())![1].split(",")[0]);
   const before = await scale();
   await tid(page, "run-diagram-canvas").locator(".react-flow__controls-zoomin").click();
   await expect.poll(scale).toBeGreaterThan(before);
 
-  // A step is still clickable while the pane is draggable: it opens, and no drag was started.
   await tid(page, "diagram-node-first").click();
   await expect(tid(page, "node-details")).toHaveAttribute("data-for", "first");
 
-  // And the way into the designer: the workflow as it is now, not this run's frozen version.
   const edit = tid(page, "diagram-edit");
   await expect(edit).toHaveAttribute("href", "#/designer/viewable");
   await expect(edit).toHaveAttribute("title", /keeps the version it started with/);

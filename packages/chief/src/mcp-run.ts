@@ -1,18 +1,6 @@
 /**
- * Run one of the CLI's own `mcp` commands, the way a person would type it, and show what it prints.
- *
- * The page shows the exact command (`claude mcp add --transport stdio slack -- npx -y pkg`), the person edits the
- * name or the package in place, presses Run, and reads the output as it arrives — including the messages a stdio
- * server prints while the CLI starts it.
- *
- * **No shell.** The text is split by a tokenizer of our own, so `"` and `'` group an argument and nothing is ever
- * expanded, substituted or piped: `$(…)`, `|`, `;`, backticks and globs are passed as ordinary characters, which is
- * also why a value can contain a space without quoting beyond what the CLI itself expects. On top of that the argv
- * is checked before it runs: it must start with **this adapter's own program** and its second word must be `mcp`, so
- * the box can only ever run the CLI's MCP command and not, say, `rm`.
- *
- * Why not just run anything: a free-text command box that runs what it is given is a remote shell for anything that
- * can reach the local server. This one is a shortcut for one family of commands, and says so when it is not one.
+ * Runs one of the CLI's own `mcp` commands typed in a box. No shell: our tokenizer expands nothing, and the
+ * argv must be this adapter's program followed by `mcp`, so the box cannot become a remote shell.
  */
 import { adapterBin, adapterPrograms, getAdapter } from "./adapters/index.ts";
 import type { Store } from "./store/store.ts";
@@ -27,7 +15,7 @@ export interface CmdRun {
   /** What will actually run, quoted for reading. */
   command: string;
   status: CmdStatus;
-  /** Every line the command printed, in order, as it arrived: stdout and stderr interleaved by arrival. */
+  /** stdout and stderr lines, interleaved by arrival. */
   lines: string[];
   exitCode: number | null;
   startedAt: number;
@@ -38,12 +26,7 @@ interface Live extends CmdRun {
   cancel: () => void;
 }
 
-/**
- * Split a command line into argv, POSIX-style for quoting only.
- *
- * `'…'` is literal, `"…"` allows `\"` and `\\`, a backslash outside quotes escapes the next character, and
- * whitespace separates words. Nothing else is special: there is no expansion, no comment, no operator.
- */
+/** POSIX-style quoting only: no expansion, comments or operators. */
 export function splitCommand(text: string): string[] | { error: string } {
   const out: string[] = [];
   let cur = "";
@@ -66,7 +49,6 @@ export function splitCommand(text: string): string[] | { error: string } {
       if (cur || seen) { out.push(cur); cur = ""; seen = false; }
       continue;
     }
-    // An operator is not a command separator here: it is a character that reached us by mistake.
     if (c === "|" || c === ";" || c === "`" || c === "$" || c === "&" || c === ">" || c === "<") {
       return { error: `"${c}" has no meaning here: this runs one command, not a shell line` };
     }
@@ -77,7 +59,6 @@ export function splitCommand(text: string): string[] | { error: string } {
   return out;
 }
 
-/** `argv` quoted for a person to read back, so a value with a space is visibly one argument. */
 export function quoteArgv(argv: string[]): string {
   return argv.map((a) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)).join(" ");
 }
@@ -103,12 +84,11 @@ const view = (r: Live): CmdRun => ({
 
 export function runMcpCommand(store: Store, adapterName: string, text: string, cwd: string): CmdRun {
   prune();
-  // Resolves the CLI's path (and throws for a name chief does not know) before anything is spawned.
   if (!getAdapter(store, adapterName)) throw new Error(`unknown agent CLI "${adapterName}"`);
   const parts = splitCommand(text.trim());
   if (!Array.isArray(parts)) throw new Error(parts.error);
   if (!parts.length) throw new Error("type the command to run");
-  // The one rule that makes this box safe: this CLI's program, and its `mcp` subcommand.
+  // Security: only this CLI's program and its `mcp` subcommand may run.
   const [program, sub] = parts;
   const allowed = adapterPrograms(store, adapterName);
   const name = program.split("/").pop() ?? program;
@@ -127,18 +107,17 @@ export function runMcpCommand(store: Store, adapterName: string, text: string, c
 
   void runProcess({
     argv: parts, cwd, timeoutMs: MAX_MS, env: process.env as Record<string, string>,
-    // The whole point: a stdio server prints as it starts, so both streams are followed live rather than at the end.
+    // Followed live: a stdio server prints while the CLI starts it.
     onStdoutLine: (line) => { if (live.lines.length < MAX_LINES) live.lines.push(line); },
     shouldStop: () => (asked ? "cancel" : null),
   }).then((r) => {
     live.finishedAt = Date.now();
     live.exitCode = r.code;
-    // stderr is kept too, marked, because a CLI that refuses usually says so there.
+    // stderr is kept, marked: a refusing CLI usually says so there.
     for (const line of r.stderr.split("\n")) if (line.trim() && live.lines.length < MAX_LINES) live.lines.push(`! ${line}`);
     if (r.spawnError) live.lines.push(`! ${r.spawnError}`);
     if (r.timedOut) live.lines.push("! it did not finish within five minutes");
-    // The exit code is not the answer with these CLIs (they print a refusal and exit 0), so a refusal is read from
-    // the output as well — the same lesson the sign-in learned.
+    // These CLIs print a refusal and exit 0, so the output is checked too.
     const refused = /no mcp server named|is not configured|already exists|error:/i.test(live.lines.join("\n"));
     live.status = r.stopped === "cancel" ? "cancelled" : r.code === 0 && !r.spawnError && !refused ? "done" : "failed";
   }).catch((e: any) => {
@@ -161,7 +140,7 @@ export function cancelMcpCommand(id: string): CmdRun {
   return view(r);
 }
 
-/** What the box offers as a starting point: the CLI's own add command, written for a real example. */
+/** The prefilled example: the CLI's own add command. */
 export function commandTemplate(store: Store, adapterName: string): string {
   const bin = adapterBin(store, adapterName);
   return adapterName === "claude-code"

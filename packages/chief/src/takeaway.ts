@@ -8,21 +8,10 @@ import { defaultWorkspace } from "./paths.ts";
 import type { Store } from "./store/store.ts";
 import type { RunRow, TakeawayBody, TakeawayRow } from "./store/types.ts";
 
-/**
- * A run's takeaway (tasks 16.10–16.12).
- *
- * An agent run produces far more than a person can hold: every step's result, every prompt, every answer. The
- * record keeps all of it, and that is the source of truth — but a person does not *internalise* a record. So when a
- * run finishes, one call reads its record and writes the part worth carrying away, in a shape small enough to
- * remember: what came out, what was decided, what to keep.
- *
- * The limits below are the feature. "At most five" is not a formatting preference: a takeaway that grows with the
- * run is just a second report nobody reads. What does not fit is still in the record, one click away, and every
- * point names the step it came from so that the click exists.
- */
+/** A run's takeaway (16.10–16.12): a small summary read from the record. The size limits below are the feature; each point cites its step. */
 const MAX = { points: 5, decisions: 4, remember: 3, learn: 3, check: 2, open: 4, lessons: 3, fresh: 3, words: 28 } as const;
 
-/** Whether a finished run gets a takeaway without being asked. `CHIEF_TAKEAWAYS=off` is for unattended and test use. */
+/** `CHIEF_TAKEAWAYS=off` disables automatic takeaways (tests, unattended use). */
 export function takeawaysOn(store: Store, run: RunRow): boolean {
   if (process.env.CHIEF_TAKEAWAYS === "off") return false;
   if (store.getSetting<boolean>("takeaways", true) === false) return false;
@@ -87,7 +76,7 @@ const cited = (v: unknown, n: number, steps: Set<string>) => (Array.isArray(v) ?
   .map((x) => ({ text: words(typeof x === "string" ? x : (x as any)?.text), step: typeof (x as any)?.step === "string" && steps.has((x as any).step) ? (x as any).step as string : null }))
   .filter((x) => x.text).slice(0, n);
 
-/** The model's reply, held to the shape and the limits. The limits are enforced here, not hoped for. */
+/** Shape and limits are enforced here, not left to the model. */
 export function shapeTakeaway(value: any, steps: Set<string>): TakeawayBody | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const outcome = words(value.outcome, 40);
@@ -107,7 +96,7 @@ export function shapeTakeaway(value: any, steps: Set<string>): TakeawayBody | nu
   };
 }
 
-/** Every step id a point may cite: the workflow's steps and the steps inside its for-each and loop steps. */
+/** Includes steps inside for-each and loop steps. */
 function stepIds(run: RunRow): Set<string> {
   const ids = new Set<string>();
   for (const n of ((run.definition as any)?.nodes ?? []) as any[]) {
@@ -120,11 +109,7 @@ function stepIds(run: RunRow): Set<string> {
 
 const running = new Map<number, Promise<TakeawayRow>>();
 
-/**
- * Write (or rewrite) a run's takeaway. One call, no session, no tools: it reads what chief hands it and nothing else,
- * so it can neither act nor look anything up. The call is recorded in the run's own record like every other call
- * made about it (`takeaway_prompt`, `takeaway_answer`), and the person's note is never touched.
- */
+/** One call, no session, no tools; recorded in the run's record (`takeaway_prompt`, `takeaway_answer`). The person's note is never touched. */
 export function generateTakeaway(store: Store, runId: number): Promise<TakeawayRow> {
   const already = running.get(runId);
   if (already) return already;
@@ -164,7 +149,7 @@ export function generateTakeaway(store: Store, runId: number): Promise<TakeawayR
   return job;
 }
 
-/** The step's prompt with a lesson added, for "add this to the step" (16.12). Returns null when the step has no prompt. */
+/** For "add this to the step" (16.12); null when the step has no prompt. */
 export function withLesson(definition: any, stepId: string, lesson: string): any | null {
   const def = JSON.parse(JSON.stringify(definition));
   const all: any[] = (def.nodes ?? []).flatMap((n: any) => [n, ...(n?.node ? [n.node] : []), ...(Array.isArray(n?.nodes) ? n.nodes : [])]);

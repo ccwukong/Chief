@@ -24,14 +24,13 @@ export async function getPage<T = any>(path: string, page: number, perPage: numb
 }
 
 export const usd = (n: number | null | undefined) => `$${(n ?? 0).toFixed(4)}`;
-/** A token count as a person reads it: 1164981 is 1,164,981. Uses one locale so the separators do not depend on the browser. */
+/** Fixed locale so the separators do not depend on the browser. */
 export const tokenCount = (n: number | null | undefined) => (n ?? 0).toLocaleString("en-US");
 export const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
-/** An adapter's name as a person reads it. One list, so the shell, the designer and Settings agree. */
 export const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
 export const agentName = (a: string) => AGENT_NAME[a] ?? a;
-/** A list as a person reads it: "A", "A and B", "A, B and C". */
+/** "A", "A and B", "A, B and C". */
 export function agentList(names: string[]): string {
   const n = names.map(agentName);
   return n.length <= 1 ? (n[0] ?? "") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;

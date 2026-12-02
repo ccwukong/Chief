@@ -1,17 +1,8 @@
 @import "tailwindcss";
 
-/*
- * The type scale (task 15.8). ONE place defines every size the app uses, and the person's choice in
- * Settings › Appearance multiplies all of them through `--ui-scale`. Nothing sets a size in px, so
- * prose, fields, code and labels grow and shrink together instead of drifting apart.
- *
- *   text-2xs  labels, badges, timestamps     text-sm   body prose and every field
- *   text-xs   code, hints, table cells       text-lg   section titles
- *   text-3xl  page titles
- */
+/* The type scale (15.8): every size is multiplied by `--ui-scale` (Settings › Appearance); never set a size in px. */
 @theme {
-  /* shadcn's ladder, at shadcn's sizes and line heights: xs 12/16, sm 14/20, base 16/24, lg 18/28, xl 20/28, 2xl 24/32, 3xl 28/36.
-   * `2xs` (11 px) is chief's only addition — the label size under a rail icon — and the one step shadcn has no token for. */
+  /* shadcn's sizes; `2xs` (11 px) is chief's only addition. */
   --text-2xs: calc(0.6875rem * var(--ui-scale, 1));
   --text-2xs--line-height: calc(1rem * var(--ui-scale, 1));
   --text-xs: calc(0.75rem * var(--ui-scale, 1));
@@ -28,7 +19,6 @@
   --text-2xl--line-height: calc(2rem * var(--ui-scale, 1));
   --text-3xl: calc(1.75rem * var(--ui-scale, 1));
   --text-3xl--line-height: calc(2.25rem * var(--ui-scale, 1));
-  /* Surfaces, named by what they are for, so a theme is one block of values. */
   --color-surface: var(--surface);
   --color-page: var(--page);
 }
@@ -40,20 +30,15 @@
 }
 
 /*
- * Dark: the neutral ramp is turned around. Tailwind's slate runs from the lightest surface (50) to the
- * darkest text (900); in the dark theme 50 is the faintest raised surface and 900 the brightest text.
- * Every `bg-slate-*`, `text-slate-*` and `border-slate-*` in the app follows from this, so no page
- * needs a `dark:` twin. Red, amber, green, emerald, blue, orange and purple get the same treatment at
- * the ends only (50–300 become dark tints, 700–900 light text); their middle stays saturated, which is
- * what a filled button and a border want in either theme.
+ * Dark: ramps are inverted (50 = faintest dark surface, 900 = brightest text), so no page needs `dark:` variants.
+ * Colour ramps invert only at the ends (50–300, 700–950); the middle stays saturated.
  */
 :root[data-theme="dark"] {
   --surface: #101722;
   --page: #080c12;
   color-scheme: dark;
 
-  /* shadcn's dark `primary` is `oklch(0.922 0 0)`, which in the inverted ramp is step 800, not 900: a filled button in
-   * dark mode is a step dimmer than the brightest text, as shadcn draws it (task 15.83). */
+  /* shadcn's dark `primary` is step 800 of the inverted ramp, not 900 (15.83). */
   --primary: var(--color-slate-800);
 
 
@@ -93,8 +78,6 @@
   --color-emerald-800: #a7f3d0;
   --color-emerald-900: #d1fae5;
   --color-emerald-950: #ecfdf5;
-  /* Teal is chief's own accent, used by the assistant's schedule card. It was missing from this ramp,
-     so `bg-teal-50` stayed a near-white panel in the dark theme while everything around it was dark. */
   --color-teal-50: #062a26;
   --color-teal-100: #083a34;
   --color-teal-200: #0d524a;
@@ -137,15 +120,8 @@
   --color-purple-950: #f5f3ff;
 }
 /*
- * The neutral ramp in the five base colours shadcn offers — Neutral, Gray, Slate, Stone, Zinc (task 15.82).
- *
- * The token keeps the name `slate` because every class in the app is written against it (`bg-slate-100`,
- * `text-slate-600`): the slot is "the neutral ramp" and `[data-base]` decides its values. Renaming the token would
- * mean renaming 200 classes to buy what this comment already says.
- *
- * **Light** is Tailwind's own values for each family. **Dark** keeps the lightness of chief's tuned dark ladder and
- * takes only the family's hue and a share of its chroma — so every contrast ratio the dark theme was tuned for
- * survives a change of base colour, which is the whole risk of offering the choice.
+ * Base colours (15.82). `--color-slate-*` is "the neutral ramp" whatever family `[data-base]` picks; do not rename it.
+ * Light uses Tailwind's values; dark keeps chief's tuned lightness and takes only hue and some chroma, so contrast holds.
  */
 :root,
 [data-theme="light"][data-base="neutral"] {
@@ -162,8 +138,7 @@
   --color-slate-800: oklch(26.9% 0 none);
   --color-slate-900: oklch(20.5% 0 none);
   --color-slate-950: oklch(14.5% 0 none);
-  /* The one red step shadcn's tokens reach for (`--destructive`), declared here rather than left to Tailwind's default:
-   * it is part of chief's palette, and a token defined in one place can be checked in one place (E15.68-1). */
+  /* Declared explicitly for `--destructive` (checked by E15.68-1). */
   --color-red-600: #dc2626;
 }
 
@@ -312,18 +287,11 @@
 }
 
 /*
- * shadcn/ui's token names, mapped onto chief's own (task 15.68).
- *
- * shadcn components are written against `--background`, `--foreground`, `--primary`, `--muted`, … . Rather than
- * define the palette a second time — two layers that drift, which E15.8-3 exists to catch — every alias below points
- * at the chief token that already flips with the theme. A component pasted from shadcn therefore inherits chief's
- * light and dark themes unchanged, and a colour is still chosen in exactly one place.
- *
- * `accent` is shadcn's *hover surface*, which is why chief's brand colour is `brand` above: the two meanings cannot
- * share a name, and shadcn's is the one written into every component it ships.
+ * shadcn token names aliased onto chief's themed tokens (15.68); never define a second palette (E15.8-3).
+ * `accent` is shadcn's hover surface, not a brand colour.
  */
 @theme inline {
-  /* shadcn's radius scale, derived from `--radius` like its components expect: `rounded-md` is 8 px, not 6. */
+  /* Derived from `--radius` as shadcn expects: `rounded-md` is 8 px. */
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -349,21 +317,12 @@
 }
 
 /*
- * shadcn's semantic tokens, at shadcn's values.
- *
- * `--primary` is not a brand colour in shadcn: it is the **neutral fill** a default Button uses — `oklch(0.205 0 0)` in
- * light, `oklch(0.922 0 0)` in dark. chief had put its own blue there, so every primary button was a tone shadcn never
- * draws. These map to the neutral ramp instead, which *is* those values for each base colour — neutral-900 is exactly
- * `oklch(0.205 0 0)` — so a button is shadcn's button in all five schemes (task 15.83).
- *
- * The ramp inverts between themes, which makes one mapping serve both: `slate-900` is near-black in light and near-white
- * in dark, exactly like shadcn's `primary`.
+ * shadcn's semantic tokens (15.83). `--primary` is shadcn's neutral fill, not a brand colour; the ramp inverts between
+ * themes, so one mapping serves light and dark.
  */
 :root {
   --radius: 0.625rem;
-  /* The shipped text size, declared here as well as applied by `theme.ts`: `--ui-scale` is written inline on `<html>` when
-   * the setting arrives, and this is what the app renders at if it never does — the size it is meant to ship at, not one
-   * step above it (task 15.84). */
+  /* Fallback until theme.ts writes `--ui-scale` inline; matches the `default` scale (15.84). */
   --ui-scale: 0.9;
   --background: var(--surface);
   --foreground: var(--color-slate-800);
@@ -377,7 +336,6 @@
   --secondary-foreground: var(--color-slate-900);
   --muted: var(--color-slate-100);
   --muted-foreground: var(--color-slate-500);
-  /* shadcn's accent is a quiet hover surface, not a colour of its own. */
   --accent: var(--color-slate-100);
   --accent-foreground: var(--color-slate-900);
   --destructive: var(--color-red-600);
@@ -390,22 +348,12 @@
 
 
 html, body, #root { height: 100%; }
-/*
- * shadcn's typeface: **Geist Sans** and **Geist Mono**, from the `geist` package, self-hosted in `public/fonts` (task
- * 15.83). Four files, 196 KB: three weights of the sans and one of the mono. Self-hosted rather than linked, because
- * chief runs offline and the landing page promises no request it does not have to make.
- *
- * `font-display: swap`, so the first paint is in the system's font and the text never waits for a file.
- */
+/* Geist, self-hosted in public/fonts (15.83): chief runs offline and makes no needless request. */
 @font-face { font-family: "Geist"; src: url("/fonts/geist-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist"; src: url("/fonts/geist-medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist"; src: url("/fonts/geist-semibold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/fonts/geist-mono-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 
-/*
- * The family is a token so a component can ask for it by name (`font-sans`, `font-mono`), which is how shadcn's own
- * components expect to find it.
- */
 @theme {
   --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -413,41 +361,22 @@ html, body, #root { height: 100%; }
 
 body { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--color-slate-700); background: var(--page); }
 
-/*
- * The caret of a fold (`<details>` in the designer's server list). A plain rule rather than a utility:
- * the utility form did not apply, and a caret that never turns is a second lie about whether the list can
- * be folded. It turns when open, and animates without being asked to run a timer.
- */
+/* A plain rule: the utility form did not apply. */
 .caret { transform: rotate(0deg); transition: transform .12s ease; }
 details[open] > summary .caret { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .caret { transition: none; } }
 
 @layer components {
-  /*
-   * The remaining class-only controls, drawn to shadcn's spec (task 15.72).
-   *
-   * Most of the app is on the shadcn components now (`components/ui/*`). These four classes survive where a control is
-   * built imperatively — `AsyncButton` wraps whatever it is given, the MCP command box is a textarea inside a style, a
-   * `div` that nests cannot be turned into `<Card>` mechanically — and they must look identical to the components or the
-   * design system has two answers again. So they carry the same tokens, heights, radii and focus rings as the shadcn
-   * components beside them; a change to one is a change to both.
-   */
+  /* Class-only controls for places a component cannot be used (15.72); keep them identical to `components/ui/*`. */
   .btn { @apply inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50; }
   .btn-primary { @apply border-primary bg-primary text-primary-foreground hover:bg-primary/90; }
   .btn-danger { @apply border-red-600 bg-background text-red-700 hover:bg-red-50; }
   .input { @apply h-9 w-full rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60; }
-  /*
-   * A field's caption. It was 11 px; 12 is the floor for something a person has to read, and settings is mostly these,
-   * which is why that page read smaller than the pages that are mostly prose (asked 2026-11-22: "the small font size on
-   * the settings page should be the default font size"). One step for every label in the app, so the pages match.
-   */
   .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground; }
   .card { @apply rounded-lg border border-border bg-card p-4 text-card-foreground shadow-xs; }
-  /* The content column of every page, next to the sidebar: wide, with a cap for very large screens. */
   .page-width { @apply mx-auto w-full max-w-[1760px] px-4 sm:px-6; }
   .mono { font-family: var(--font-mono); }
 
-  /* Markdown shown formatted (what agents write, prompts). */
   .md { @apply leading-relaxed text-slate-800; overflow-wrap: anywhere; }
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
@@ -472,35 +401,22 @@ details[open] > summary .caret { transform: rotate(90deg); }
   .md hr { @apply my-3 border-slate-200; }
 }
 
-/*
- * What Find in a result matched (task 16.4, `useFind` in text-view.tsx). The ranges are registered with the CSS Custom
- * Highlight API, so this paints them without an element around each match. Amber from the themed ramp: it flips with
- * the theme like every other amber on the page.
- */
+/* Find matches (16.4, `useFind` in text-view.tsx), via the CSS Custom Highlight API. */
 ::highlight(chief-find) { background-color: var(--color-amber-200); color: inherit; }
 
-/* A panel that slides in from the right edge (the designer's "New workflow"). */
 @keyframes slide-in-right { from { transform: translateX(100%); } to { transform: none; } }
 .slide-in-right { animation: slide-in-right 0.2s ease-out; }
 @keyframes slide-out-right { from { transform: none; } to { transform: translateX(100%); } }
 .slide-out-right { animation: slide-out-right 0.2s ease-in forwards; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .slide-in-right, .slide-out-right { animation-duration: 1ms; } }
 
-/* Everything that can be clicked shows the hand; what cannot be used right now shows "not allowed". */
 button, a[href], select, summary, label:has(input[type="checkbox"]), label:has(input[type="radio"]),
-/*
- * Everything that acts when clicked shows the hand. `[role="checkbox"]`, `"radio"` and `"tab"` are in the list because
- * a Radix control is a <button> with one of those roles, not a native input — without them a shadcn checkbox showed the
- * arrow while a native one showed the hand (found 2026-11-22 by E9.18-1, which asserts exactly this).
- */
+/* The role selectors cover Radix controls, which are buttons with roles, not native inputs (E9.18-1). */
 input[type="checkbox"], input[type="radio"], input[type="file"], button, [role="button"], [role="checkbox"], [role="radio"], [role="tab"], [role="switch"], [role="menuitem"], .clickable { cursor: pointer; }
-/* A label around a tick box is clickable too: it toggles the control it wraps. */
 label:has(input[type="checkbox"]), label:has(input[type="radio"]), label:has([role="checkbox"]), label:has([role="radio"]), label:has(select) { cursor: pointer; }
 button:disabled, select:disabled, input:disabled, label:has(input:disabled), label:has([data-disabled]), [aria-disabled="true"] { cursor: not-allowed; }
-/* A button whose action is under way shows its spinner at full strength, with the "working" cursor. */
 button[aria-busy="true"] { cursor: progress; opacity: 1; }
 
-/* The run diagram: the step in progress pulses; the arrow into it moves (React Flow's `animated`). */
 @keyframes chief-pulse-blue { 0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55); } 60% { box-shadow: 0 0 0 10px rgba(37, 99, 235, 0); } }
 @keyframes chief-pulse-amber { 0%, 100% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.55); } 60% { box-shadow: 0 0 0 10px rgba(217, 119, 6, 0); } }
 .diagram-running { animation: chief-pulse-blue 1.4s ease-out infinite; }
@@ -512,21 +428,10 @@ button[aria-busy="true"] { cursor: progress; opacity: 1; }
 
 
 /*
- * Thin scrollbars, the way an editor draws them.
- *
- * Nothing set these before, so every scrolling box in the app (the designer's block column, the run
- * record, JSON output, the assistant) got the platform's: about 15 px wide, opaque, with a visible track
- * and arrow gutter — which takes a sixth of the designer's 224 px column and reads as furniture
- * (reported 2026-11-21: "this scrolling bar is thick").
- *
- * `scrollbar-width: thin` and `scrollbar-color` are the standard forms. Chrome ignores
- * `::-webkit-scrollbar` once `scrollbar-width` is set, so the WebKit rules below serve Safari and older
- * Chromium; neither can be dropped without losing one of them. The thumb is slate at 45% so it is visible
- * on the light and the dark surface, and the track is transparent so a scrollbar does not look like a
- * panel divider.
+ * Thin scrollbars. Chrome ignores `::-webkit-scrollbar` once `scrollbar-width` is set; the WebKit rules serve Safari
+ * and older Chromium, so keep both.
  */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-slate-500) 45%, transparent) transparent; }
-/* Firefox and Safari honour the two lines above; this is the gutter width where the pseudo-elements apply. */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--color-slate-500) 45%, transparent); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
@@ -534,11 +439,8 @@ button[aria-busy="true"] { cursor: progress; opacity: 1; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 /*
- * Frameless macOS desktop titlebar (`titleBarStyle: "hiddenInset"`, task 15.130).
- * Applied only inside Electron on macOS (`<html data-platform="desktop-mac">`), so a regular browser
- * keeps its exact layout. Reserves space for the traffic lights centred in the 72 px left rail (or at
- * the left of the narrow mobile bar) and turns the top header strip into a draggable window region while
- * keeping every interactive control clickable.
+ * Frameless macOS titlebar (15.130), only under `data-platform="desktop-mac"` (set in main.tsx): drag regions, and room
+ * for the traffic lights.
  */
 :root[data-platform="desktop-mac"] [data-testid="app-header"],
 :root[data-platform="desktop-mac"] [data-testid="mobile-bar"],
@@ -551,11 +453,8 @@ button[aria-busy="true"] { cursor: progress; opacity: 1; }
   -webkit-app-region: no-drag;
 }
 /*
- * Anything drawn over the header must opt out of the drag region (15.131). Electron works the region out
- * from the DOM, not from what is painted on top, so a right side-panel, a dialog or a backdrop covering
- * the header strip had its top ~48 px turned into window chrome: the run panel's ↑/↓ buttons, its "Open
- * full page" and × were dead to the mouse. These are later in the DOM than the header, so their no-drag
- * is subtracted from it.
+ * Overlays must opt out of the drag region (15.131): Electron computes it from the DOM, not from what is painted on top,
+ * so anything covering the header would be dead to the mouse. They come later in the DOM, so their no-drag wins.
  */
 :root[data-platform="desktop-mac"] :is(.fixed, [role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]) {
   -webkit-app-region: no-drag;

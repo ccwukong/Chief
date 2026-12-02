@@ -1,8 +1,4 @@
-/**
- * Lines for the terminal `chief serve` runs in: what the server is doing, as it happens. Off for
- * every other command, whose output is its result (and may be JSON). `CHIEF_LOG=debug` adds the
- * requests the web UI makes all the time (polling, drafts) and the agents' own messages.
- */
+/** Terminal log for `chief serve` only (other commands' stdout is their result). `CHIEF_LOG=debug` adds UI polling and agent messages. */
 let on = false;
 let debug = false;
 

@@ -8,11 +8,7 @@ import { dirname } from "node:path";
 import { join } from "node:path";
 import { CLI, FAKE_CLAUDE, fake, openInputSetPanel } from "../helpers";
 import { expect, test, APP_DIR, ELECTRON_BIN, ROOT_DIR, VERSION } from "./helpers";
-/**
- * The macOS desktop app (dev plan §3 "Desktop application", Phase 10): an Electron window over the
- * server it starts itself. Every case here launches the built app (`dist/desktop/app`), with the fake
- * agent CLI of the other suites. The cases run one after another in one worker (they share the build).
- */
+/** Phase 10: the macOS desktop app. Cases launch the built app and run serially in one worker, sharing the build. */
 test.describe.configure({ mode: "serial" });
 test("E10.1-1 one window from the app's own server, and a second launch does not open another", async ({ desktop }) => {
   const d = await desktop.launch();
@@ -22,7 +18,6 @@ test("E10.1-1 one window from the app's own server, and a second launch does not
   const meta = await d.api("/api/meta");
   expect(meta.api).toBeGreaterThanOrEqual(14);
   expect(meta.adapters.length).toBeGreaterThan(0);
-  // A second launch of the same app: no window, and the first one is still where it was.
   const url = d.page.url();
   const second = spawn(ELECTRON_BIN, [APP_DIR], { env: { ...desktop.env() }, stdio: "ignore" });
   const code = await new Promise<number | null>((res) => second.once("exit", res));
@@ -34,17 +29,12 @@ test("E10.1-1 one window from the app's own server, and a second launch does not
 });
 test("E10.1-2 the window comes back where it was, the menu is there, and the page has no node integration", async ({ desktop }) => {
   const first = await desktop.launch();
-  // No Node in the page.
   expect(await first.page.evaluate(() => [typeof require, typeof process, typeof module].join(","))).toBe("undefined,undefined,undefined");
   expect(await first.app.evaluate(({ BrowserWindow }) => { const p = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences(); return [p.nodeIntegration, p.contextIsolation]; })).toEqual([false, true]);
-  // The menu.
-  // The menu is the app's own, not Electron's default one (the whole of it is E10.8-2).
+  // The app's own menu, not Electron's default (the whole of it is E10.8-2).
   const top = await first.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label));
   expect(top).toEqual(["Chief", "File", "Edit", "View", "Window", "Help"]);
-  // Move and resize, wait until the whole choice is in the database (not just the width: the move event
-  // and the debounced save are separate, and y arrives last), quit, launch again. The rectangle is fitted
-  // to this screen's work area — a window taller than the screen is clamped by macOS, and that is the
-  // window manager being right, not the app being wrong (task 15.19).
+  // Wait until the whole rectangle is saved (y arrives last). It is fitted to the work area, since macOS clamps a taller window.
   const work = await first.app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
   const want = { x: work.x + 40, y: work.y + 40, width: Math.min(1040, work.width - 80), height: Math.min(700, work.height - 80) };
   await first.app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0].setBounds(b), want);
@@ -64,13 +54,11 @@ test("E10.2-1 one sidecar per app, on a port from its own stdout, over SSE", asy
   const pid = d.app.process().pid!;
   const sidecars = sidecarsOf(pid);
   expect(sidecars.length).toBe(1);
-  // The port in the window is the one the server printed on its stdout.
   expect(d.log()).toContain(`Chief is serving on ${d.url}`);
   expect(d.log()).toContain(`server is up on ${d.url}`);
-  // The server runs on the database of the home it was given, and the app's own log is beside it.
   expect(d.log()).toContain(`database ${join(chief.home, "chief.db")}`);
   expect(d.logPath).toBe(join(desktop.root, "logs", "chief.log"));
-  // A run started in the window: running, then completed, without a reload (server-sent events).
+  // Updates without a reload (server-sent events).
   await d.page.goto(d.url + "/#/runs");
   await openInputSetPanel(d.page);
   await d.page.getByTestId("input-set-workflow").selectOption("one");
@@ -94,7 +82,7 @@ test("E10.2-2 quitting mid-run leaves the run interrupted and no agent CLI behin
   const agent = chief.calls()[0].pid;
   expect(alive(agent)).toBe(true);
   const t0 = Date.now();
-  // A run is in flight, so Quit asks first (15.3); this case is about what quitting does, so it answers.
+  // A run is in flight, so Quit asks first; answer it.
   await d.app.evaluate(({ dialog }) => { (globalThis as any).__quitDetail = null; (dialog as any).showMessageBox = async (o: any) => { (globalThis as any).__quitDetail = o.detail; return { response: 0 }; }; });
   await d.quit();
   expect(Date.now() - t0).toBeLessThan(15_000);
@@ -102,7 +90,6 @@ test("E10.2-2 quitting mid-run leaves the run interrupted and no agent CLI behin
   await expect.poll(() => alive(sidecar)).toBe(false);
   await expect.poll(() => alive(agent), { timeout: 10_000 }).toBe(false);
   expect(existsSync(d.logPath)).toBe(true);
-  // The next launch finds the run interrupted, and it can be resumed from there.
   const again = await desktop.launch();
   const run = await again.api(`/api/runs/${runId}`);
   expect(run.run.status).toBe("interrupted");
@@ -117,7 +104,6 @@ test("E10.2-3 a sidecar that dies is restarted, and the window says so", async (
   const [old] = sidecarsOf(pid)[0];
   process.kill(old, "SIGKILL");
   await expect(d.page.getByTestId("desktop-status")).toContainText("The Chief server stopped");
-  // A new server, on a new port, and the window is on the page it was on, with the runs it had.
   await expect.poll(() => sidecarsOf(pid).map(([p]) => p).filter((p) => p !== old).length, { timeout: 30_000 }).toBe(1);
   await expect(d.page.getByTestId("run-row-1")).toContainText("completed", { timeout: 30_000 });
   expect(d.page.url()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#\/runs/);
@@ -152,16 +138,12 @@ test("E10.3-1 the app finds the agent CLI the login shell finds, and the same do
   const inApp = claudeOf(await d.api("/api/doctor"));
   expect(inApp.found).toBe(true);
   expect(inApp.path).toBe(join(bin, "claude"));
-  // The same check in a login shell of the same person.
   const env = { ...desktop.env() } as Record<string, string>;
   delete env.CHIEF_CLAUDE_BIN;
   const r = spawnSync("/bin/zsh", ["-ilc", `"${process.execPath}" "${CLI}" doctor --json`], { env, encoding: "utf8" });
   const inShell = claudeOf(JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))));
   expect(inApp).toMatchObject({ found: inShell.found, path: inShell.path, version: inShell.version, ok: inShell.ok });
-  // The shell's environment withheld (a shell that cannot answer): a *fresh* home, so nothing found by
-  // the first launch is remembered, reports the CLI missing — the shell is what found it, not luck.
-  // (Since 15.14 a detected path is stored, so the same home would keep finding it; that is the point
-  // of the feature, and this case must isolate the environment to stay honest.)
+  // Shell environment withheld, in a fresh home so the CLI path stored by the first launch cannot mask it.
   await d.quit();
   const fresh = join(desktop.root, "bare-home");
   mkdirSync(fresh, { recursive: true });
@@ -183,17 +165,15 @@ test("E10.4-1 links go to the default browser, and the window cannot be navigate
   await d.page.getByTestId("side-effects").getByRole("link", { name: "link" }).click();
   await expect.poll(opened).toEqual(["https://example.test/d1"]);
   const node = (await d.page.locator('[data-testid^="node-run-"][data-node-id="a"]').getAttribute("data-testid"))!.replace("node-run-", "");
-  // A finished run opens with its last step's details shown (16.2); the row is opened only if it is not.
+  // A finished run may already show its last step's details; open the row only if it does not.
   if ((await d.page.getByTestId(`node-run-${node}`).getAttribute("aria-expanded")) !== "true") await d.page.getByTestId(`node-io-${node}`).click();
   await d.page.getByTestId("node-reply").getByRole("link", { name: "the docs" }).click();
   await expect.poll(opened).toEqual(["https://example.test/d1", "https://example.test/docs"]);
   expect(d.app.windows().length).toBe(1);
   expect(d.page.url()).toBe(home);
-  // The window itself cannot be sent elsewhere. A mailto: link is refused and logged; a file: link never reaches
-  // the app (Chromium itself refuses it from an http page); neither opens anything.
+  // The window cannot navigate away; mailto: is refused and logged, file: is refused by Chromium itself.
   await d.page.evaluate(() => { location.href = "https://example.test/away"; });
   await d.page.evaluate(() => {
-    // Links as the page has them: an anchor that asks for a new window.
     for (const href of ["file:///etc/hosts", "mailto:someone@example.test"]) {
       const a = document.createElement("a");
       a.href = href; a.target = "_blank"; a.textContent = href; a.dataset.testid = "probe-link";
@@ -232,7 +212,6 @@ test("E10.4-2 exporting a workflow asks where to save the file", async ({ deskto
   await expect.poll(() => existsSync(target)).toBe(true);
   expect(readFileSync(target, "utf8")).toBe(shown);
   expect((await dialogs()).map((p) => p.split("/").pop())).toEqual(["exported.yaml", "exported.yaml"]);
-  // Nothing was written to the downloads folder behind the dialog's back.
   expect(existsSync(join(desktop.fakeHome, "Downloads", "exported.yaml"))).toBe(false);
   expect(d.app.windows().length).toBe(1);
 });
@@ -250,10 +229,8 @@ test("E10.5-3 the desktop app keeps its state in ~/.chief, not in Application Su
   expect(existsSync(join(state, "state", "chief.db"))).toBe(true);
   expect(existsSync(join(state, "logs", "chief.log"))).toBe(true);
   expect(existsSync(join(state, "desktop"))).toBe(true);
-  // The workflow folders are made when a workflow needs one; where they will be is ~/.chief/workspace.
   expect((await d.api("/api/meta")).workspace_dir).toBe(join(state, "workspace"));
   await d.quit();
-  // Nothing of the app's is in Application Support or anywhere else in the home, and nothing was written into the checkout.
   expect(readdirSync(home).filter((n) => n !== ".zshrc" && n !== ".chief").sort()).toEqual([]);
   expect(existsSync(checkout(".chief"))).toBe(before);
 });
@@ -266,17 +243,14 @@ test("E10.5-1 the .dmg holds an ad-hoc signed app, and a copy of it outside the 
   expect(plist("CFBundleDisplayName")).toBe("Chief");
   expect(plist("CFBundleExecutable")).toBe("Chief");
   expect(plist("CFBundleShortVersionString")).toBe(VERSION);
-  // The icon macOS shows in the Dock and in the About panel is chief's, not the one Electron ships.
   expect(execSync(`shasum "${join(app, "Contents/Resources", plist("CFBundleIconFile"))}"`).toString().split(" ")[0])
     .toBe(execSync(`shasum "${join(ROOT_DIR, "packages/desktop/assets/icon.icns")}"`).toString().split(" ")[0]);
   expect(existsSync(join(app, "Contents/Resources/server/chief.mjs"))).toBe(true);
   expect(readdirSync(join(app, "Contents/Resources/server/migrations")).filter((n) => n.endsWith(".sql")).length).toBeGreaterThanOrEqual(5);
-  // Ad-hoc signed (no identity, no team) and intact; nothing else to sign: the server is JavaScript.
   const sig = spawnSync("codesign", ["-dv", app], { encoding: "utf8" }).stderr;
   expect(sig).toContain("Signature=adhoc");
   expect(sig).toContain("TeamIdentifier=not set");
   expect(spawnSync("codesign", ["--verify", "--deep", "--strict", app]).status).toBe(0);
-  // The .dmg mounts and the app in it copies out.
   const work = mkdtempSync(join(tmpdir(), "chief-dmg-"));
   const mount = join(work, "mnt");
   mkdirSync(mount);
@@ -286,8 +260,6 @@ test("E10.5-1 the .dmg holds an ad-hoc signed app, and a copy of it outside the 
   const copy = join(work, "Applications", "Chief.app");
   try {
     expect(existsSync(join(mount, "Chief.app/Contents/MacOS/Chief"))).toBe(true);
-    // The volume is an installer, not a folder holding one item: `Applications` beside the app is what a
-    // person drags chief onto, and it has to be a link to the real folder, not an empty copy of one (15.31).
     expect(lstatSync(join(mount, "Applications")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(mount, "Applications"))).toBe("/Applications");
     mkdirSync(join(work, "Applications"));
@@ -296,12 +268,10 @@ test("E10.5-1 the .dmg holds an ad-hoc signed app, and a copy of it outside the 
     spawnSync("hdiutil", ["detach", mount, "-quiet", "-force"]);
   }
   try {
-    // Run from the copy, outside the repo: its server is the one inside the bundle.
     const d = await desktop.launch({ executable: join(copy, "Contents/MacOS/Chief") });
     await expect(d.page.getByRole("link", { name: "Runs" }).first()).toBeVisible({ timeout: 20_000 });
     expect(d.log()).toContain(join(copy, "Contents/Resources/server/chief.mjs"));
     expect((await d.api("/api/meta")).adapters.length).toBeGreaterThan(0);
-    // A release has no console to open: the developer tools are a development run's only (E10.8-2).
     const view = await d.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((i) => i.label === "View")!.submenu!.items.map((i) => i.label));
     expect(view).not.toContain("Toggle Developer Tools");
     await d.quit();
@@ -318,34 +288,22 @@ test("E15.31-1 the .dmg is an installer: its name and background say drag, and A
   mkdirSync(mount);
   try {
     execSync(`hdiutil attach "${dmg}" -mountpoint "${mount}" -nobrowse -readonly -quiet`);
-    // The hint a person reads even when Finder never runs the layout script (CI, a headless session):
-    // the volume's own name is in the window's title bar.
+    // Finder may never run the layout script (CI, headless), so the volume name carries the hint.
     const name = execSync(`diskutil info -plist "${mount}" | plutil -extract VolumeName raw -o - -`).toString().trim();
     expect(name.toLowerCase()).toContain("applications");
-    // A volume with Chief.app as its only item has nowhere to drop the app; the shortcut beside it is
-    // the whole difference between a folder with one file and an installer window (15.31).
     expect(readdirSync(mount).filter((n) => !n.startsWith(".")).sort()).toEqual(["Applications", "Chief.app"]);
     expect(existsSync(join(mount, "Chief.app/Contents/MacOS/Chief"))).toBe(true);
-    // A link to the real folder, not a copy of it: dragging onto a copied folder would install nothing.
     expect(lstatSync(join(mount, "Applications")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(mount, "Applications"))).toBe("/Applications");
-    // The picture in words, shipped inside the volume (the `.DS_Store` points at it there). It is a
-    // committed asset, not generated by the build: the build must work where no browser can draw text.
+    // A committed asset, not generated: the build must work where no browser can draw text.
     expect(statSync(join(ROOT_DIR, "packages/desktop/assets", background)).size).toBeGreaterThan(1_000);
     expect(existsSync(join(mount, ".background", background))).toBe(true);
-    // Its size is the contract, and it is the part a person notices when it is wrong: Finder draws the
-    // picture at its natural point size, which is its pixel size at 72 dpi, so a picture that is not the
-    // window's size is cropped or padded. The first was 1200×800 for a 600×400 window and a person saw the
-    // top-left quarter of it — twice, on 2026-11-20 (task 15.31).
+    // Finder draws the picture at its pixel size at 72 dpi, so it must match the window exactly.
     const size = execSync(`sips -g pixelWidth -g pixelHeight -g dpiWidth "${join(ROOT_DIR, "packages/desktop/assets", background)}"`).toString();
     const dim = (key: string) => Number(new RegExp(`${key}:\\s*([\\d.]+)`).exec(size)?.[1]);
-    // 600×400 for the 600×400 window, and 72 dpi so that "natural size" means exactly that.
     expect([dim("pixelWidth"), dim("pixelHeight"), dim("dpiWidth")]).toEqual([600, 400, 72]);
-    // And it has a source in the tree, so the words can be fixed without editing a binary.
     expect(existsSync(join(ROOT_DIR, "packages/desktop/assets/dmg-background.html"))).toBe(true);
-    // Finder writes the layout into this file; without one, a mount would show the icons wherever it
-    // likes. A build machine cannot write it, so its absence alone is not a failure — the name, the
-    // shortcut and the picture above are the parts that must always be there.
+    // Only Finder writes the layout file, so a build machine may not have one.
     if (existsSync(join(mount, ".DS_Store"))) expect(statSync(join(mount, ".DS_Store")).size).toBeGreaterThan(0);
   } finally {
     spawnSync("hdiutil", ["detach", mount, "-quiet", "-force"]);
@@ -375,9 +333,7 @@ test("E10.7-1 the development mode shows the given page and starts no server of 
     expect(d.page.url()).toBe(`http://127.0.0.1:${port}/`);
     await expect(d.page.getByTestId("dev-page")).toHaveText("from the dev server");
     expect(d.log()).toContain("development mode");
-    // The server belongs to the development loop: the app starts no sidecar of its own.
     expect(sidecarsOf(d.app.process().pid!).length).toBe(0);
-    // Restart Server reloads this page instead of starting one.
     const reloaded = d.page.waitForEvent("load", { timeout: 15_000 });
     await d.app.evaluate(({ Menu }) => {
       const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
@@ -394,8 +350,7 @@ test("E10.7-1 the development mode shows the given page and starts no server of 
   }
 });
 test("E10.7-2 the development proxy reaches the API as the API's own host and origin", async () => {
-  // The server's guard accepts only its own Host and Origin (packages/chief/src/server/app.ts); the
-  // page is on Vite's port, so the proxy has to be the server's stand-in for both or every write is a 403.
+  // The server accepts only its own Host and Origin, so the proxy must stand in for both or every write is a 403.
   let seen: { host?: string; origin?: string } = {};
   const api = createServer((req, res) => {
     seen = { host: req.headers.host, origin: req.headers.origin };
@@ -419,7 +374,6 @@ test("E10.7-2 the development proxy reaches the API as the API's own host and or
       if (Date.now() > deadline) throw new Error(`vite did not answer on ${base} within 60 s`);
       await new Promise((res) => setTimeout(res, 250));
     }
-    // A write, sent with the page's origin, exactly as a browser at the Vite address would.
     const res = await fetch(`${base}/api/meta`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
@@ -432,29 +386,23 @@ test("E10.7-2 the development proxy reaches the API as the API's own host and or
 test("E15.3-1 closing the window keeps chief, its runs and its scheduler alive until Quit", async ({ desktop, chief }) => {
   chief.importWorkflow(`name: slow\nnodes:\n  - { id: a, type: agent, prompt: 'A ${fake({ sleep_ms: 4000, output: { answer: 1 } })}' }\n`);
   chief.importWorkflow(`name: tick\nnodes:\n  - { id: a, type: agent, prompt: 'A ${fake({ output: { tick: true } })}' }\n`);
-  // A tick every second: the scheduler inside the sidecar, with no window to show for it.
   const d = await desktop.launch({ env: { CHIEF_SCHEDULER_TICK_MS: "1000" } });
   const pid = d.app.process().pid!;
   const sidecar = sidecarsOf(pid)[0][0];
   const start = (workflow: string) => fetch(d.url + "/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow }) }).then((r) => r.json());
   const slow = await start("slow");
   const page = d.page.url();
-  // Closing the window is not quitting: the window goes away, the app and its server stay.
   await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await expect.poll(() => d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.isVisible(), w.isDestroyed()]))).toEqual([[false, false]]);
   expect(alive(sidecar)).toBe(true);
   await expect.poll(() => d.log()).toContain("Chief keeps running in the background");
-  // The run finishes with no window open: the page is a viewer, the run is the server's.
   await expect.poll(async () => (await d.api(`/api/runs/${slow.run.id}`)).run.status, { timeout: 30_000 }).toBe("completed");
-  // So does a scheduled run: the scheduler is in the sidecar, which is still running.
   const created = await fetch(d.url + "/api/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow: "tick", cron: "* * * * *" }) });
   expect(created.status).toBe(201);
   await expect.poll(async () => (await d.api("/api/runs?workflow=tick")).filter((r: any) => r.status === "completed").length, { timeout: 60_000 }).toBe(1);
-  // Clicking the Dock icon brings the same page back, not a new one.
   await d.app.evaluate(({ app }) => app.emit("activate"));
   await expect.poll(() => d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()))).toEqual([true]);
   expect(d.page.url()).toBe(page);
-  // Quit asks while a run is in flight; Keep Running leaves everything as it was.
   await start("slow");
   await d.app.evaluate(({ app, dialog }) => {
     (globalThis as any).__questions = 0;
@@ -464,17 +412,13 @@ test("E15.3-1 closing the window keeps chief, its runs and its scheduler alive u
   await expect.poll(() => d.app.evaluate(() => (globalThis as any).__questions)).toBe(1);
   expect(d.log()).toContain("quit cancelled: 1 run(s) in progress");
   expect(alive(sidecar)).toBe(true);
-  // Quit Anyway really quits, and the server goes with it.
   await d.app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = async () => ({ response: 0 }); });
   await d.quit();
   await expect.poll(() => alive(sidecar), { timeout: 15_000 }).toBe(false);
   expect(d.log()).toContain("quitting with 1 run(s) in progress");
 });
 test("E15.112-1 closing the window from fullscreen gives up the Space and hides the window", async ({ desktop }) => {
-  // Reported 2026-11-23: *"why everytime i closed the chief desktop app from the fullscreen mode, it just shows a
-  // black screen … the close button should close the window instead of showing a black screen"*. On macOS a window
-  // in native fullscreen owns a Space of its own, and hiding it there leaves the Space with nothing drawn in it.
-  // The window has to leave fullscreen **first**, and the hide waits for macOS to finish the transition.
+  // A window in native fullscreen owns a Space; it must leave fullscreen before hiding, or the Space is left black.
   const d = await desktop.launch();
   const winState = () => d.app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0];
@@ -485,20 +429,16 @@ test("E15.112-1 closing the window from fullscreen gives up the Space and hides 
   await expect.poll(winState, { timeout: 15_000 }).toMatchObject({ full: true, visible: true });
 
   await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-  // Out of the Space **and** hidden: with the old close path the window stayed fullscreen, which is the black screen.
   await expect.poll(winState, { timeout: 15_000 }).toEqual({ full: false, visible: false, destroyed: false });
-  // Closing is still not quitting: the server answers and the app is alive.
   expect((await d.api("/api/meta")).api, "the server still answers").toBeGreaterThan(0);
 
-  // The Dock icon brings it back — at a normal size, because the Space was given up rather than hidden inside.
   await d.app.evaluate(({ app }) => app.emit("activate"));
   await expect.poll(winState, { timeout: 15_000 }).toMatchObject({ full: false, visible: true });
   expect(d.page.url()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
 });
 
 test("E10.8-1 the development loop runs chief, not Electron, in the menu bar and the Dock", async ({ desktop }) => {
-  // macOS names the app menu and the Dock icon from the bundle, never from `app.setName` (src/main.ts), so
-  // the loop launches a copy of Electron.app renamed chief, with chief's icon.
+  // macOS names the app menu and Dock icon from the bundle, so the loop launches a renamed copy of Electron.app.
   const apiPort = await freePort();
   const webPort = await freePort();
   const dev = spawn(process.execPath, [join(ROOT_DIR, "packages/desktop/scripts/dev.ts")], {
@@ -511,15 +451,12 @@ test("E10.8-1 the development loop runs chief, not Electron, in the menu bar and
     const logPath = join(desktop.root, "logs", "chief.log");
     const appLog = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
     await expect.poll(appLog, { timeout: 120_000 }).toContain(`development mode: showing http://127.0.0.1:${webPort}`);
-    // Everything the loop started, still running under it: the app, the server and Vite.
     const kids = spawnSync("pgrep", ["-P", String(dev.pid)], { encoding: "utf8" });
     children.push(...(kids.stdout ?? "").trim().split("\n").map(Number).filter(Boolean));
     const commands = children.map((pid) => spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
     expect(commands.length).toBeGreaterThanOrEqual(3);
-    // The window is a Chief.app, never an Electron.app.
     expect(commands.filter((c) => c.includes(join(ROOT_DIR, "dist/desktop-dev/Chief.app/Contents/MacOS/Chief"))).length).toBe(1);
     expect(commands.some((c) => c.includes("node_modules/electron/dist/Electron.app"))).toBe(false);
-    // The bundle it launches: chief's name, chief's executable, chief's icon.
     const bundle = join(ROOT_DIR, "dist/desktop-dev/Chief.app");
     const plist = (key: string) => execSync(`plutil -extract ${key} raw -o - "${join(bundle, "Contents/Info.plist")}"`).toString().trim();
     expect(plist("CFBundleName")).toBe("Chief");
@@ -533,7 +470,6 @@ test("E10.8-1 the development loop runs chief, not Electron, in the menu bar and
   } finally {
     dev.kill("SIGTERM");
     await expect.poll(() => dev.signalCode !== null || dev.exitCode !== null, { timeout: 30_000 }).toBe(true);
-    // Stopping the loop stops what it started: no app, server or Vite of its own is left behind.
     for (const pid of children) await expect.poll(() => alive(pid), { timeout: 15_000 }).toBe(false);
   }
 });
@@ -543,17 +479,13 @@ test("E10.8-2 the app menu is chief's own, and its items do what they say", asyn
     .map((i) => [i.label, (i.submenu?.items ?? []).map((s) => s.label || `(${s.type})`)] as [string, string[]]));
   const top = Object.fromEntries(menu);
   expect(Object.keys(top)).toEqual(["Chief", "File", "Edit", "View", "Window", "Help"]);
-  // The app menu as macOS expects it: About, Settings…, Services, the Hide items and Quit.
   for (const want of ["About Chief", "Settings…", "Services", "Hide Chief", "Hide Others", "Show All", "Quit Chief"]) expect(top.Chief, want).toContain(want);
-  // The app's own actions, and the window's.
   for (const want of ["Open in Browser", "Restart Server", "Close Window"]) expect(top.File, want).toContain(want);
   for (const want of ["Reload Page", "Actual Size", "Zoom In", "Zoom Out", "Toggle Full Screen"]) expect(top.View, want).toContain(want);
   for (const want of ["Minimize", "Zoom", "Bring All to Front"]) expect(top.Window, want).toContain(want);
   for (const want of ["Copy Diagnostics", "Reveal Log in Finder"]) expect(top.Help, want).toContain(want);
-  // A staged (unpackaged) run may open the developer tools; the release menu does not have them (E10.5-1's
-  // plist is the packaged app; here the presence is what a development run is allowed to have).
+  // A staged run may have the developer tools; the release menu does not.
   expect(top.View).toContain("Toggle Developer Tools");
-  // About chief is the native About panel (the `about` role), not an alert of the app's own.
   const about = await d.app.evaluate(({ Menu }) => {
     const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
       for (const i of items) { if (i.label === "About Chief") return i; const f = i.submenu && find(i.submenu.items); if (f) return f; }
@@ -562,7 +494,6 @@ test("E10.8-2 the app menu is chief's own, and its items do what they say", asyn
     return { role: item.role, click: typeof item.click };
   });
   expect(about).toEqual({ role: "about", click: "function" });
-  // Settings… opens the Settings page of the app in the window.
   await d.app.evaluate(({ Menu }) => {
     const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
       for (const i of items) { if (i.label === "Settings…") return i; const f = i.submenu && find(i.submenu.items); if (f) return f; }
@@ -571,7 +502,6 @@ test("E10.8-2 the app menu is chief's own, and its items do what they say", asyn
   });
   await expect(d.page.getByTestId("page-settings")).toBeVisible({ timeout: 15_000 });
   expect(d.page.url()).toBe(`${d.url}/#/settings`);
-  // Copy Diagnostics puts what a bug report needs on the clipboard.
   await d.app.evaluate(({ Menu }) => {
     const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
       for (const i of items) { if (i.label === "Copy Diagnostics") return i; const f = i.submenu && find(i.submenu.items); if (f) return f; }

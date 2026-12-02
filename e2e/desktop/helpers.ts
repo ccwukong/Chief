@@ -19,7 +19,7 @@ function newest(dir: string): number {
   return t;
 }
 let built: Promise<void> | null = null;
-/** The server bundle and the app, built once per run and again only when a source is newer. All desktop cases share one worker, so this does not race. */
+/** Builds the server bundle and the app once per run, and again only when a source is newer. */
 export function ensureDesktopBuilt(): Promise<void> {
   built ??= (async () => {
     const sources = Math.max(...["packages/chief/src", "packages/web/src", "packages/desktop/src", "packages/desktop/scripts"].map((d) => newest(join(ROOT_DIR, d))), statSync(join(ROOT_DIR, "packages/desktop/package.json")).mtimeMs);
@@ -37,7 +37,7 @@ export interface Desktop {
   logPath: string;
   log: () => string;
   api: <T = any>(path: string) => Promise<T>;
-  /** Quit through the app (⌘Q) and wait for the process to end. */
+  /** Quit with ⌘Q and wait for the process to end. */
   quit: () => Promise<void>;
 }
 export interface LaunchOptions {
@@ -45,17 +45,17 @@ export interface LaunchOptions {
   env?: Record<string, string | undefined>;
   /** Launch this built app (`…/Chief.app/Contents/MacOS/Chief`) instead of the staged one. */
   executable?: string;
-  /** Do not wait for the window to show the server (a case about a server that does not start). */
+  /** Do not wait for the window to show the server. */
   waitForServer?: boolean;
 }
 export const test = base.extend<{ desktop: { launch: (o?: LaunchOptions) => Promise<Desktop>; fakeHome: string; root: string; env: () => Record<string, string> } }>({
   desktop: async ({ chief }, use) => {
     await ensureDesktopBuilt();
-    // A home of its own with an empty .zshrc: the login shell the app asks for its environment is then quick and knows nothing of the person running the suite.
+    // Own home with an empty .zshrc, so the login shell the app spawns is quick and isolated.
     const fakeHome = join(chief.home, "..", "fake-home");
     mkdirSync(fakeHome, { recursive: true });
     if (!existsSync(join(fakeHome, ".zshrc"))) writeFileSync(join(fakeHome, ".zshrc"), "");
-    const root = join(chief.home, ".."); // chief's folder: CHIEF_HOME's parent holds logs/ and desktop/ too
+    const root = join(chief.home, ".."); // CHIEF_HOME's parent; holds logs/ and desktop/ too
     const running: { app: ElectronApplication; proc: ReturnType<ElectronApplication["process"]> }[] = [];
     const env = () => {
       const e: Record<string, string> = { ...chief.env, HOME: fakeHome, SHELL: "/bin/zsh" };

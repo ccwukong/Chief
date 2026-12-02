@@ -1,27 +1,12 @@
 #!/usr/bin/env node
 /**
- * The download ledger: `downloads.json` at the repository root, and this script that keeps it current.
- *
- * GitHub counts downloads per release asset. That is the only place the number exists, it belongs to the
- * asset, and deleting a release deletes its count and its assets — so a total read live from GitHub goes
- * **down** when old releases are pruned, and a version that has been pruned has no count at all. The
- * ledger fixes both: each version's highest count ever seen is written down, and the total is the sum of
- * that record. It is a plain JSON file in git, not a database and not a service — it needs no host, it
- * survives pruning, and its `git log` is the audit trail.
+ * Keeps `downloads.json` (the download ledger). GitHub's counts vanish with pruned releases, so each
+ * version keeps `max(recorded, seen now)` and is never lowered; `total` is their sum. Only `.dmg` assets
+ * of non-draft, non-prerelease version tags count. A malformed response is an error, never a zero.
  *
  *   node scripts/download-tally.mjs releases.json     # merge a `gh api .../releases` response
  *   gh api repos/o/r/releases | node scripts/download-tally.mjs
  *   node scripts/download-tally.mjs --check releases.json   # compare, write nothing, exit 1 if stale
- *
- * The rule is monotonic, per version: a version's number is `max(recorded, seen now)` and is never
- * lowered, and `total` is the sum of the versions. So deleting a release cannot lower the total: the
- * maximum was recorded while the release still existed. That is the whole design, and it is why this file
- * can be pruned around without losing a count.
- *
- * What counts: `.dmg` assets of published, non-prerelease releases whose tag is a version (`v0.1.1` or
- * `0.1.1`). Not `.sha256` — that is a second download of the same thing, and not every asset is a
- * download of the app. A tag that is not a version is not counted, and a malformed response is an error
- * rather than a zero: a tally that wrote 0 over a good ledger would be a lie that could not be undone.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -34,19 +19,17 @@ const args = process.argv.slice(2);
 const check = args.includes("--check");
 const file = args.find((a) => !a.startsWith("-"));
 
-/** A version tag, `v0.1.1` or `0.1.1`; anything else (a branch name, `latest`, a build label) is ignored. */
 const versionOf = (tag) => {
   const m = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(String(tag ?? "").trim());
   return m ? m[1] : null;
 };
 
-/** The `.dmg` assets of a release, and only those: a checksum is not a second download of the app. */
 const dmgCount = (release) =>
   (Array.isArray(release?.assets) ? release.assets : [])
     .filter((a) => /\.dmg$/.test(String(a?.name ?? "")))
     .reduce((n, a) => n + (Number(a.download_count) || 0), 0);
 
-/** Read the releases JSON from a file argument or stdin, and merge it into the ledger. */
+/** From the file argument, or stdin. */
 function readReleases() {
   const text = file ? readFileSync(resolve(process.cwd(), file), "utf8") : readFileSync(0, "utf8");
   let parsed;
@@ -55,7 +38,6 @@ function readReleases() {
   } catch (e) {
     throw new Error(`not JSON: ${e.message}`);
   }
-  // `gh api .../releases` answers an array; `?per_page=` paging may hand over an object with a message.
   if (!Array.isArray(parsed)) throw new Error("expected a JSON array of releases (gh api repos/<owner>/<repo>/releases)");
   return parsed;
 }
@@ -79,7 +61,6 @@ function main() {
     const version = versionOf(r.tag_name);
     if (!version) continue;
     const n = dmgCount(r);
-    // Two releases could name the same version; the larger count is the one that happened.
     seen.set(version, Math.max(seen.get(version) ?? 0, n));
   }
 
@@ -93,7 +74,7 @@ function main() {
     }
   }
 
-  // Newest first, so a diff of the file reads like a changelog rather than a bag of keys.
+  // Newest first.
   const ordered = Object.fromEntries(
     Object.entries(versions).sort(([a], [b]) => {
       const p = (v) => v.split("-")[0].split(".").map((x) => parseInt(x, 10) || 0);

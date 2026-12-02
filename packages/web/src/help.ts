@@ -1,7 +1,4 @@
-/**
- * Help shown by the "?" next to a setting: what it is for, and an example.
- * Keep the text plain and short; add an entry here for any new setting that is not self-explanatory.
- */
+/** Help shown by the "?" next to a setting, keyed by help id. */
 export const HELP: Record<string, { text: string; use?: string; example?: string }> = {
   // ── designer header ──────────────────────────────────────────────────────
   "wf-name": { text: "The workflow's name. You use it to run the workflow from the command line and to find its runs. Lower-case letters, digits and dashes. Changing it renames the workflow.", example: "daily-slack" },
@@ -22,9 +19,6 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
     ].join("\n"), example: "Asked as: Pull request link\nPath: prlink\nType: one line of text\nMust be given: yes\n\nIn the prompt: review {{inputs.prlink}}" },
   "wf-inputs-json": { text: "The same values as one JSON object: the default of every field, and anything no field holds — an object or a list, which no field can ask for. Use it for the shape a prompt reads at depth, or paste one in.", example: '{\n  "prlink": "",\n  "params": { "window": [1, 2, 3] }\n}' },
 
-    // No `use` block: a tooltip with text, a use case and an example is three sections to open one "?",
-  // and this one was reported as "way too much, no one would read this" (2026-11-21). The examples are
-  // what a person copies; the prose says the rest.
   assistant: { text: "Ask in plain words. It answers from what Chief has recorded — your workflows, recent runs, waiting gates, and the run you are looking at — and says what went wrong and what to do next. In the designer it builds the workflow on the canvas, and each change can be undone. It has no tools, runs nothing, and never picks a model or grants a script permissions.", example: "What went wrong, and what should I do next?\nWhich runs failed today?\nIn the designer: add a step that collects each person's metrics, then one that writes the review from them." },
   "gate-output": { text: [
       "A gate's output is your answer, and its shape is fixed by the gate's kind.",
@@ -35,8 +29,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
       "ask: one field per question",
     ].join("\n"), example: 'An input gate "gate" with the options approve, comment:\n\nIf {{nodes.gate.output.option}} is "approve", approve the pull request. Otherwise post the comments.' },
 
-  // The four kinds share one "?" on the column's heading (15.41); it had been lost from this map, so the button the
-  // designer still drew showed nothing at all (found by E9.50-1, 2026-11-23).
+  // The designer palette's shared "?" (15.41).
   blocks: {
     text: [
       "Drag one onto the canvas.",
@@ -48,8 +41,6 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
     ].join("\n"),
     example: "filter-owned.py, as a script that keeps the issues you own;\na gate between \"collect\" and \"publish\" to approve the list",
   },
-
-  // ── any node ─────────────────────────────────────────────────────────────
 
   // ── agent node ───────────────────────────────────────────────────────────
   prompt: {
@@ -159,8 +150,6 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   "schedule-cron": { text: "When the workflow runs, as a five-field cron expression: minute, hour, day of the month, month, day of the week. Times are local. A star means every value, a range is written 1-5, a list 1,3,5, and a step *\/15. Day of the week counts Sunday as 0 or 7. The row shows what the expression means and when it next fires, so you can check it at a glance.", use: "Every weekday at half past eight, so the review is ready when you sit down: 30 8 * * 1-5.", example: "0 9 * * *      every day at 09:00\n*\/15 * * * *    every 15 minutes\n0 18 * * 5    every Friday at 18:00" },
 
   // ── settings ─────────────────────────────────────────────────────────────
-  // One entry per agent CLI, so each "?" names its own program and its own usual place, instead of
-  // repeating the first CLI's program in all of them (task 15.12).
   "setting-path-claude-code": { text: "Where the Claude Code program is installed. Leave it empty when `claude` can be started by name from a terminal.", example: "/opt/homebrew/bin/claude" },
   "setting-path-codex": { text: "Where the Codex program is installed. Leave it empty when `codex` can be started by name from a terminal.", example: "/opt/homebrew/bin/codex" },
   "setting-path-grok-build": { text: "Where the Grok Build program is installed: its command is `grok`. Leave it empty when `grok` can be started by name from a terminal.", example: "~/.grok/bin/grok" },

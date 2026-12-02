@@ -18,7 +18,6 @@ test("E9.63-1 chief serve opens the web UI once it listens; --no-open and a miss
     return { proc, url, out: () => out, stop: () => new Promise<void>((res) => { proc.once("close", () => res()); proc.kill("SIGTERM"); }) };
   };
 
-  // The opener is called once, with the URL, and the terminal says so.
   const a = await start([], { CHIEF_BROWSER: opener });
   await chief.until(() => opened().length > 0, 5_000);
   expect(opened()).toEqual([a.url]);
@@ -26,14 +25,12 @@ test("E9.63-1 chief serve opens the web UI once it listens; --no-open and a miss
   await chief.until(() => a.out().includes(`opened ${a.url} in your browser`), 5_000);
   await a.stop();
 
-  // --no-open: not called, nothing said.
   const b = await start(["--no-open"], { CHIEF_BROWSER: opener });
   await new Promise((r) => setTimeout(r, 500));
   expect(opened()).toEqual([a.url]);
   expect(b.out()).not.toMatch(/browser/);
   await b.stop();
 
-  // A command that does not exist: logged with the URL to open by hand; the server runs on.
   const c = await start([], { CHIEF_BROWSER: "/nonexistent/browser" });
   await chief.until(() => c.out().includes("could not open the browser"), 5_000);
   expect(c.out()).toContain(`open ${c.url} yourself`);

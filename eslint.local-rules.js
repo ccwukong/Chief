@@ -1,25 +1,12 @@
 /**
- * Rules that encode a correction so it cannot come back.
- *
- * They live here, in the repository, rather than in a review checklist: a comment asking the next
- * person to be careful is not enforceable, and an agent with a narrow prompt and a few nearby files
- * will not read it. A rule fails the build instead. Each one exists because something went wrong.
- *
- * `no-raw-timers` — three polling loops and two zero-delay `setTimeout` calls (one to scroll a row
- *   after rendering, one to focus a field) had grown in the web UI. The zero-delay ones raced the
- *   DOM and only worked on a fast machine; the polling loops were three copies of the same idea.
- *   `packages/web/src/polling.ts` now owns both behaviours, and this rule points at it.
- *
- * `task-id-in-todos` — a directive comment promising later work is a promise nobody keeps. It must
- *   name the task that will handle it (a dev-plan id like `14.1`, or a case id like `E14.1-1`), so
- *   it shows up in the plan instead of ageing in the file.
+ * `no-raw-timers`: intervals, rAF and zero-delay timeouts in the web UI go through `packages/web/src/polling.ts`.
+ * `task-id-in-todos`: a TODO/FIXME/HACK/XXX names a dev-plan id (`14.1`) or case id (`E14.1-1`).
  */
 
-/** The directive form only (a marker followed by a colon or a parenthesis): the bare word is prose. */
+/** Only the directive form (marker followed by `:` or `(`); the bare word is prose. */
 const TODO = /\b(TODO|FIXME|HACK|XXX)\b\s*[:(]/i;
 const TASK_ID = /\b\d+\.\d+a?\b|\bE\d+\.\d+a?-\d+\b/;
 
-/** The second argument of `setTimeout`: absent or the literal 0 means "run it later, and hope". */
 const isZeroDelay = (node) => {
   const second = node.arguments?.[1];
   if (!second) return true; // setTimeout(fn) === setTimeout(fn, 0)

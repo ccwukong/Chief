@@ -18,14 +18,13 @@ const prompt = flag("-p")!;
 const model = flag("--model") ?? "grok-fake-1";
 const s = scripted("grok-build", argv.filter((a, i) => a !== "-p" && argv[i - 1] !== "-p"), prompt, flag("--resume"));
 
-// The session is named before any work is done. A step that is paused mid-work can only be resumed in the same chat if
-// chief already knows that id — and whether the real CLI says it this early is one of the things not verified.
+// Session id comes first so a step paused mid-work can resume. Unverified against the real CLI.
 emit({ type: "session", sessionId: s.sessionId, model });
 if (s.crash) { console.error("fake-grok: simulated crash"); s.logEnd("crash"); await exitAfterFlush(1); }
 if (await s.sleep()) { s.logEnd("sigint"); await exitAfterFlush(130); }
 if (s.turn.error) { emit({ type: "error", sessionId: s.sessionId, message: "simulated agent error" }); s.logEnd("error"); await exitAfterFlush(1); }
 const text = s.text();
-// Incremental, as the CLI streams it: the reply arrives in two pieces.
+// Streamed in two pieces.
 const cut = Math.ceil(text.length / 2);
 emit({ type: "text", sessionId: s.sessionId, model, text: text.slice(0, cut) });
 emit({ type: "text", sessionId: s.sessionId, text: text.slice(cut) });

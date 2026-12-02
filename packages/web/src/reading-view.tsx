@@ -5,16 +5,8 @@ import { Status } from "./ui";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 
 /**
- * A result as a person reads it (task 16.1), and the default view of every output.
- *
- * A step's result is free-form JSON, and it was shown as JSON: a tree of names and values, a document inside a text
- * field as its markdown source, and the contract's own `status` and `side_effects` in among the answer. This draws the
- * same value for reading instead — passages as formatted text, short values as a list of facts, a list of alike rows as
- * a table, a nested part under its own heading — and knows nothing about what the result is about. The JSON itself is
- * one click away in the block that holds this (Parsed and JSON in `TextSection`), unchanged.
- *
- * `whole` shows the value with nothing set aside: at a gate a person is judging the value itself, and a `status` in it
- * may be part of what they are judging.
+ * A result drawn for reading (16.1); shape-driven, schema-agnostic. `whole` keeps `status`/`side_effects` in the body
+ * (at a gate they may be what the person is judging).
  */
 export function ReadingView({ value, whole = false }: { value: unknown; whole?: boolean }) {
   const { body, effects } = whole ? { body: value, effects: [] } : splitResult(value);
@@ -28,13 +20,10 @@ export function ReadingView({ value, whole = false }: { value: unknown; whole?: 
 
 const Empty = () => <span data-reading="empty" className="italic text-slate-400">(empty)</span>;
 
-/** A passage: markdown, formatted. */
 const Prose = ({ text }: { text: string }) => <div data-reading="prose" className="md text-sm"><FormattedMarkdown text={text} /></div>;
 
-/** A short value, with its links clickable. */
 const Fact = ({ value }: { value: unknown }) => (isEmpty(value) ? <Empty /> : <span className="break-words [overflow-wrap:anywhere]"><Linked text={factText(value)} /></span>);
 
-/** A part under its own heading. Nested parts are set in from the one that holds them, so the outline is visible. */
 function Section({ title, field, depth, badge, children }: { title: string; field?: string; depth: number; badge?: ReactNode; children: ReactNode }) {
   const Heading = depth === 0 ? "h3" : "h4";
   return (
@@ -52,13 +41,11 @@ function Part({ value, depth }: { value: unknown; depth: number }): ReactNode {
   if (typeof value === "string") return isProse(value) ? <Prose text={value} /> : <Fact value={value} />;
   if (isScalar(value)) return <Fact value={value} />;
 
-  // A map step: one part per item, named by the item, with how that item went.
   if (isMapOutput(value)) {
     return (
       <div data-reading="items" className="space-y-3">
         {value.map((x, i) => (
           <Section key={i} title={itemTitle(x.item, i)} depth={depth} badge={<Status value={x.status} />}>
-            {/* Each item's output is a result of its own, so its bookkeeping is set aside like the step's is. */}
             {"output" in x
               ? <><Part value={splitResult(x.output).body} depth={depth + 1} /><Effects effects={splitResult(x.output).effects} /></>
               : <div data-reading="error" className="whitespace-pre-wrap text-red-700 [overflow-wrap:anywhere]">{typeof x.error === "string" ? x.error : JSON.stringify(x.error, null, 2)}</div>}
@@ -99,7 +86,6 @@ function Part({ value, depth }: { value: unknown; depth: number }): ReactNode {
     );
   }
 
-  // An object: its short values first, as one list of facts, then each longer or nested part under its name.
   const entries = Object.entries(value as object);
   const facts = entries.filter(([, x]) => isFact(x));
   const parts = entries.filter(([, x]) => !isFact(x));
@@ -120,7 +106,6 @@ function Part({ value, depth }: { value: unknown; depth: number }): ReactNode {
   );
 }
 
-/** "What it did": the side effects a step reported, as a line of chips under its result. Nothing when there are none. */
 function Effects({ effects }: { effects: Effect[] }) {
   if (!effects.length) return null;
   return (

@@ -10,12 +10,10 @@ import { die, sleep } from "./node-compat.ts";
 export interface Scripted {
   sessionId: string;
   turn: any;
-  /** True when this turn is scripted to crash for this session start. */
   crash: boolean;
   logEnd: (how: string) => void;
-  /** Wait for the scripted sleep; resolves true when SIGINT arrived first. */
+  /** Resolves true when SIGINT arrived during the scripted sleep. */
   sleep: () => Promise<boolean>;
-  /** Final reply text for the turn. */
   text: () => string;
 }
 

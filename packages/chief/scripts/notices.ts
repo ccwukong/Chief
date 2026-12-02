@@ -1,15 +1,4 @@
-/**
- * Third-party notices, generated at build time into `dist/` — never committed (task 15.18).
- *
- * The list has always come from `package-lock.json`, so nobody maintained it by hand; what was painful
- * was that it was a 1,200-line tracked file, rewritten in every diff whenever a dependency moved. So it
- * is no longer in the repository at all: `npm run build` writes it beside the bundle and the desktop
- * build copies it into the app, because MIT, ISC and BSD require their copyright notice to be
- * reproduced in the copies that are distributed (and only those copies).
- *
- * Nothing here is a source of truth that can go stale: each build regenerates it from the lockfile in
- * the tree it is building.
- */
+/** Third-party notices, generated from package-lock.json into `dist/` at build time; never committed (15.18). */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -30,7 +19,6 @@ export interface Notices {
 export function writeNotices(outDir: string): Notices {
   const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
 
-  // Every runtime package, from the lockfile, so a dependency added or removed needs no edit anywhere.
   const found = new Map<string, { name: string; version: string; license: string }>();
   for (const [path, meta] of Object.entries<any>(lock.packages ?? {})) {
     if (OWN.has(path) || meta.dev || meta.link || !path.startsWith("node_modules/")) continue;
@@ -43,7 +31,6 @@ export function writeNotices(outDir: string): Notices {
   }
   const rows = [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 
-  // Each distinct license file once, verbatim, with the packages that ship it.
   const texts = new Map<string, { text: string; license: string; packages: string[] }>();
   for (const p of rows) {
     const dir = join(root, "node_modules", p.name);

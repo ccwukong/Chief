@@ -1,14 +1,10 @@
-/**
- * A small code editor for JSON: colours, line numbers, Tab and Enter that indent, brackets that
- * close themselves, Format, and the place of a syntax error. It is a real <Textarea> laid over
- * the coloured text, so what is typed, selected, pasted and undone behaves as in any text box.
- */
+/** JSON editor: a transparent <Textarea> over the coloured text, so typing, selection and undo are native. */
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { JsonColours } from "./text-view";
 import { Button } from "./components/ui/button";
 import { Textarea } from "./components/ui/textarea";
 
-/** Why the text is not JSON, with the line and column when the engine reports a position. Null when it parses (or is empty). */
+/** Parse error with line and column, or null when it parses (or is empty). */
 export function jsonProblem(text: string): string | null {
   if (!text.trim()) return null;
   try { JSON.parse(text); return null; } catch (e: any) {
@@ -20,18 +16,7 @@ export function jsonProblem(text: string): string | null {
   }
 }
 
-/**
- * JSON for reading: the same colours, line numbers and frame as the editor, without the text box.
- * `testid` is on the text itself, so a test (or a copy) gets exactly the JSON.
- */
-/**
- * A read-only JSON block: the value with its syntax coloured, and nothing that suggests it can be typed in.
- *
- * It used to carry the editor's line-number gutter, which is the editor's affordance — a numbered margin invites a click
- * that does nothing, and made a recorded input look like a form (asked 2026-11-22: "this is read only by default, so it
- * doesn't have to use a code editor, just the json syntax highlight will do"). Editing still gets the gutter, in
- * `JsonEditor`, where the numbers are useful.
- */
+/** Read-only JSON, deliberately without the editor's line-number gutter. `testid` is on the text itself. */
 export function JsonCode({ value, testid, maxRows = 18, className = "" }: { value: string; testid?: string; maxRows?: number; className?: string }) {
   return (
     <div data-json-code="" data-read-only="true" className={`overflow-auto rounded border border-slate-200 bg-slate-50 ${className}`} style={{ maxHeight: `${maxRows * 1.5 + 1}em` }}>
@@ -48,7 +33,6 @@ export function JsonEditor({ value, onChange, testid, rows = 4, maxRows = 18, pl
   const lines = Math.max(value.split("\n").length, value ? 1 : (placeholder?.split("\n").length ?? 1), rows);
   const problem = jsonProblem(value);
 
-  /** Replace the selection (or a range) and put the cursor where it belongs once React has rendered the new text. */
   const edit = (from: number, to: number, insert: string, cursor: number) => {
     pendingCursor.current = cursor;
     onChange(value.slice(0, from) + insert + value.slice(to));
@@ -68,7 +52,6 @@ export function JsonEditor({ value, onChange, testid, rows = 4, maxRows = 18, pl
       const line = value.slice(value.lastIndexOf("\n", a - 1) + 1, a);
       const indent = line.match(/^\s*/)![0];
       const opens = /[{[]\s*$/.test(line), closes = /^\s*[}\]]/.test(value.slice(b));
-      // Between a bracket and its partner: the cursor goes on an indented line of its own.
       if (opens && closes) edit(a, b, `\n${indent}  \n${indent}`, a + indent.length + 3);
       else edit(a, b, `\n${indent}${opens ? "  " : ""}`, a + 1 + indent.length + (opens ? 2 : 0));
       return;

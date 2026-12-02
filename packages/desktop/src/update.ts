@@ -1,44 +1,32 @@
 /**
- * Finding a newer chief, and fetching its installer. No Electron imports: the main process shows the
- * dialog and opens the file, and everything here is a function of (release list) → (what to offer).
- *
- * There is no auto-installer. Electron's `autoUpdater` on macOS is Squirrel.Mac, which verifies the
- * running app's signature against a Developer ID before it applies an update; chief is signed ad hoc
- * (`codesign --sign -`, no identity), so Squirrel refuses it. What is possible — and what this does —
- * is download the *installer* the release publishes and open it, so the person drags chief onto
- * Applications as they did the first time. Replacing a running bundle behind a signature check would
- * be the dishonest version of "automatic", not the convenient one.
- *
- * The check is the one network request chief makes that is not the agent CLI's own. It is documented
- * as such (README, the landing page) and can be switched off with `CHIEF_NO_UPDATE_CHECK=1`.
+ * Finding a newer chief and downloading its .dmg. No Electron imports. Electron's `autoUpdater`
+ * (Squirrel.Mac) needs a Developer ID signature and chief is signed ad hoc, so the installer is opened instead.
+ * The check is documented as chief's one own network request; `CHIEF_NO_UPDATE_CHECK=1` disables it.
  */
 
 export interface Release {
-  /** The version without the `v`, e.g. "0.2.3". */
+  /** Without the `v`, e.g. "0.2.3". */
   version: string;
-  /** The tag, e.g. "v0.2.3". */
+  /** e.g. "v0.2.3". */
   tag: string;
-  /** The release page, for a person who wants the notes. */
   page: string;
-  /** The installer's download URL, when the release has one. */
   dmg: string | null;
-  /** Bare asset name, so the saved file is the same name the release uses. */
   dmgName: string | null;
-  /** When it was published, ISO 8601. */
+  /** ISO 8601. */
   published: string | null;
 }
 
-/** Every release is one version on its own tag, and the installer is named for it (dev plan 15.26). */
+/** One release per version tag; the installer is named for it (15.26). */
 const API = "https://api.github.com/repos/ccwukong/chief/releases";
 const DMG = /^chief-(.+)-apple-silicon\.dmg$/;
 
-/** The three numbers of a version, so `0.10.0` beats `0.9.0` (which a string comparison gets wrong). */
+/** Numeric parts, so `0.10.0` beats `0.9.0`. */
 export const parts = (v: string): number[] => {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v).trim());
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [];
 };
 
-/** Is `a` a later version than `b`? Both must be plain `x.y.z` (an unparseable one is never later). */
+/** An unparseable version is never newer. */
 export function isNewer(a: string, b: string): boolean {
   const [x, y] = [parts(a), parts(b)];
   if (x.length !== 3 || y.length !== 3) return false;
@@ -46,11 +34,7 @@ export function isNewer(a: string, b: string): boolean {
   return false;
 }
 
-/**
- * The newest release to offer, from GitHub's list (newest first, but not trusted to be). Drafts,
- * prereleases and tags that are not `v<x.y.z>` are skipped: a prerelease is not "the latest version",
- * and the rolling `latest` tag this project used before 0.2.0 is not a version at all.
- */
+/** GitHub's order is not trusted. Drafts, prereleases and non-`v<x.y.z>` tags (the old rolling `latest`) are skipped. */
 export function newestRelease(json: unknown): Release | null {
   if (!Array.isArray(json)) return null;
   let best: Release | null = null;
@@ -76,12 +60,11 @@ export function newestRelease(json: unknown): Release | null {
   return best;
 }
 
-/** What to offer, given the version that is running. `null` means there is nothing newer. */
+/** `null` means there is nothing newer. */
 export async function checkForUpdate(current: string, opts: { fetch?: typeof fetch; url?: string; timeoutMs?: number } = {}): Promise<Release | null> {
   const doFetch = opts.fetch ?? fetch;
   const res = await doFetch(opts.url ?? API, {
-    // GitHub's API wants a User-Agent; it answers unauthenticated at 60 requests an hour, which one
-    // check per launch is nowhere near.
+    // GitHub's API requires a User-Agent.
     headers: { accept: "application/vnd.github+json", "user-agent": "chief-desktop" },
     signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
   });
@@ -90,11 +73,7 @@ export async function checkForUpdate(current: string, opts: { fetch?: typeof fet
   return latest && isNewer(latest.version, current) ? latest : null;
 }
 
-/**
- * Download the installer into `dir` and return its path. The bytes are streamed to the file rather
- * than held in memory: the image is ~130 MB. A download that stops early is deleted, so a half file
- * is never offered to the person as an installer.
- */
+/** Streams the ~130 MB image to `dir`; a partial download is deleted. */
 export async function downloadDmg(
   release: Release,
   dir: string,

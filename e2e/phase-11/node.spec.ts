@@ -4,11 +4,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { expect, fake, ROOT_DIR, test } from "../helpers";
 
-/**
- * Phase 11: the engine runs on Node. These cases pin the runtime's own surface — the store's
- * adapter, the process layer, the HTTP server, the build and the test harness — and the behaviour
- * the rest of the suite relies on it for.
- */
+/** Phase 11: the engine on Node: store adapter, process layer, HTTP server, build and harness. */
 
 const sqlite = (db: string, sql: string) => {
   const r = spawnSync("/usr/bin/sqlite3", [db, sql], { encoding: "utf8" });
@@ -38,7 +34,6 @@ test("E11.1-1 a database from an earlier release opens, reads and writes the sam
   const latest = readdirSync(join(ROOT_DIR, "packages/chief/src/store/migrations")).filter((f) => f.endsWith(".sql")).sort().at(-1)!.replace(/\.sql$/, "");
   const count = readdirSync(join(ROOT_DIR, "packages/chief/src/store/migrations")).filter((f) => f.endsWith(".sql")).length;
   expect(doc.json().db).toMatchObject({ ok: true, migrations: count, latest });
-  // The rows are where they were, and still read back.
   expect(chief.run(["workflow", "list", "--json"]).json()).toMatchObject([{ name: "old", version: 4 }]);
   expect(chief.run(["runs", "list", "--json"]).json()).toMatchObject([{ id: 1, status: "completed" }]);
   expect(chief.run(["runs", "replay", "1", "--json"]).json()).toMatchObject([{ kind: "prompt", content: "an old prompt" }]);
@@ -147,10 +142,9 @@ nodes:
   expect(ended.how).toBe("sigint");
   expect(spawnSync("/bin/ps", ["-p", String(first.pid)], { encoding: "utf8" }).status).not.toBe(0);
 
-  // Resume continues the same session rather than starting a new one.
   const resumed = chief.run(["resume", String(runId), "--json"]).json();
   expect(resumed.run.status).toBe("completed");
-  // The continuation is a different prompt ("You were interrupted…"), so look for the session.
+  // The continuation prompt differs ("You were interrupted…"), so match by session.
   expect(chief.calls().some((c) => c.resume === first.session)).toBe(true);
 });
 
@@ -177,7 +171,6 @@ nodes:
 });
 
 test("E11.3-2 a taken port and a missing browser are explained, and the server keeps running", async ({ chief }) => {
-  /** Start `chief serve` without `--no-open` and return its URL, from its own output. */
   const startServing = async (env: Record<string, string>) => {
     const { proc } = chief.start(["serve", "--port", "0"], { env });
     let out = "";
@@ -248,7 +241,6 @@ test("E11.5-1 the build is one Node bundle with the migrations beside it", () =>
   expect(statSync(out).mode & 0o111).not.toBe(0);
   expect(statSync(out).size).toBeLessThan(10 * 1024 * 1024); // JavaScript, not a 60 MB native binary
   expect(readdirSync(join(ROOT_DIR, "e2e/.tmp/_phase11/migrations"))).toContain("001-init.sql");
-  // Both ways of starting it work.
   for (const argv of [[process.execPath, out, "--help"], [out, "--help"]]) {
     const help = spawnSync(argv[0], argv.slice(1), { cwd: ROOT_DIR, encoding: "utf8" });
     expect(help.status, help.stderr).toBe(0);
@@ -276,10 +268,8 @@ nodes:
   const r = chief.run(["run", "flush", "--json"]);
   const d = JSON.parse(r.stdout);
   expect(d.run.status).toBe("failed");
-  // The tool call printed just before the error result reached the record: a `process.exit` that did
-  // not flush the pipe would have lost it.
+  // The tool call printed just before the error result survives only if the pipe was flushed before exit.
   const rows = chief.run(["runs", "replay", "1", "--json"]).json() as any[];
-  // The tool call is recorded with its name in the meta and its input as the content.
   expect(rows.some((m) => m.kind === "tool_use" && m.meta?.name === "Read")).toBe(true);
   // The harness's colour settings do not leak into what chief prints.
   expect(r.stderr).not.toContain("NO_COLOR");
@@ -292,7 +282,6 @@ test("E11.7-1 the rules and the docs name Node, and the commands they show exist
   expect(agents).toContain("node:sqlite");
   expect(read("docs/dev-plan.md")).toContain("TypeScript on Node");
 
-  // The commands the README and the test plan show are the ones the repository runs.
   const readme = read("README.md");
   expect(readme).toContain("node dist/chief.mjs");
   expect(readme).toContain("npm run build");
@@ -301,44 +290,31 @@ test("E11.7-1 the rules and the docs name Node, and the commands they show exist
   expect(plan).toContain("npx playwright test");
   expect(plan).toContain("npm run e2e");
 
-  // The e2e setup builds the web UI through the repository's own script.
   expect(read("e2e/global-setup.ts")).toContain('execSync("npm run build:web"');
 
-  // The interpreters the docs promise are the ones the engine maps.
   const runners = read("packages/chief/src/engine/runners.ts");
   for (const ext of [".py", ".sh", ".ts", ".js", ".mjs", ".cjs"]) expect(runners, ext).toContain(`"${ext}"`);
   expect(runners).toContain('".ts": ["node"]');
 });
 
-/**
- * Task 15.37: `chief` as a command.
- *
- * There was no `bin` in the root manifest, so `npm install` put nothing on the PATH — and the README
- * used `chief` fifteen times anyway, with a parenthetical "put a small wrapper on your PATH" that never
- * said how. A person following it got `command not found`, which is what was reported on 2026-11-21
- * (*"the chief commandline doesn't work at all"*). `npm run install:cli` is that wrapper, and it is
- * checked here against the real bundle.
- */
+/** Task 15.37: `npm run install:cli` puts `chief` on the PATH. */
 test("E15.37-1 npm run install:cli puts a working chief on the PATH, and refuses to clobber a stranger's", () => {
   test.setTimeout(300_000);
   const dir = join(ROOT_DIR, "e2e/.tmp/_phase11/bin");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   try {
-    // It installs a wrapper that runs the built bundle — and says when the directory is not on PATH,
-    // which is the next way this looks broken after the first one is fixed.
     const r = spawnSync(process.execPath, ["scripts/install-cli.mjs", "--dir", dir], { cwd: ROOT_DIR, encoding: "utf8" });
     expect(r.status, r.stdout + r.stderr).toBe(0);
     const wrapper = join(dir, "chief");
     expect(existsSync(wrapper)).toBe(true);
     expect(statSync(wrapper).mode & 0o111, "the wrapper is executable").not.toBe(0);
     expect(readFileSync(wrapper, "utf8")).toContain("installed by `npm run install:cli`");
-    // It runs, from a directory that is not the checkout: this is the whole point of installing it.
+    // Runs from outside the checkout.
     const help = spawnSync(wrapper, ["--help"], { cwd: tmpdir(), encoding: "utf8" });
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain("Usage: chief");
 
-    // A `chief` this script did not write is left alone rather than replaced.
     const foreign = join(ROOT_DIR, "e2e/.tmp/_phase11/foreign");
     mkdirSync(foreign, { recursive: true });
     writeFileSync(join(foreign, "chief"), "#!/bin/sh\necho not chief\n");
@@ -354,16 +330,11 @@ test("E15.37-1 npm run install:cli puts a working chief on the PATH, and refuses
 
 test("E15.37-2 the README documents the command, and does not present a bare `chief` as if it were installed", () => {
   const readme = readFileSync(join(ROOT_DIR, "README.md"), "utf8");
-  // The install step exists, in Quick start, next to `npm install`.
   expect(readme).toContain("npm run install:cli");
   const quickStart = readme.slice(readme.indexOf("## Quick start"), readme.indexOf("## The desktop app"));
   expect(quickStart, "the install step is in Quick start").toContain("npm run install:cli");
-  // `npm run chief <command>` is named as the way to run it from a checkout, so the bare examples later
-  // are not a trap: a reader who has not installed it has a command that works.
   expect(readme).toContain("npm run chief <command>");
-  // The old sentence told people to write their own wrapper and never said how.
   expect(readme).not.toMatch(/put a small wrapper on your/);
-  // And the package really has the script it advertises.
   const pkg = JSON.parse(readFileSync(join(ROOT_DIR, "package.json"), "utf8"));
   expect(pkg.scripts["install:cli"]).toBe("node scripts/install-cli.mjs");
 });

@@ -177,7 +177,6 @@ test("E9.2-6 runs are listed per workflow and a replay can be filtered and read 
   expect(chief.run(["runs", "list", "--workflow", "two", "--json"]).json().map((r: any) => r.id)).toEqual([2]);
   expect(chief.run(["runs", "list", "--json"]).json()).toHaveLength(3);
   expect(chief.run(["runs", "list", "--workflow", "nope"]).stderr).toContain('workflow "nope" not found');
-  // Each run's record belongs to its workflow.
   expect(new Set(replay(chief, 2).map((m) => m.workflow_id))).toEqual(new Set([2]));
   expect(new Set(replay(chief, 3).map((m) => m.workflow_id))).toEqual(new Set([1]));
 
@@ -300,7 +299,6 @@ test("E9.12-1 a server list that is still loading is waited for, never taken as 
   const env = { FAKE_CLAUDE_MCP_SLOW: "1" };
   const list = chief.run(["mcp", "list", "--json"], { env }).json();
   expect(list.map((s: any) => s.name)).toEqual(["atlassian", "github-custom", "google-drive", "notion", "slack"]);
-  // The statuses are the settled ones, not "pending".
   expect(list.map((s: any) => s.config.status)).toEqual(["connected", "connected", "connected", "needs-auth", "connected"]);
   expect(chief.mcpReads()).toEqual({ control: 1, probes: 0, lists: 0 });
 

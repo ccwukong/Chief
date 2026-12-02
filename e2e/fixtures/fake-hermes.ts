@@ -1,18 +1,15 @@
 #!/usr/bin/env node
 /**
- * Stand-in for NousResearch Hermes Agent: `hermes --version`, and
- * `hermes chat -q "<prompt>" --format stream-json [--resume <id>] [-m <model>]`
- * with the documented JSONL events (system, text, tool_use, tool_result, result).
- *
- * Two things the real CLI documents are reproduced on purpose: the `session_id:` line stays on
- * **stderr** (chief must never parse stderr), and the process exit code matches the terminal
- * `result` record's `exit_code` (0, 1, 130 or 75).
+ * Stand-in for Hermes Agent: `hermes --version` and
+ * `hermes chat -q "<prompt>" --format stream-json [--resume <id>] [-m <model>]` (JSONL events).
+ * As documented: `session_id:` goes to stderr (chief must not parse it), and the exit code equals
+ * the final `result.exit_code` (0, 1, 130 or 75).
  */
 import { scripted } from "./fake-agent-core.ts";
 import { exitAfterFlush } from "./node-compat.ts";
 
 const argv = process.argv.slice(2);
-/** Every event carries `timestamp` in epoch milliseconds. */
+/** `timestamp` is epoch ms. */
 const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify({ timestamp: Date.now(), ...o }) + "\n");
 const flag = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 
@@ -28,12 +25,11 @@ const s = scripted("hermes", argv, prompt, flag("--resume") ?? flag("-r"));
 const model = flag("-m") ?? flag("--model") ?? "hermes-fake";
 const id = s.sessionId;
 
-// The real CLI prints diagnostics and the session line on stderr; parse only stdout.
 process.stderr.write(`session_id: ${id}\n`);
 emit({ type: "system", subtype: "init", model, session_id: id });
 
 if (s.crash) { console.error("fake-hermes: simulated crash"); s.logEnd("crash"); await exitAfterFlush(1); }
-// chief paused (SIGINT): the terminal record still arrives, with exit_code 130.
+// SIGINT from chief: the result record still arrives, exit_code 130.
 if (await s.sleep()) {
   emit({ type: "result", session_id: id, exit_code: 130, text: "", error: "interrupted", duration_ms: 1 });
   s.logEnd("sigint"); await exitAfterFlush(130);
@@ -42,7 +38,7 @@ if (s.turn.rate_limited) {
   emit({ type: "result", session_id: id, exit_code: 75, text: "", error: "provider rate limited (simulated)", duration_ms: 1 });
   s.logEnd("rate-limited"); await exitAfterFlush(75);
 }
-// Hermes itself was interrupted (not by chief): same 130 record, and the session can be resumed.
+// Interrupted by Hermes itself, not chief: same 130 record; the session is resumable.
 if (s.turn.interrupt) {
   emit({ type: "result", session_id: id, exit_code: 130, text: "", error: "interrupted", duration_ms: 1 });
   s.logEnd("interrupted"); await exitAfterFlush(130);
@@ -54,7 +50,7 @@ if (s.turn.error) {
 
 emit({ type: "tool_use", name: "read_file", input: { path: "x" } });
 emit({ type: "tool_result", name: "read_file", output: "x", duration_ms: 2, is_error: false });
-// `text` is a delta: two of them make the whole reply, and `result.text` repeats it whole.
+// `text` events are deltas; `result.text` repeats the whole reply.
 const text = s.text();
 const cut = Math.max(1, Math.floor(text.length / 2));
 emit({ type: "text", text: text.slice(0, cut) });

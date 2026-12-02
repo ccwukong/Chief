@@ -25,10 +25,9 @@ import { YamlEditor } from "../yaml-editor";
 const DefsContext = createContext<Record<string, NodeDef>>({});
 /** Keys of the nodes nothing points to: they run first. */
 const EntryContext = createContext<Set<string>>(new Set());
-/** Every connection is drawn as an arrow from the node that runs first to the node that runs after it. */
 const EDGE_COLOR = "#334155";
 const EDGE_SELECTED_COLOR = "#2563eb";
-// interactionWidth: the invisible band around the line that reacts to a click, so a thin arrow is easy to hit.
+// interactionWidth: a wider invisible click target around the thin arrow.
 const EDGE_OPTIONS = { markerEnd: { type: MarkerType.ArrowClosed, width: 20, height: 20, color: EDGE_COLOR }, style: { strokeWidth: 2, stroke: EDGE_COLOR }, interactionWidth: 28 };
 const EDGE_SELECTED = { markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: EDGE_SELECTED_COLOR }, style: { strokeWidth: 4, stroke: EDGE_SELECTED_COLOR }, zIndex: 10 };
 const NEW = "\u0000new";
@@ -36,12 +35,7 @@ const draftKey = (name: string | null) => `designer:${name ?? "__new__"}`;
 const DND = "application/chief-node";
 const TYPE_COLOR: Record<string, string> = { agent: "border-primary", script: "border-emerald-500", gate: "border-amber-500", "for-each": "border-purple-500", loop: "border-sky-500" };
 
-/**
- * A drawn chevron for the two column handles. The `«` and `»` characters were *text*: at 14 px they rendered small, thin,
- * and at a different weight from every other icon in chief, so the box around a single character looked oversized and the
- * glyph inside it undersized at the same time (reported 2026-11-22: "make this slightly bigger"). A 16 px drawing at a
- * 1.8 stroke weight is the same weight as the panel strip's own chevron.
- */
+/** Drawn rather than `«`/`»` text, to match the weight of the other icons. */
 function Chevron({ dir }: { dir: "left" | "right" }) {
   return (
     <svg viewBox="0 0 12 12" aria-hidden="true" className={`h-4 w-4 shrink-0 ${dir === "right" ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -63,8 +57,7 @@ function FlowNode({ id, selected }: NodeProps) {
     : def.type === "loop" ? `repeat: ${(def.nodes ?? []).map((s: any) => s.id).join(" → ") || "no steps"}`
     : inner?.type === "script" ? inner.run || "script"
     : !Array.isArray(inner?.mcp) ? "all MCP servers" : inner.mcp.join(", ") || "no MCP";
-  // A step that chose its own agent CLI says so on the canvas: in a workflow that mixes them (personal
-  // and work, a cheaper CLI for one step) the diagram is where that has to be visible (task 15.11).
+  // A step with its own agent CLI shows it on the canvas (15.11).
   const ownAgent = inner?.type === "agent" || inner?.type === "script" ? inner?.agent : undefined;
   return (
     <div data-testid={`flow-node-${def.id}`} data-node-type={def.type} className={`w-52 rounded border-2 bg-surface px-3 py-2 shadow-sm ${TYPE_COLOR[def.type]} ${selected ? "ring-2 ring-ring" : ""}`}>
@@ -88,7 +81,7 @@ interface Validation { ok: boolean; errors: string[]; warnings: string[]; enviro
 
 function DesignerInner({ name }: { name: string | null }) {
   const flow = useReactFlow();
-  // React Flow draws its dots and its controls itself, so it is told the theme by name.
+  // React Flow needs the theme by name for its own dots and controls.
   const theme = useAppTheme();
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -99,41 +92,28 @@ function DesignerInner({ name }: { name: string | null }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [meta, setMeta] = useState<any>(null);
   const [servers, setServers] = useState<any[]>([]);
-  /** True once the agent CLI's servers are in the palette (entries below them no longer move). */
   const [paletteReady, setPaletteReady] = useState(false);
   const [workflows, setWorkflows] = useState<any[]>([]);
-  /** Out of service: still here, still replayable, not offered for a run, and never fired by a schedule (task 15.2). */
   const [archived, setArchived] = useState<any[]>([]);
-  /** The open workflow: whether it is archived, and how many runs it has (which is what Delete needs to know). */
   const [isArchived, setIsArchived] = useState(false);
   const [runCount, setRunCount] = useState(0);
   const [savedName, setSavedName] = useState<string | null>(null);
   const [validation, setValidation] = useState<Validation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  /**
-   * There is no Save button. Every change is stored at once (as the working copy) and the
-   * workflow itself is updated a moment later, as soon as the canvas is a valid workflow.
-   *   empty   nothing to save yet
-   *   saving  being checked and written
-   *   saved   the workflow in the database is exactly what is on the canvas
-   *   blocked the canvas is not a valid workflow yet; the last valid version stays in place
-   */
+  // Autosave state. `blocked`: the canvas is not a valid workflow yet; the last valid version stays stored.
   const [phase, setPhaseState] = useState<Phase>("empty");
   const phaseRef = useRef<Phase>("empty");
   const setPhase = (p: Phase) => { phaseRef.current = p; setPhaseState(p); };
-  /** True while the canvas differs from the stored workflow (a save is pending, running, or blocked). */
   const [dirty, setDirty] = useState(false);
   const [version, setVersion] = useState<number | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  /** Script nodes that widen the sandbox and whether the user approved them. */
   const [approvals, setApprovals] = useState<{ node_id: string; script: string; widening: string; approved: boolean; missing: boolean }[]>([]);
   const snapRef = useRef("");
   const lastAttempt = useRef<string | null>(null);
   const publishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const publishing = useRef(false);
   const again = useRef(false);
-  /** The check result of the stored workflow, shown again whenever the canvas is back at that state. */
   const storedValidation = useRef<Validation | null>(null);
   const savedNameRef = useRef<string | null>(null);
   const markSaved = (n: string | null) => { savedNameRef.current = n; setSavedName(n); };
@@ -142,9 +122,8 @@ function DesignerInner({ name }: { name: string | null }) {
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText, clearImportText] = useDraft("designer:import-text", "");
   const newWfResize = useRightPanelResize({ draftKey: "ui:new-wf-panel-width", defaultWidth: 448, minWidth: 360 });
-  /** Width of the side panel on wide windows, set with the handle on its left edge; kept across reloads. */
   const [savedPanelWidth, setPanelWidth] = useDraft("ui:designer-panel-width", window.innerWidth < COMPACT_BELOW ? PANEL_MIN : PANEL_DEFAULT);
-  /** The width while the handle is being dragged; stored once, when it is let go. */
+  // Live width while dragging; persisted on release.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const panelWidth = dragWidth ?? savedPanelWidth;
   const startResize = (e: ReactPointerEvent) => {
@@ -167,25 +146,20 @@ function DesignerInner({ name }: { name: string | null }) {
     window.addEventListener("pointerup", up);
   };
   useEffect(() => {
-    // A narrower window must not leave the panel wider than its limit.
     const fit = () => setPanelWidth((w) => clampPanel(w));
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, []);
-  /** Unsaved edits are kept as a draft per workflow and put back after a refresh. */
   const [loadTick, setLoadTick] = useState(0);
   const baseline = useRef<string | null>(null);
   const lastWritten = useRef<string | null>(null);
   const rebase = useRef(false);
   const pendingDraft = useRef<any>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
-  /**
-   * The Import dialog's two ways in (15.135), one per tab: a template by its folder in the templates repository — the
-   * default — or YAML typed or pasted into the editor. A draft in the editor opens the dialog on the editor, so it is seen.
-   */
+  // Import dialog tabs (15.135): a template by folder (default) or YAML; a YAML draft opens on the YAML tab.
   const [importTab, setImportTab] = useState<"template" | "yaml">("template");
   const [importTemplate, setImportTemplate] = useState("");
-  /** The templates the repository lists, asked for when the dialog opens; `null` while that is under way. */
+  // `null` while loading.
   const [templates, setTemplates] = useState<{ category: string; name: string; folder: string; description: string }[] | null>(null);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [exported, setExported] = useState<string | null>(null);
@@ -194,7 +168,6 @@ function DesignerInner({ name }: { name: string | null }) {
   const wrapper = useRef<HTMLDivElement>(null);
 
   const scriptsEnabled = meta ? !!meta.sandbox?.available : true;
-  // Every server of every agent CLI, per agent; the ones it is connected to (or has configured) come first.
   const usable = (st: unknown) => st === "connected" || st === "configured";
   const serversByAgent = useMemo(() => {
     const out: Record<string, { name: string; status: string }[]> = {};
@@ -203,17 +176,14 @@ function DesignerInner({ name }: { name: string | null }) {
     return out;
   }, [servers]);
   const namesByAgent = useMemo(() => Object.fromEntries(Object.entries(serversByAgent).map(([a, l]) => [a, l.map((x) => x.name)])), [serversByAgent]);
-  /** Every agent CLI with whether it may be used and whether it is installed, from `/api/meta`. */
   const providerState = useMemo<Record<string, { name: string; enabled: boolean; found: boolean }>>(
     () => Object.fromEntries(((meta?.providers ?? []) as { name: string; enabled: boolean; found: boolean }[]).map((p) => [p.name, p])),
     [meta],
   );
-  // The status list names every CLI chief knows (so "not installed" and "switched off" are visible); the
-  // pickers use `meta.adapters`, which holds only the ones switched on (task 15.14).
+  // The status list shows every known CLI; pickers use `meta.adapters`, the switched-on ones only (15.14).
   const agentOrder: string[] = (meta?.providers ?? []).map((p: { name: string }) => p.name).length ? (meta.providers as { name: string }[]).map((p) => p.name) : (meta?.adapters ?? Object.keys(serversByAgent));
   const totalServers = servers.length;
-  // Two calls, not one filtered in the browser: the server decides what "live" means, and the archived group is the only
-  // way back from archiving, so it has to be somewhere a person will look (task 15.2).
+  // Two calls: the server decides what "live" means (15.2).
   const refreshList = () => Promise.all([get("/api/workflows"), get("/api/workflows?archived=1").catch(() => [])])
     .then(([live, gone]) => { setWorkflows(live); setArchived(gone); }).catch(() => {});
 
@@ -222,8 +192,7 @@ function DesignerInner({ name }: { name: string | null }) {
     refreshList();
   }, []);
 
-  // The MCP servers of the folder this workflow's steps run in: an agent CLI has different servers
-  // in different folders (Claude Code's local scope, .mcp.json). Read again when the folder changes.
+  // MCP servers depend on the folder the steps run in (local scope, .mcp.json); re-read when it changes.
   const [mcpFolder, setMcpFolder] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -239,9 +208,8 @@ function DesignerInner({ name }: { name: string | null }) {
     return () => { live = false; clearTimeout(t); };
   }, [wf.baseDir, wf.name]);
 
-  /** Put a definition on the canvas. */
   const loadDefinition = useCallback((d: any, baseDir: string | null, keepBaseline = false) => {
-    // What is loaded becomes the "saved" state that later edits are compared with, unless it is itself unsaved work.
+    // The loaded definition becomes the saved baseline, unless it is itself unsaved work.
     if (!keepBaseline) rebase.current = true;
     setLoadTick((t) => t + 1);
     const pos = autoLayout(d.nodes ?? [], d.edges ?? []);
@@ -251,7 +219,7 @@ function DesignerInner({ name }: { name: string | null }) {
       const key = `k${++keySeq.current}`;
       keyOf[n.id] = key;
       const { position: _p, ...rest } = n;
-      // `map` is how a for-each step was written until 16.5; a definition pasted or imported with it reads the same.
+      // `map` is the pre-16.5 name of for-each.
       nextDefs[key] = rest.type === "map" ? { ...rest, type: "for-each" } : rest;
       return { id: key, type: "chief", position: pos[n.id], data: {} };
     });
@@ -260,8 +228,7 @@ function DesignerInner({ name }: { name: string | null }) {
     setEdges((d.edges ?? []).filter((e: any) => keyOf[e.from] && keyOf[e.to]).map((e: any) => ({ id: `${keyOf[e.from]}-${keyOf[e.to]}`, source: keyOf[e.from], target: keyOf[e.to] })));
     setWf({ name: d.name ?? "", description: d.description ?? "", warn: String(d.budget?.["warn-usd"] ?? ""), max: String(d.budget?.["max-usd"] ?? ""), baseDir: baseDir ?? "", agent: d.agent ?? "", inputs: d.inputs ?? {}, inputFields: Array.isArray(d["input-fields"]) ? d["input-fields"] : [],
       repoPath: d.repo?.path ?? "", repoBranch: d.repo?.branch ?? "",
-      // What this page has no control for is carried through as it was written (`takeaway`, `keep-runs`, the rest of
-      // `repo`): opening a workflow must never be a way to lose a line of it.
+      // Fields with no control here are carried through unchanged, so opening a workflow never loses them.
       rest: { ...(d.takeaway !== undefined ? { takeaway: d.takeaway } : {}), ...(d["keep-runs"] !== undefined ? { "keep-runs": d["keep-runs"] } : {}), ...(d.repo ? { repo: d.repo } : {}) } });
     setInputsText(Object.keys(d.inputs ?? {}).length ? JSON.stringify(d.inputs, null, 2) : "{}");
     setSelected(null);
@@ -291,7 +258,7 @@ function DesignerInner({ name }: { name: string | null }) {
     }).catch((e) => setError(e.message));
   }, [name, loadDefinition]);
 
-  // Wide windows have the app's top row (the notification bell); the designer's bar goes into it.
+  // On wide windows the designer's bar is portalled into the app's top row.
   const [topRow, setTopRow] = useState<HTMLElement | null>(null);
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 768px)").matches);
   useEffect(() => {
@@ -303,7 +270,6 @@ function DesignerInner({ name }: { name: string | null }) {
   }, []);
   const inTopRow = wide && !!topRow;
 
-  /** The "New workflow" panel (slides in from the right). What is typed in it is kept as a draft. */
   const [creating, setCreating] = useState(false);
   const blankForm = { name: "", baseDir: "", agent: "", warn: "", max: "" };
   const [form, setForm, clearForm] = useDraft("new-workflow:form", blankForm);
@@ -315,7 +281,7 @@ function DesignerInner({ name }: { name: string | null }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [creating]);
-  /** Open an empty canvas with what was entered. It is saved as a workflow as soon as it has its first step. */
+  // Saved as a workflow once it has its first step.
   const createFromForm = () => {
     if (formProblem) return;
     const f = form;
@@ -327,7 +293,7 @@ function DesignerInner({ name }: { name: string | null }) {
     setNote(`New workflow "${f.name.trim()}": drag a building block onto the canvas. It is saved as soon as it has its first step.`);
   };
 
-  /** Copy the open workflow (its last valid version) and open the copy, which is renamed by typing a name. */
+  // Clones the last valid version.
   const cloneThis = async () => {
     if (!savedName) return;
     setError(null);
@@ -339,13 +305,7 @@ function DesignerInner({ name }: { name: string | null }) {
     } catch (e: any) { setError(e.message); }
   };
 
-  /**
-   * Take the open workflow out of service, or put it back (task 15.2).
-   *
-   * Nothing is deleted: the runs stay, replay stays, and its schedules keep their own on/off — which is why unarchiving
-   * needs no question about what to switch back on. What changes is that it leaves every list, and its schedules stop
-   * firing. The list is refreshed so the picker's Archived group is right immediately.
-   */
+  // Archive (15.2): nothing is deleted; it leaves every list and its schedules stop firing (keeping their own on/off).
   const toggleArchive = async () => {
     if (!savedName) return;
     setError(null);
@@ -355,11 +315,10 @@ function DesignerInner({ name }: { name: string | null }) {
       setIsArchived(!wasArchived);
       setNote(wasArchived ? `"${savedName}" is in service again.` : `"${savedName}" is archived: it is out of every list, and its schedules have stopped. Its runs are kept — you can reopen it from the Archived group in the picker above.`);
       refreshList();
-      // The route stays: closing the panel would throw away what the person was looking at, and unarchiving is one click.
     } catch (e: any) { setError(e.message); }
   };
 
-  /** Remove the open workflow for good. Only offered when it has no runs; the server refuses the rest. */
+  // Only offered with no runs; the server refuses the rest.
   const deleteThis = async () => {
     if (!savedName) return;
     setError(null);
@@ -372,13 +331,9 @@ function DesignerInner({ name }: { name: string | null }) {
     } catch (e: any) { setError(e.message); }
   };
 
-  /** The delete confirmation. A Modal, because a record can be removed for good and that is worth one question. */
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
-  /**
-   * Empty the canvas. Done here and not only on a route change: after an import the URL is
-   * already /designer, so navigating to it again would change nothing.
-   */
+  // Not only on a route change: after an import the URL is already /designer.
   const startNew = () => {
     removeDraft(draftKey(null));
     loadedName.current = NEW;
@@ -392,7 +347,6 @@ function DesignerInner({ name }: { name: string | null }) {
     go("/designer");
   };
 
-  /** The definition as it will be saved. */
   const build = useCallback(() => {
     const idOf = (key: string) => defs[key]?.id;
     const budget: Record<string, number> = {};
@@ -404,8 +358,7 @@ function DesignerInner({ name }: { name: string | null }) {
       ...(wf.agent ? { agent: wf.agent } : {}),
       ...(Object.keys(budget).length ? { budget } : {}),
       ...(Object.keys(wf.inputs).length ? { inputs: wf.inputs } : {}),
-      // Carried through untouched: the field list is edited by 15.121, and a designer that dropped it on
-      // autosave would delete a declaration just because someone opened the workflow.
+      // Carried through so autosave never drops it (15.121).
       ...(wf.inputFields.length ? { "input-fields": wf.inputFields } : {}),
       ...Object.fromEntries(Object.entries(wf.rest).filter(([k]) => k !== "repo")),
       ...(wf.repoPath.trim() ? { repo: { ...((wf.rest.repo as object) ?? {}), path: wf.repoPath.trim(), ...(wf.repoBranch.trim() ? { branch: wf.repoBranch.trim() } : { branch: undefined }) } } : {}),
@@ -415,7 +368,6 @@ function DesignerInner({ name }: { name: string | null }) {
   }, [defs, nodes, edges, wf]);
 
   // ── the input fields (15.121) ──────────────────────────────────────────────
-  /** The inputs the prompts read: what "Add the inputs the prompts use" declares. */
   const usedPaths = useMemo(() => inputRefsOf({ nodes: nodes.filter((n) => defs[n.id]).map((n) => defs[n.id]) }), [defs, nodes]);
   const declaredPaths = new Set(wf.inputFields.map((f: any) => f.path));
   const suggested = usedPaths.filter((p) => !declaredPaths.has(p));
@@ -423,7 +375,7 @@ function DesignerInner({ name }: { name: string | null }) {
     setWf((w) => ({ ...w, inputFields: w.inputFields.map((f: any, k: number) => (k === i ? { ...f, ...patch } : f)) }));
   const setOption = (i: number, j: number, patch: Record<string, unknown>) =>
     setWf((w) => ({ ...w, inputFields: w.inputFields.map((f: any, k: number) => (k === i ? { ...f, options: (f.options ?? []).map((o: any, m: number) => (m === j ? { ...o, ...patch } : o)) } : f)) }));
-  /** A field's value **is** its default: written to `inputs[path]`, the one place a default lives (15.119). */
+  // A field's value is its default, stored only in `inputs[path]` (15.119).
   const setFieldValue = (path: string, value: unknown) => {
     const next = setInputPath(wf.inputs, path, value);
     setWf((w) => ({ ...w, inputs: next }));
@@ -433,7 +385,6 @@ function DesignerInner({ name }: { name: string | null }) {
     const n = wf.inputFields.length + 1;
     setWf((w) => ({ ...w, inputFields: [...w.inputFields, { path: `input-${n}`, label: `Input ${n}`, type: "text", required: false }] }));
   };
-  /** Declare what the prompts already use, typed from its default and labelled by its last name — never by guessing a value. */
   const adoptSuggested = () => {
     const added = suggested.map((path) => {
       const r = getPath(wf.inputs, path);
@@ -442,10 +393,7 @@ function DesignerInner({ name }: { name: string | null }) {
     setWf((w) => ({ ...w, inputFields: [...w.inputFields, ...added] }));
   };
 
-  /**
-   * Turn the canvas into the stored workflow. Called a moment after every change. A canvas that
-   * is not a valid workflow yet is left as the working copy and the reasons are shown.
-   */
+  // Canvas → stored workflow; an invalid canvas stays as the working copy with the reasons shown.
   const publish = async () => {
     if (publishing.current) { again.current = true; return; }
     const snap = snapRef.current;
@@ -467,7 +415,7 @@ function DesignerInner({ name }: { name: string | null }) {
       setValidation(v);
       if (!v.ok) { setPhase("blocked"); return; }
       storedValidation.current = v;
-      // Typing a new name renames the workflow; it does not create a second one.
+      // A new name renames the workflow rather than creating a second one.
       const rename_from = savedNameRef.current && savedNameRef.current !== definition.name ? savedNameRef.current : undefined;
       const r = await api("PUT", `/api/workflows/${encodeURIComponent(definition.name)}`, { definition, base_dir, autosave: true, rename_from });
       baseline.current = snap;
@@ -483,7 +431,6 @@ function DesignerInner({ name }: { name: string | null }) {
         setDirty(false);
         setPhase("saved");
       } else if (oldKey !== newKey) {
-        // Edited again while saving, and renamed: the working copy follows the new name.
         writeDraft(newKey, JSON.parse(snapRef.current));
         removeDraft(oldKey);
       }
@@ -498,9 +445,7 @@ function DesignerInner({ name }: { name: string | null }) {
     }
   };
 
-  // Autosave. Every change (a drop, a move, a connection, a deletion, anything in the panel or
-  // the header) is written to the database right away as the working copy, and published as the
-  // workflow shortly after. Renders that change nothing (a selection) do neither.
+  // Autosave: each change is stored at once as the working copy and published shortly after; no-op renders do neither.
   useEffect(() => {
     const snapshot = JSON.stringify({ definition: build(), baseDir: wf.baseDir, inputsText });
     snapRef.current = snapshot;
@@ -512,7 +457,6 @@ function DesignerInner({ name }: { name: string | null }) {
       storedValidation.current = null;
       setDirty(false);
       setPhase(savedNameRef.current ? "saved" : "empty");
-      // Show what the stored workflow's check says (warnings, problems on this machine, prompt sizes) without waiting for an edit.
       if (savedNameRef.current) {
         const { definition, baseDir } = JSON.parse(snapshot);
         api("POST", "/api/workflows/validate", { definition, base_dir: baseDir.trim() || undefined })
@@ -548,8 +492,7 @@ function DesignerInner({ name }: { name: string | null }) {
   }, [defs, nodes, edges, wf, inputsText, loadTick]);
   useEffect(() => () => clearTimeout(publishTimer.current), []);
 
-  // The assistant (task 9.65) reads the canvas and puts a changed workflow on it through this.
-  // What it puts there is unsaved work like any edit: the autosave above stores and publishes it.
+  // The assistant (9.65) reads and replaces the canvas through this; its changes autosave like any edit.
   const bridge = useRef({ build, baseDir: wf.baseDir });
   bridge.current = { build, baseDir: wf.baseDir };
   useEffect(() => {
@@ -582,35 +525,29 @@ function DesignerInner({ name }: { name: string | null }) {
   }, [scriptsEnabled, setNodes]);
 
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  /** The side panel's tab: the workflow's settings, or the selected step (or connection). It follows the selection. */
   const [tab, setTab] = useState<"workflow" | "step">("workflow");
   useEffect(() => { setTab(selected || selectedEdge ? "step" : "workflow"); }, [selected, selectedEdge]);
 
-  // ── room for the canvas on a narrower window (a laptop) ─────────────────────
-  // Side by side (1024 px and up) but narrower than COMPACT_BELOW: the blocks are a slim rail and the
-  // side panel is shown when there is something in it to look at (a selected step or connection, a
-  // problem), and hidden otherwise. Both can be opened and closed by hand, and that choice is kept
-  // per kind of window, so a large monitor and a laptop each keep their own.
+  // ── narrower windows ──────────────────────────────────────────────────────
+  // Between 1024 px and COMPACT_BELOW the blocks become a rail and the panel opens only when it has content.
+  // Manual open/close is kept per kind of window.
   const winWidth = useWindowWidth();
   const sideBySide = winWidth >= 1024;
   const compact = sideBySide && winWidth < COMPACT_BELOW;
   const [panelPins, setPanelPins] = useDraft<{ compact?: boolean; wide?: boolean }>("ui:designer-panel-open", {});
   const [railPins, setRailPins] = useDraft<{ compact?: boolean; wide?: boolean }>("ui:designer-blocks-open", {});
   const kindOfWindow = compact ? "compact" : "wide";
-  /** Whether the panel stays open with nothing selected. */
   const panelStays = panelPins[kindOfWindow] ?? !compact;
   const [panelOpen, setPanelOpen] = useState(panelStays);
   useEffect(() => { setPanelOpen(panelStays || !!selected || !!selectedEdge); }, [panelStays, selected, selectedEdge]);
   const togglePanel = () => { const next = !panelOpen; setPanelOpen(next); setPanelPins((cur) => ({ ...cur, [kindOfWindow]: next })); };
   const panelShown = !sideBySide || panelOpen;
-  /** The blocks column in full (with the server list), or as a rail of the four blocks. */
   const railFull = !sideBySide || (railPins[kindOfWindow] ?? !compact);
   const toggleRail = () => setRailPins((cur) => ({ ...cur, [kindOfWindow]: !railFull }));
   const onSelectionChange = useCallback(({ nodes: picked, edges: pickedEdges }: { nodes: Node[]; edges: Edge[] }) => {
     setSelected(picked.length === 1 ? picked[0].id : null);
     setSelectedEdge(picked.length === 0 && pickedEdges.length === 1 ? pickedEdges[0].id : null);
   }, []);
-  /** The selected connection is drawn thicker and in another colour, arrowhead included, so it is obvious what a click selected. */
   const shownEdges = useMemo(() => edges.map((e) => (e.selected ? { ...e, ...EDGE_SELECTED } : e)), [edges]);
   const pickedEdge = selectedEdge ? edges.find((e) => e.id === selectedEdge) ?? null : null;
 
@@ -629,10 +566,9 @@ function DesignerInner({ name }: { name: string | null }) {
     setSelected(null);
   };
 
-  // A problem is shown in the panel, so the panel opens for it.
   useEffect(() => { if (phase === "blocked" || error) setPanelOpen(true); }, [phase, error]);
 
-  /** Finish saving what is on the canvas; a canvas that is not a valid workflow cannot run. Returns the saved workflow's name. */
+  // Flushes the autosave before a run; an invalid canvas cannot run.
   const readyToRun = async (): Promise<string | null> => {
     clearTimeout(publishTimer.current);
     const idle = async () => { while (publishing.current) await new Promise((r) => setTimeout(r, 40)); };
@@ -642,7 +578,6 @@ function DesignerInner({ name }: { name: string | null }) {
     if (!savedNameRef.current || snapRef.current !== baseline.current) { setError("This workflow cannot run yet. Fix what is listed below; your changes are kept."); return null; }
     return savedNameRef.current;
   };
-  /** Run: at once, with the inputs set in the Workflow tab. They are changed there before pressing Run; there is no dialog in between. */
   const run = async () => {
     const name = await readyToRun();
     if (!name) return;
@@ -650,7 +585,7 @@ function DesignerInner({ name }: { name: string | null }) {
     catch (e: any) { setError(e.message); setTab("workflow"); }
   };
 
-  /** Approving wider sandbox permissions is a security decision, so it stays an explicit action. */
+  // A security decision: always an explicit action.
   const approveSandbox = async () => {
     if (!savedName) return;
     try { setApprovals(await api("POST", `/api/workflows/${encodeURIComponent(savedName)}/approve`)); setError(null); }
@@ -663,12 +598,11 @@ function DesignerInner({ name }: { name: string | null }) {
     try { if (await loadYaml(importText, "from YAML")) clearImportText(); } catch (e: any) { setImportErrors([e.message]); }
   };
 
-  /** Load YAML onto the canvas: checked by the server first, and kept as unsaved work until it is saved. */
   const loadYaml = async (yaml: string, from: string) => {
     const v = await api("POST", "/api/workflows/validate", { yaml });
     if (!v.ok || !v.definition) { setImportErrors(v.errors?.length ? v.errors : ["The file is not a valid workflow."]); return false; }
     loadedName.current = v.definition.name;
-    // An import with the name of an existing workflow updates that workflow; any other name is a new one.
+    // Importing under an existing name updates that workflow.
     markSaved(workflows.some((w) => w.name === v.definition.name) ? v.definition.name : null);
     loadDefinition(v.definition, null, true);
     setImportOpen(false);
@@ -676,7 +610,6 @@ function DesignerInner({ name }: { name: string | null }) {
     setTimeout(() => flow.fitView({ padding: 0.2 }), 50);
     return true;
   };
-  /** A template, by its folder: fetched by the server, then loaded like pasted YAML. */
   const importFromTemplate = async (folder?: unknown) => {
     setImportErrors([]);
     try {
@@ -701,26 +634,20 @@ function DesignerInner({ name }: { name: string | null }) {
     <div key={testid} data-testid={testid} draggable onDragStart={drag(kind, server)} onDoubleClick={() => addNode(kind, server, dropPoint())}
       title={railFull ? `Drag onto the canvas (or double-click): ${sub ?? label}` : `${label}: ${sub}. Drag onto the canvas (or double-click)`}
       className={`mb-1 cursor-grab rounded border border-slate-300 bg-surface text-sm hover:border-slate-400 ${railFull ? "px-2 py-1.5" : "px-1 py-1.5 text-center"}`}>
-      {/* No "?" here: the four kinds share one, on the column's heading (see the "Building blocks" label). */}
       <div className={railFull ? "font-medium" : "text-xs font-medium"}>{label}</div>
       {sub && railFull && <div className="text-xs text-slate-500">{sub}</div>}
     </div>
   );
   const sel = selected ? defs[selected] : null;
-  /** Bring the whole workflow back into view, from wherever the canvas was panned or zoomed to. */
   const fitAll = () => { void flow.fitView({ padding: 0.3, maxZoom: 1, minZoom: 0.1 }); };
   const selAgent = sel?.type === "for-each" ? (sel.node?.type === "agent" ? sel.node : null) : sel?.type === "agent" ? sel : null;
-  /** The servers the selected node may use, to mark them in the server list. */
-  // An agent node without a list may use every connected server.
+  // An agent node with no `mcp` list may use every connected server.
   const selUsesAll = !!selAgent && !Array.isArray(selAgent.mcp);
   const usedBySelected = new Set<string>((selAgent?.mcp as string[] | undefined) ?? []);
-  /** The agent CLI that runs the selected node: only its servers can be "used" by that node. */
   const workflowAgent = wf.agent || meta?.default_adapter || "claude-code";
   const selAgentCli = selAgent ? (selAgent.agent as string | undefined) ?? workflowAgent : null;
   const DOT: Record<string, string> = { connected: "bg-green-500", configured: "bg-green-500", "needs-auth": "bg-slate-300", failed: "bg-red-500", disabled: "bg-slate-300", pending: "bg-amber-400" };
-  // Which server groups the person has folded, by agent CLI. React owns it rather than the DOM: with
-  // `open` as a fixed prop, a group the person closed was re-opened by the next re-render (the list
-  // refreshes as the CLIs are looked for), which is a fold that undoes itself.
+  // Folded server groups live in React state: a fixed `open` prop re-opened groups on every re-render.
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const mcpRow = (agent: string) => (r: { name: string; status: string }) => {
     const used = agent === selAgentCli && ((selUsesAll && usable(r.status)) || usedBySelected.has(r.name) || [...usedBySelected].some((u) => r.name.startsWith(u + "-")));
@@ -738,8 +665,7 @@ function DesignerInner({ name }: { name: string | null }) {
 
   return (
     <div className="flex min-h-full flex-col lg:h-full">
-      {/* The bar: which workflow is open (existing ones only), and making a new one or a copy. On wide
-          windows it sits in the app's top row, next to the notification bell; on narrow ones, here. */}
+      {/* On wide windows the bar is portalled into the app's top row. */}
       {(() => {
         const bar = (
       <div data-testid="designer-bar" className={inTopRow ? "flex min-w-0 flex-1 items-center gap-2" : "flex flex-wrap items-center gap-2 border-b border-slate-200 bg-surface px-4 py-2"}>
@@ -748,7 +674,6 @@ function DesignerInner({ name }: { name: string | null }) {
           <Select className="sm:w-72" data-testid="wf-picker"  value={savedName ?? ""} onChange={(e) => { if (e.target.value) go(`/designer/${encodeURIComponent(e.target.value)}`); }}>
             {!savedName && <option value="" disabled>{wf.name.trim() ? `${wf.name.trim()} (new, not saved yet)` : workflows.length ? "Choose a workflow…" : "No workflows yet"}</option>}
             {workflows.map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
-            {/* The way back: archived workflows are in no other list, so the picker keeps a group for them. */}
             {archived.length > 0 && (
               <optgroup label="Archived" data-testid="wf-picker-archived">
                 {archived.map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
@@ -756,15 +681,10 @@ function DesignerInner({ name }: { name: string | null }) {
             )}
           </Select>
         </label>
-        {/* Next to the picker, not lost among the row's other buttons: "which workflow am I in" and "start a
-            new one" are the same question, and the button used to sit fourth in a row of five with nothing
-            to mark it as the way in (reported 2026-11-21). Outlined here, filled in the bar, and the only
-            one with a plus. */}
         <Button variant="outline" className="shrink-0 border-border font-medium text-primary hover:border-ring hover:bg-accent" data-testid="btn-new"  onClick={() => setCreating(true)} aria-haspopup="dialog" aria-expanded={creating} title="Start a new workflow on an empty canvas">
           <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           New workflow
         </Button>
-        {/* The state of the autosave in a word, here too, because the panel that has it in full may be closed. */}
         {phase !== "empty" && (
           <Button variant="ghost" type="button" data-testid="designer-status" data-state={phase} onClick={() => setPanelOpen(true)} title={phase === "blocked" ? "This is not a runnable workflow yet: show what is missing" : "Saved automatically"}
             className={`hidden shrink-0 rounded px-2 py-1 text-xs sm:block ${phase === "blocked" ? "bg-amber-100 font-medium text-amber-900" : "text-slate-500"}`}>
@@ -772,8 +692,6 @@ function DesignerInner({ name }: { name: string | null }) {
           </Button>
         )}
         <div className="flex flex-wrap gap-2 sm:ml-auto" data-testid="wf-actions">
-          {/* Archived is a state of the whole page, so it is in the bar with the actions — a panel can be closed, and the
-              one thing that stops working is Run (task 15.2). */}
           {isArchived && (
             <Button variant="outline" type="button" data-testid="archived-chip" onClick={() => setPanelOpen(true)}
               title="This workflow is archived: it is out of every list and its schedules have stopped. Open the panel to unarchive it.">
@@ -785,8 +703,6 @@ function DesignerInner({ name }: { name: string | null }) {
           <Button variant="outline" data-testid="btn-import"  title="Import a workflow from YAML" onClick={openImport}>Import</Button>
           <AsyncButton data-testid="btn-export" variant="outline" disabled={!savedName} title={savedName ? "Export the workflow as YAML" : "Nothing to export yet"} onClick={doExport}>Export</AsyncButton>
           <span aria-hidden="true" className="hidden w-px self-stretch bg-slate-200 sm:block" />
-          {/* Cloning waits on the server, so it is an AsyncButton like Export: the label becomes a spinner and
-              cannot be clicked twice (AGENTS.md, "A button whose action waits on the server shows a spinner"). */}
           <AsyncButton data-testid="btn-clone" variant="outline" disabled={!savedName} onClick={cloneThis}
             title={savedName ? `Make a copy of "${savedName}" to change (its runs, schedules and script approvals are not copied)` : "Nothing to clone yet: open a workflow first"}>Clone</AsyncButton>
         </div>
@@ -795,16 +711,11 @@ function DesignerInner({ name }: { name: string | null }) {
         return inTopRow ? createPortal(bar, topRow!) : bar;
       })()}
 
-      {/* Wide windows: blocks, canvas and panel side by side. Narrower: stacked, and the page scrolls. */}
       <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
         <aside className={`max-h-56 w-full shrink-0 overflow-auto border-b border-slate-200 bg-slate-50 lg:max-h-none lg:border-b-0 lg:border-r ${railFull ? "p-3 lg:w-56" : "p-1.5 lg:w-[4.5rem]"}`} data-testid="palette" data-ready={paletteReady} data-full={railFull}>
-          {/* Building blocks: the only things that are dragged onto the canvas. */}
           {railFull ? (
             <>
               <div className="flex items-center justify-between">
-                {/* One "?" for the four kinds, not one per block: four bubbles in a 224 px column was a
-                    column of question marks, and each answered a question about its siblings anyway
-                    (reported 2026-11-21). The section's bubble describes all four. */}
                 <div className="label">Building blocks<Help id="blocks" /></div>
                 {sideBySide && <Button variant="ghost" className="mb-1 h-8 w-8 px-0 text-slate-600" type="button" data-testid="palette-toggle" aria-expanded="true" title="Shrink this column to the four blocks, for a wider canvas" onClick={toggleRail}><Chevron dir="left" /></Button>}
               </div>
@@ -828,59 +739,44 @@ function DesignerInner({ name }: { name: string | null }) {
           {paletteItem("palette-wait", "Wait", "wait", null, "check on a timer until it happens")}
           {paletteItem("palette-workflow", "Workflow", "workflow", null, "run another workflow as a step")}
 
-          {/* As a rail the server list is one click away: the count, which opens the column. */}
           {!railFull && (
             <Button variant="outline" className="mt-2 flex h-auto w-full flex-col gap-0 overflow-hidden px-1 py-1 text-center leading-tight" type="button" data-testid="palette-servers" title="MCP servers the agent CLI is connected to here: show the list" onClick={toggleRail}>
-              {/* The count over a caption, like a rail item in the app shell: at 59 px of usable width "MCP servers" on one
-                  line was clipped mid-word, and the number is the part a glance needs (reported 2026-11-22). */}
               <span className="block text-sm font-semibold text-slate-800" data-testid="palette-servers-count">{paletteReady ? Object.values(serversByAgent).flat().filter((r: any) => usable(r.status)).length : "…"}</span>
               <span className="block w-full truncate text-2xs uppercase tracking-wide text-slate-500">MCP</span>
             </Button>
           )}
-          {/* MCP servers: information, not blocks. Deliberately plain rows with a status dot, no card, not draggable. */}
+          {/* MCP servers are information, not blocks: deliberately not draggable. */}
           <div className={`mt-5 border-t border-slate-200 pt-3 ${railFull ? "" : "hidden"}`} data-testid="palette-mcp-list">
-            {/* No "?" here: the line under it already says what the list is, and a tooltip repeating the sentence beside it
-                is the noise 15.40 removed elsewhere (asked 2026-11-22: "remove this"). */}
             <div className="label">MCP servers</div>
             <p className="mb-2 text-xs text-slate-500" data-testid="palette-mcp-explained">What each agent CLI is connected to. Not blocks: an agent node may use all the servers of its agent unless you restrict it in its panel.</p>
             {mcpFolder && <p className="mono mb-2 break-all text-2xs text-slate-500" data-testid="palette-mcp-folder" title="The servers depend on the folder the agent runs in">in {mcpFolder}</p>}
             {paletteReady && totalServers === 0 && <div className="mb-2 text-xs text-slate-500" data-testid="palette-empty">Your agent CLIs report no MCP servers here. Chief does not configure them: Settings › MCP servers has the exact command for each CLI.</div>}
-            {/* One group per agent CLI, so it is clear which agent is connected to which server. All of
-                them are listed, including one that is not installed or switched off: "why is Codex not
-                here?" is a question the list answers (task 15.19). */}
+            {/* Every CLI is listed, even one not installed or switched off (15.19). */}
             {agentOrder.map((agent) => {
               const rows = serversByAgent[agent] ?? [];
               const on = rows.filter((r) => usable(r.status)), off = rows.filter((r) => !usable(r.status));
               const provider = providerState[agent];
               const why = provider && !provider.found ? "not installed" : provider && !provider.enabled ? "switched off in Settings" : null;
               if (!rows.length) {
-                // Shown only once the list is known, and only for agents other than the one in use.
                 return paletteReady && agent !== workflowAgent
                   ? <div key={agent} data-testid={`palette-mcp-agent-${agent}`} data-count="0" data-why={why ?? "none"} className="mt-2 text-xs text-slate-400">{AGENT_NAME[agent] ?? agent}: no servers ({why ?? "none set up"})</div>
                   : null;
               }
               return (
                 <div key={agent} data-testid={`palette-mcp-agent-${agent}`} data-count={rows.length} data-why={why ?? undefined} className="mt-2 first:mt-0">
-                  {/* Each group folds, so a CLI with thirty servers does not push the rest off the column
-                      (reported 2026-11-21: "this list may go super long"). Open by default, so the column
-                      still says at a glance what is connected; the count stays visible when it is shut. */}
                   <details data-testid={`palette-mcp-group-${agent}`} open={!folded.has(agent)}
                     onToggle={(e) => {
                       const isOpen = (e.currentTarget as HTMLDetailsElement).open;
                       setFolded((cur) => { const next = new Set(cur); if (isOpen) next.delete(agent); else next.add(agent); return next; });
                     }}>
                     <summary className="flex cursor-pointer list-none items-baseline justify-between gap-1 rounded text-xs font-semibold text-slate-700 hover:text-slate-900" title={why ? `${AGENT_NAME[agent] ?? agent}: ${why}` : `Show or hide ${AGENT_NAME[agent] ?? agent}'s servers: ${on.length} connected, ${off.length} not`}>
-                      {/* The caret a folded list needs: `list-none` removed the browser's marker, so a
-                          header that folds looked exactly like one that does not (reported 2026-11-21).
-                          Its rotation is a plain CSS rule in styles.css (`details[open] .caret`): the
-                          utility form did not apply, and a caret that never turns is a second lie. */}
+                      {/* Caret rotation is a plain CSS rule in styles.css (`details[open] .caret`); the utility form did not apply. */}
                       <span className="flex min-w-0 items-baseline gap-1">
                         <svg viewBox="0 0 12 12" aria-hidden="true" data-testid={`palette-mcp-caret-${agent}`} className="caret h-2.5 w-2.5 shrink-0 self-center">
                           <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                         <span data-testid={`palette-mcp-agent-name-${agent}`} className="truncate">{AGENT_NAME[agent] ?? agent}</span>
                       </span>
-                      {/* A CLI that cannot be used says why, in place of the count. */}
                       <span className="shrink-0 font-normal text-slate-500">{why ?? `${on.length} ${on.some((r) => r.status === "configured") ? "set up" : "connected"}`}</span>
                     </summary>
                     <ul className="text-xs">{on.map(mcpRow(agent))}</ul>
@@ -901,23 +797,18 @@ function DesignerInner({ name }: { name: string | null }) {
           <DefsContext.Provider value={defs}><EntryContext.Provider value={entries}>
             <ReactFlow nodes={nodes} edges={shownEdges} nodeTypes={nodeTypes} defaultEdgeOptions={EDGE_OPTIONS} fitView fitViewOptions={{ maxZoom: 1, padding: 0.3 }}
               colorMode={theme}
-              // The canvas chrome is chief's own. The library's attribution badge is a link to its site
-              // in the corner of the canvas; the credit is in THIRD-PARTY-NOTICES like every other MIT
-              // dependency, and the run diagram hides it too (task 15.9).
+              // Attribution is credited in THIRD-PARTY-NOTICES instead (15.9).
               proOptions={{ hideAttribution: true }}
               onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
               onConnect={(c: Connection) => setEdges((cur) => addEdge({ ...c, id: `${c.source}-${c.target}` }, cur))}
               onNodesDelete={(gone) => { const keys = new Set(gone.map((g) => g.id)); setDefs((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => !keys.has(k)))); setSelected((s) => (s && keys.has(s) ? null : s)); }}
               onSelectionChange={onSelectionChange}
-              // A click on a step or connection shows it, also when it was selected already and the Workflow tab is open.
+              // Also when already selected while the Workflow tab is open.
               onNodeClick={() => setTab("step")} onEdgeClick={() => setTab("step")}>
               <Background />
-              {/* The library's own fit-view button is a pair of brackets with no label, which is the one
-                  control a person needs when they have panned the workflow off screen (asked for
-                  2026-11-21). It is replaced by ours below: same action, a label and a tooltip. */}
+              {/* Our own labelled fit-view button replaces the library's. */}
               <Controls showFitView={false}>
                 <ControlButton data-testid="canvas-fit" title="Fit the whole workflow in the canvas" aria-label="Fit the whole workflow in the canvas" onClick={fitAll}>
-                  {/* Arrows out of a frame: "make it all fit", rather than a pair of parentheses. */}
                   <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5">
                     <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                     <rect x="5.5" y="5.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.3" />
@@ -929,7 +820,6 @@ function DesignerInner({ name }: { name: string | null }) {
           {nodes.length === 0 && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400" data-testid="canvas-empty">Drag a building block here.</div>}
         </div>
 
-        {/* The handle that resizes the side panel (wide windows only): drag, arrow keys, double-click to reset. */}
         <div data-testid="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabIndex={0}
           aria-valuenow={panelWidth} aria-valuemin={PANEL_MIN} aria-valuemax={Math.round(window.innerWidth * PANEL_MAX_SHARE)}
           title="Drag to resize · double-click to reset"
@@ -942,11 +832,6 @@ function DesignerInner({ name }: { name: string | null }) {
           }}>
           <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-slate-200 group-hover:bg-primary" />
         </div>
-        {/* The panel closed: a tab, not a sliver of empty space. A lone « was a chevron with nothing to say,
-            and at 28 px of plain grey the strip could be mistaken for the window's edge — a person could not
-            tell a panel existed until they dropped a block (reported 2026-11-21, twice). The strip is tinted,
-            the button is a bordered handle with a drawn chevron and the label reading downwards, and hover
-            and focus fill it, so it answers when touched. */}
         {!panelShown && (
           <div className="hidden shrink-0 border-l border-slate-200 bg-slate-100 p-1 lg:block" data-testid="side-panel-closed">
             <Button variant="outline" className="group flex h-full flex-col border border-slate-400 bg-slate-50 shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring" type="button" data-testid="panel-toggle" aria-expanded="false" aria-controls="designer-panel" title="Show the panel: the workflow's settings and the selected step" onClick={togglePanel}>
@@ -975,22 +860,7 @@ function DesignerInner({ name }: { name: string | null }) {
               <AsyncButton data-testid="approve-confirm" variant="default" onClick={approveSandbox}>Approve these permissions</AsyncButton>
             </div>
           )}
-          {/* Amber, not a shadcn token: shadcn's scheme has exactly one status colour (`destructive`) and no warning, so its own
-              advice is to use the palette directly — which this does, and chief's dark block themes both ends of the amber
-              ramp, so the same three classes read in either theme (text is 8.75:1 in the light, 14.5:1 in the dark).
-              `role="status"` because the colour is not the only thing saying it: a restore nobody is told about is silent. */}
-          {/*
-            * No "your changes were restored" notice (removed 2026-11-22: *"i just realized that this discard feature isn't
-            * required, remove this"*). Restoring is what chief does — the canvas coming back is the news, and a banner
-            * explaining it sat above the workflow on every reload of unfinished work. **Nothing about the draft itself
-            * changed**: it is still written as it is typed and still comes back, which is the no-data-loss rule (AGENTS.md).
-            * "Throw the working copy away" went with the notice: the way to get back to the stored workflow is to undo the
-            * edits one by one ("Undo the assistant's change" and the canvas are both live), and a button that silently
-            * discarded everything typed since the last valid version was the one destructive control with no confirmation.
-            */}
           {note && <div data-testid="designer-note" className="mb-3 rounded border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">{note}</div>}
-          {/* Archived, said where the workflow is rather than only in the panel: everything on this canvas still works
-              (it saves, it clones, its runs are here) except being started, and that has to be visible without opening a tab. */}
           {isArchived && (
             <div data-testid="archived-banner" role="status" className="mb-3 flex flex-wrap items-center gap-2 rounded border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-700">
               <span>This workflow is archived: it is not offered when starting a run, and its schedules have stopped.</span>
@@ -1006,7 +876,6 @@ function DesignerInner({ name }: { name: string | null }) {
               {validation.estimates.length > 0 && (<><div className="mt-2 text-xs font-semibold uppercase text-slate-500">Prompt size (before templates)</div><ul data-testid="validation-estimates" className="mono text-xs">{validation.estimates.map((e) => <li key={e.node_id}>{e.node_id}: ~{e.est_tokens} tokens</li>)}</ul></>)}
             </div>
           )}
-          {/* Two tabs instead of one long column: the workflow's settings, and the selected step. */}
           <Tabs value={tab} onValueChange={(v) => setTab(v as "workflow" | "step")}>
             <TabsList aria-label="Side panel" data-testid="panel-tabs" className="mb-3 w-full">
               {([["workflow", "Workflow"], ["step", sel && selected ? `Step: ${sel.id || "(no id)"}` : pickedEdge ? "Connection" : "Step"]] as const).map(([key, label]) => (
@@ -1019,12 +888,9 @@ function DesignerInner({ name }: { name: string | null }) {
             <div className="grid grid-cols-3 gap-x-2 gap-y-2">
           <label className="col-span-3"><span className="label">Name</span>
             <Input data-testid="wf-name" aria-invalid={phase === "blocked" && !wf.name.trim() ? true : undefined} placeholder="daily-triage" value={wf.name} onChange={(e) => setWf({ ...wf, name: e.target.value })} />
-            {/* The example is the placeholder, not a "?" (reported 2026-11-21): a name needs a shape, and
-                the shape is easier to read inside the box than in a bubble beside it. */}
             <span className="mt-1 block text-xs text-slate-500">Lower-case letters, digits and dashes. It is how the workflow is named in runs and on the command line.</span>
           </label>
-          {/* The budget fields are hidden while budgets are, but what a workflow already has is kept: it
-              is still in `wf` and still saved (features.ts, task 15.24). */}
+          {/* Hidden with budgets (15.24); existing values stay in `wf` and are still saved. */}
           {SHOW_BUDGETS && <>
             <label><span className="label">Warn $<Help id="wf-warn" /></span><Input data-testid="wf-warn"  value={wf.warn} onChange={(e) => setWf({ ...wf, warn: e.target.value })} /></label>
             <label><span className="label">Max $<Help id="wf-max" /></span><Input data-testid="wf-max"  value={wf.max} onChange={(e) => setWf({ ...wf, max: e.target.value })} /></label>
@@ -1032,18 +898,14 @@ function DesignerInner({ name }: { name: string | null }) {
           <label className="col-span-3"><span className="label">Working directory<Help id="wf-base-dir" /></span><Input className="mono" data-testid="wf-base-dir"  placeholder={meta ? `${meta.workspace_dir}/${wf.name || "<name>"}` : ""} value={wf.baseDir} onChange={(e) => setWf({ ...wf, baseDir: e.target.value })} /></label>
           <label className="col-span-2"><span className="label">Repository (optional)<Help id="wf-repo" /></span><Input className="mono" data-testid="wf-repo-path" placeholder="~/code/my-service" value={wf.repoPath} onChange={(e) => setWf({ ...wf, repoPath: e.target.value })} /></label>
           <label><span className="label">Branch<Help id="wf-repo-branch" /></span><Input className="mono" data-testid="wf-repo-branch" placeholder="chief/run-<number>" disabled={!wf.repoPath.trim()} value={wf.repoBranch} onChange={(e) => setWf({ ...wf, repoBranch: e.target.value })} /></label>
-          {/* No "?" here (asked 2026-11-22): the label says which CLI, and the dropdown lists the ones installed. The rule
-              about which choice wins — the step's, then the workflow's, then Settings — is in docs/workflow-guide.md. */}
+          {/* Precedence (step, workflow, Settings) is in docs/workflow-guide.md. */}
           <label><span className="label">Agent CLI</span>
             <Select data-testid="wf-agent"  value={wf.agent} onChange={(e) => setWf({ ...wf, agent: e.target.value })}>
               <option value="">default{meta ? ` (${meta.default_adapter})` : ""}</option>
               {(meta?.adapters ?? []).map((a: string) => <option key={a} value={a}>{a}</option>)}
             </Select>
           </label>
-          {/* Inputs: a field list, not a JSON box (15.121). Each field is what a run is asked for — its words, its
-              path, its type, whether a value must be given — and its value, which is the default and lives in `inputs`
-              (one place, so the two cannot drift). The JSON stays below for a value no field expresses (an object or a
-              list), which is why it is a view and not a mode. */}
+          {/* Inputs (15.121): a field's value is its default, stored in `inputs`; the JSON view covers objects and lists. */}
           <div className="col-span-3" data-testid="wf-inputs-block">
             <div className="flex flex-wrap items-center gap-2">
               <span className="label mb-0">Inputs<Help id="wf-inputs" /></span>
@@ -1109,7 +971,6 @@ function DesignerInner({ name }: { name: string | null }) {
                 })}
               </ul>
             )}
-            {/* The value side, as JSON: an object or a list has no control, and this is where it is set. */}
             <div className="mt-2">
               <span className="label">The values as JSON<Help id="wf-inputs-json" /></span>
               <JsonEditor testid="wf-inputs" rows={3} invalid={!inputsValid(inputsText)} title="The workflow's inputs, as a JSON object" value={inputsText}
@@ -1118,16 +979,7 @@ function DesignerInner({ name }: { name: string | null }) {
             </div>
           </div>
             </div>
-            {/*
-              * Out of service, rather than deleted (task 15.2). Deleting a workflow that has runs is refused, because each
-              * run is the record of what happened and it points at this row — which left a finished workflow in every
-              * picker for ever. Archiving hides it everywhere and stops its schedules, and loses nothing: the runs, their
-              * replay and the schedules all still resolve. Delete is offered only where it can work.
-              *
-              * One button and a bin, with no heading and no note beside either (asked 2026-11-22: *"let's simplify this,
-              * keep only 1 button `Archive workflow`, that's it, no need to header and hint text"*). The labels say what
-              * the buttons do, and a bin that cannot be used says why in its title instead of in a paragraph under it.
-              */}
+            {/* Archive rather than delete (15.2): a workflow with runs cannot be deleted. */}
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3" data-testid="wf-danger">
               <AsyncButton data-testid="wf-archive" variant="outline" disabled={!savedName} onClick={toggleArchive}
                 title={isArchived ? "Put it back in service: it is offered again and its schedules fire again" : "Take it out of service: hidden from every list, its schedules stop firing, and its runs are kept"}>
@@ -1152,7 +1004,6 @@ function DesignerInner({ name }: { name: string | null }) {
                 <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-primary">Connection selected</div>
                 <div className="mb-3 font-medium" data-testid="edge-label">{defs[pickedEdge.source]?.id ?? "?"} → {defs[pickedEdge.target]?.id ?? "?"}</div>
                 <p className="mb-3 text-slate-700">“{defs[pickedEdge.target]?.id}” runs after “{defs[pickedEdge.source]?.id}” has completed.</p>
-                {/* The bin again: one removal control in the whole app, so it is learned once. */}
                 <div className="flex items-center gap-2">
                   <TrashButton testid="edge-delete" label="Delete this connection" title="Delete this connection: the arrow between the two steps goes" onClick={() => { setEdges((cur) => cur.filter((e) => e.id !== pickedEdge.id)); setSelectedEdge(null); }} />
                   <span className="text-xs text-slate-500">or press Backspace</span>
@@ -1198,7 +1049,6 @@ function DesignerInner({ name }: { name: string | null }) {
                 <label><span className="label">Max $</span><Input data-testid="new-wf-max"  value={form.max} onChange={(e) => setForm({ ...form, max: e.target.value })} /></label>
               </>}
             </div>
-            {/* No inputs here: a run gives its values when it starts; defaults, if any, are set in the open workflow's settings. */}
             {formName && formProblem && <p data-testid="new-wf-problem" className="mb-3 text-sm text-red-700">{formProblem}</p>}
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="default" data-testid="new-wf-create"  disabled={!!formProblem} title={formProblem ?? undefined} onClick={createFromForm}>Create</Button>
@@ -1217,10 +1067,6 @@ function DesignerInner({ name }: { name: string | null }) {
               <TabsTrigger value="yaml" data-testid="import-tab-yaml">YAML</TabsTrigger>
             </TabsList>
             <TabsContent value="template">
-              {/* The templates there are, by category, to pick from (asked 2026-12-01: *"can this modal list all the available
-                  templates for me to select"*, then *"we should remove the `Or type a template's folder` section
-                  completely"*). There is no box to type a folder into: the list is the way in, and the YAML tab takes
-                  anything that is not in it. */}
               {templates === null && <p className="mb-3 flex items-center gap-2 text-sm text-slate-600" data-testid="import-template-loading"><Spinner /> Reading the templates…</p>}
               {templatesError && <p className="mb-3 text-sm text-slate-700" data-testid="import-template-list-error">The list of templates could not be read ({templatesError}). Close this and open it again to retry, or paste a workflow on the YAML tab.</p>}
               {templates && templates.length > 0 && (
@@ -1269,7 +1115,6 @@ function DesignerInner({ name }: { name: string | null }) {
       {exported !== null && (
         <Modal title={`${savedName}.yaml`} testid="export-modal" onClose={() => setExported(null)}>
           <Textarea data-testid="export-yaml" readOnly rows={18} className="mono text-xs mb-2" value={exported} />
-          {/* A link that downloads: shadcn's Button with `asChild`, so it is the same button and still an anchor. */}
           <Button asChild size="sm"><a data-testid="export-download" download={`${savedName}.yaml`} href={`data:text/yaml;charset=utf-8,${encodeURIComponent(exported)}`}>Download</a></Button>
         </Modal>
       )}
@@ -1279,7 +1124,6 @@ function DesignerInner({ name }: { name: string | null }) {
 
 const inputsValid = (text: string) => parseInputs(text) !== null;
 
-/** What each field type asks with, in the author's words. */
 const FIELD_TYPE_LABEL: Record<string, string> = {
   text: "One line of text",
   "long-text": "A longer text",
@@ -1289,7 +1133,6 @@ const FIELD_TYPE_LABEL: Record<string, string> = {
   "yes-no": "Yes or no",
 };
 
-/** The designer side panel: default width, the narrowest it goes, and the widest as a share of the window. */
 const PANEL_DEFAULT = 384, PANEL_MIN = 320, PANEL_MAX_SHARE = 0.6;
 const clampPanel = (w: number) => Math.round(Math.min(Math.max(w, PANEL_MIN), Math.max(PANEL_MIN, window.innerWidth * PANEL_MAX_SHARE)));
 

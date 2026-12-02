@@ -5,10 +5,7 @@ import { runProcess, which } from "../util/proc.ts";
 import { parse as parseToml } from "smol-toml";
 import { emptyUsage, slugServer, type AdapterInfo, type AgentAdapter, type AgentRequest, type AgentResult, type ModelChoice } from "./types.ts";
 
-/**
- * OpenAI Codex CLI in non-interactive mode (`codex exec --json`).
- * Written from the published documentation; NOT verified against a real CLI (see docs/adapters/codex.md).
- */
+/** Codex `codex exec --json`. Written from the docs; NOT verified against a real CLI (docs/adapters/codex.md). */
 export class CodexAdapter implements AgentAdapter {
   readonly name = "codex";
   private bin: string;
@@ -35,10 +32,7 @@ export class CodexAdapter implements AgentAdapter {
     }));
   }
 
-  /**
-   * The Codex CLI has no command that lists models, so the choices are the models named in its
-   * own configuration: the default `model` and the `model` of every profile in config.toml.
-   */
+  /** Codex has no model-list command: the choices are the `model`s named in config.toml. */
   async listModels(): Promise<{ models: ModelChoice[]; note?: string }> {
     const file = this.configPath();
     const note = "Codex has no model list command; these are the models named in its config.toml";
@@ -58,9 +52,7 @@ export class CodexAdapter implements AgentAdapter {
     if (req.resumeSessionId) args.push("resume", req.resumeSessionId);
     args.push("--json", "--skip-git-repo-check");
     if (req.model) args.push("-m", req.model);
-    // Codex's own sandbox: read-only unless the node asks for built-in tools.
     if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--sandbox", "workspace-write");
-    // Per-run scoping: every configured server the node did not ask for is switched off.
     const chosen = new Set(req.servers.map((s) => s.name));
     for (const s of req.allServers) {
       const key = `mcp_servers.${s.config?.cli_name ?? s.name}.enabled`;

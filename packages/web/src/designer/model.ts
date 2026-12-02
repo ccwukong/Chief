@@ -1,4 +1,4 @@
-/** Helpers for turning the designer's canvas state into a workflow definition and back. */
+/** Canvas state <-> workflow definition. */
 
 export type NodeDef = Record<string, any> & { id: string; type: "agent" | "script" | "gate" | "for-each" | "loop" | "wait" | "workflow" };
 
@@ -29,14 +29,12 @@ export function cleanNode(n: any, inner = false): any {
   const out: any = {};
   for (const [k, v] of Object.entries(n)) {
     if (k === "sandbox" || k === "compensate" || k === "node" || k === "nodes" || k === "check") continue;
-    // Waiting for a called run is what a workflow step does unless told otherwise, so only the exception is written.
+    // `detach` and `session` are written only when they differ from the default.
     if (k === "detach" && !v) continue;
-    // Continuing its own conversation is what a loop step does unless told otherwise, so only the exception is written.
     if (k === "session" && v !== "fresh") continue;
     // No `mcp` field means "all connected servers"; an empty list means "none".
     if (k === "mcp" && n.type === "agent") { if (Array.isArray(v)) out.mcp = v; continue; }
     if (k === "position" && inner) continue;
-    // Only an ask gate has an instruction (and a model for it); the fixed forms have their own fields.
     if (n.type === "gate" && n.kind !== "ask" && (k === "prompt" || k === "model" || k === "agent")) continue;
     if (n.type === "gate" && n.kind === "ask" && ["message", "from", "modes", "value", "summary", "options"].includes(k)) continue;
     if (k === "confirm" && v !== false) continue;
@@ -47,9 +45,8 @@ export function cleanNode(n: any, inner = false): any {
   if (n.type === "script") { const sb = cleanSandbox(n.sandbox); if (sb) out.sandbox = sb; }
   if (n.type === "agent" || n.type === "script") { const c = cleanCompensate(n.compensate); if (c) out.compensate = c; }
   if (n.type === "for-each") out.node = cleanNode(n.node ?? { type: "agent", prompt: "" }, true);
-  // A loop's steps are named (their results are read by name), so they keep their ids; a for-each's one step need not.
+  // Loop steps keep their ids (results are read by name); a for-each's inner step need not.
   if (n.type === "loop") out.nodes = (n.nodes ?? []).map((s: any) => cleanNode(s, true));
-  // A wait's check is one step, named after its wait unless it has a name of its own.
   if (n.type === "wait") out.check = cleanNode(n.check ?? { type: "agent", prompt: "" }, true);
   if (inner && isEmpty(out.id)) delete out.id;
   return out;
@@ -79,11 +76,9 @@ export function newNode(kind: string, server: string | null, taken: Set<string>)
   while (taken.has(id)) id = `${base}-${i++}`;
   if (kind === "agent") return { id, type: "agent", prompt: "", ...(server ? { mcp: [server] } : {}) };
   if (kind === "script") return { id, type: "script", run: "" };
-  // A new gate is described in plain words; the fixed forms are a choice in its panel.
   if (kind === "gate") return { id, type: "gate", kind: "ask", prompt: "" };
   if (kind === "loop") {
-    // The commonest loop, ready to fill in: something is written, a person says "good" or "change this", and it goes
-    // round again with what they said.
+    // Draft + approve gate, repeated until approved.
     const free = (want: string) => { let name = want, k = 2; while (taken.has(name) || name === id) name = `${want}-${k++}`; taken.add(name); return name; };
     const draft = free("draft"), verdict = free("verdict");
     return {
@@ -94,7 +89,7 @@ export function newNode(kind: string, server: string | null, taken: Set<string>)
       ],
     };
   }
-  // Wait: one check, repeated on a timer. Both times are written out, so nobody waits "for ever" by leaving a box empty.
+  // Both times are set explicitly so an empty box never means waiting for ever.
   if (kind === "wait") return { id, type: "wait", every: "15m", deadline: "3d", until: "{{check.output.done}}", check: { type: "agent", prompt: "" } };
   if (kind === "workflow") return { id, type: "workflow", workflow: "", inputs: {} };
   return { id, type: "for-each", over: "", mode: "sequential", "max-parallel": 3, "on-error": "fail", node: { type: "agent", prompt: "" } };
@@ -120,11 +115,7 @@ export function autoLayout(nodes: any[], edges: { from: string; to: string }[]):
   return out;
 }
 
-/**
- * Positions for a definition that arrives without a complete layout (from the assistant): a step
- * keeps its own position if it has one, else the one a step with its id has on the canvas now;
- * the others are laid out by dependency level and moved aside when that spot is taken.
- */
+/** Own position, else the canvas position of the same id, else auto-layout shifted off taken spots. */
 export function placeNodes(nodes: any[], edges: { from: string; to: string }[], onCanvas: Record<string, { x: number; y: number }>): any[] {
   const placed = nodes.map((n) => ({ ...n, position: n.position ?? onCanvas[n.id] }));
   const layout = autoLayout(nodes.map(({ position: _p, ...n }) => n), edges);

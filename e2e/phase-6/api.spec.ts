@@ -109,7 +109,6 @@ test("E6.1-3 runs over REST: start, gate, pause, resume, cancel", async ({ chief
     expect(chief.calls()[2].resume).toBe(chief.calls()[1].session);
     expect((await s.api("POST", `/api/runs/${id}/revert`, {})).status).toBe(404);
 
-    // Cancel a second run while its agent is working.
     const second = (await s.api("POST", "/api/runs", { workflow: "flow", inputs: { msg: "x" } })).body.run.id;
     d = await runStatus(s, second, "waiting_gate");
     await s.api("POST", `/api/gates/${d.gates[0].id}/answer`, { answer: { decision: "approve" } });
@@ -122,7 +121,6 @@ test("E6.1-3 runs over REST: start, gate, pause, resume, cancel", async ({ chief
   } finally { await s.stop(); }
 });
 
-/** Read an SSE response into a growing list of events. */
 function sse(url: string) {
   const events: { event: string; data: any; id?: string }[] = [];
   const ctrl = new AbortController();
@@ -198,7 +196,6 @@ test("E6.1-4 run events stream live over SSE and survive a long idle period", as
 test("E6.1-5 settings over REST persist across a restart; MCP servers are read-only; there is no backlog", async ({ chief }) => {
   let s = await chief.serve();
   try {
-    // The backlog was removed from the product.
     expect((await s.api("GET", "/api/backlog")).status).toBe(404);
     expect((await s.api("POST", "/api/backlog", { title: "x" })).status).toBe(404);
 

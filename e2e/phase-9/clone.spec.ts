@@ -16,7 +16,6 @@ edges: [plan -> check, check -> fetch]
 
 test("E9.41-1 a workflow is cloned as a new workflow of its own, without its history", async ({ chief }) => {
   chief.file("fetch.py", "import json,sys\nprint(json.dumps({'ok': True}))\n");
-  // Imported from a file: its folder is the file's folder, which the author chose.
   const imported = chief.importWorkflow(original("base"), ["--approve-sandbox"]);
   expect(imported.code, imported.stdout + imported.stderr).toBe(0);
   chief.run(["schedule", "add", "base", "0 9 * * 1"]);
@@ -26,7 +25,6 @@ test("E9.41-1 a workflow is cloned as a new workflow of its own, without its his
     const before = (await s.api("GET", "/api/workflows/base")).body;
     expect(before.approvals.every((a: any) => a.approved)).toBe(true);
 
-    // No name: <name>-copy, then <name>-copy-2.
     const first = await s.api("POST", "/api/workflows/base/clone", {});
     expect(first.status).toBe(201);
     expect(first.body).toMatchObject({ name: "base-copy", version: 1, from: "base", base_dir: chief.dir });
@@ -34,12 +32,10 @@ test("E9.41-1 a workflow is cloned as a new workflow of its own, without its his
     const named = await s.api("POST", "/api/workflows/base/clone", { name: "base-variant" });
     expect(named.body).toMatchObject({ name: "base-variant", version: 1 });
 
-    // The same steps, layout, arrows, inputs and budget; only the name differs.
     const copy = (await s.api("GET", "/api/workflows/base-copy")).body;
     expect({ ...copy.definition, name: "base" }).toEqual(before.definition);
     expect(copy.definition.nodes.map((n: any) => n.position)).toEqual([{ x: 10, y: 20 }, { x: 10, y: 140 }, { x: 10, y: 260 }]);
 
-    // Not its history: no runs, no schedules, and the widened script waits for approval again.
     expect((await s.api("GET", "/api/runs?workflow=base-copy")).body).toEqual([]);
     expect((await s.api("GET", "/api/runs?workflow=base")).body).toHaveLength(1);
     const schedules = (await s.api("GET", "/api/schedules")).body;
@@ -47,19 +43,16 @@ test("E9.41-1 a workflow is cloned as a new workflow of its own, without its his
     expect(copy.approvals).toEqual([expect.objectContaining({ node_id: "fetch", approved: false })]);
     expect(first.body.approvals.some((a: any) => !a.approved)).toBe(true);
 
-    // The original is unchanged.
     const after = (await s.api("GET", "/api/workflows/base")).body;
     expect(after.version).toBe(before.version);
     expect(after.definition).toEqual(before.definition);
     expect(after.approvals.every((a: any) => a.approved)).toBe(true);
 
-    // A workflow in its default folder gives the copy its own default folder.
     const workspace = join(dirname(chief.home), "workspace");
     await s.api("PUT", "/api/workflows/home-made", { definition: { name: "home-made", nodes: [{ id: "a", type: "agent", mcp: [], prompt: "hi" }], edges: [] } });
     expect((await s.api("GET", "/api/workflows/home-made")).body.base_dir).toBe(join(workspace, "home-made"));
     expect((await s.api("POST", "/api/workflows/home-made/clone", {})).body.base_dir).toBe(join(workspace, "home-made-copy"));
 
-    // Refused: an invalid name, a taken name, an unknown workflow.
     const bad = await s.api("POST", "/api/workflows/base/clone", { name: "Bad Name" });
     expect(bad.status).toBe(400);
     expect(bad.body.error).toContain("lower-case letters, digits and dashes");
@@ -110,7 +103,6 @@ test("E9.42-1 a failed step's model can be changed for the run, then only that s
     expect(callsOf(chief, "PLAN")).toHaveLength(1);
     expect(callsOf(chief, "BIG").map((c: any) => flag(c.argv, "--model"))).toEqual(["sonnet", "sonnet"]);
 
-    // Refused: a completed step, a gate, an unknown step, an invalid name.
     const done = await s.api("POST", `/api/runs/${run}/steps/plan/model`, { model: "opus" });
     expect(done.status).toBe(409);
     expect(done.body.error).toContain("already completed");
@@ -118,7 +110,6 @@ test("E9.42-1 a failed step's model can be changed for the run, then only that s
     expect((await s.api("POST", `/api/runs/${run}/steps/nope/model`, { model: "opus" })).status).toBe(404);
     expect((await s.api("POST", `/api/runs/${run}/steps/big/model`, { model: "two words" })).status).toBe(400);
 
-    // Changed for this run: recorded, and the workflow itself is unchanged.
     const changed = await s.api("POST", `/api/runs/${run}/steps/big/model`, { model: "opus" });
     expect(changed.status).toBe(200);
     expect(changed.body).toMatchObject({ from: "sonnet", to: "opus", changed: true });
@@ -127,14 +118,12 @@ test("E9.42-1 a failed step's model can be changed for the run, then only that s
     const rec = (await s.api("GET", `/api/runs/${run}/transcript`)).body;
     expect(rec.find((m: any) => m.kind === "run_step_changed")?.meta).toMatchObject({ node_id: "big", field: "model", from: "sonnet", to: "opus" });
 
-    // Resumed: only the failed step runs again, with the new model.
     await s.api("POST", `/api/runs/${run}/resume`);
     d = await wait(run, "waiting_gate");
     expect(callsOf(chief, "PLAN")).toHaveLength(1);
     expect(callsOf(chief, "BIG").map((c: any) => flag(c.argv, "--model"))).toEqual(["sonnet", "sonnet", "opus"]);
     expect(d.node_runs.filter((n: any) => n.node_id === "big").at(-1)).toMatchObject({ status: "completed", output: { done: true } });
 
-    // Not while the run is not stopped: after it has completed, nothing can be changed.
     await s.api("POST", `/api/gates/${d.gates.find((g: any) => g.status === "waiting").id}/answer`, { answer: { decision: "approve" } });
     await wait(run, "completed");
     expect((await s.api("POST", `/api/runs/${run}/steps/big/model`, { model: "haiku" })).status).toBe(409);
@@ -175,7 +164,6 @@ edges: [a -> b, b -> c, c -> g]
     await waitFor(s, run, "failed");
     const bNew = `B-NEW ${fake({ output: { b: 2 } })}`, cNew = `C-NEW ${fake({ output: { c: 2 } })}`;
 
-    // Refused: a completed step, an empty prompt, a template that names no step, a gate.
     expect((await s.api("POST", `/api/runs/${run}/steps/a`, { prompt: "again" })).status).toBe(409);
     expect((await s.api("POST", `/api/runs/${run}/steps/b`, { prompt: "  " })).status).toBe(400);
     const bad = await s.api("POST", `/api/runs/${run}/steps/b`, { prompt: "Use {{nodes.nope.output}}" });
@@ -183,7 +171,6 @@ edges: [a -> b, b -> c, c -> g]
     expect(bad.body.error).toContain("would not be valid");
     expect((await s.api("POST", `/api/runs/${run}/steps/g`, { prompt: "x" })).status).toBe(400);
 
-    // The failed step and a step that has not started get new prompts, for this run only.
     expect((await s.api("POST", `/api/runs/${run}/steps/b`, { prompt: bNew })).body).toMatchObject({ changed: true, changes: [{ field: "prompt" }] });
     expect((await s.api("POST", `/api/runs/${run}/steps/c`, { prompt: cNew })).status).toBe(200);
     const wf = (await s.api("GET", "/api/workflows/edit")).body.definition.nodes;
@@ -192,7 +179,6 @@ edges: [a -> b, b -> c, c -> g]
     expect(rec).toEqual([expect.objectContaining({ node_id: "b", field: "prompt", to: bNew }), expect.objectContaining({ node_id: "c", field: "prompt", to: cNew })]);
     expect(rec[0].from).toContain("B-OLD");
 
-    // Resumed: the new prompts are sent; the old ones are not sent again.
     await s.api("POST", `/api/runs/${run}/resume`);
     await waitFor(s, run, "waiting_gate");
     const sent = chief.calls().map((c) => c.prompt.split(" ")[0]);
@@ -221,7 +207,6 @@ edges: [slow -> ask]
     expect(r.body).toMatchObject({ changed: true, restarted: 1 });
     expect(r.body.node_runs.filter((n: any) => n.node_id === "slow").map((n: any) => [n.attempt, n.status])).toEqual([[1, "cancelled"], [2, "pending"]]);
 
-    // Resumed: a new session with the new prompt, not the old session continued.
     await s.api("POST", `/api/runs/${run}/resume`);
     d = await waitFor(s, run, "waiting_gate");
     const again = chief.calls().find((c) => c.prompt.startsWith("SLOW-NEW"))!;
@@ -229,7 +214,6 @@ edges: [slow -> ask]
     expect(again.session).not.toBe(oldSession);
     expect(chief.calls().some((c) => c.resume === oldSession)).toBe(false);
 
-    // The next step stops to ask its own question; its model can be changed (used after the answer). See E9.44-1 for its prompt.
     expect(d.node_runs.find((n: any) => n.node_id === "ask").status).toBe("waiting_gate");
     expect((await s.api("POST", `/api/runs/${run}/steps/ask`, { model: "haiku" })).body).toMatchObject({ changed: true, restarted: 0 });
     expect((await s.api("GET", `/api/runs/${run}`)).body.run.status).toBe("waiting_gate");
@@ -264,7 +248,6 @@ edges: [write -> after]
     expect(question.reason).toBe("needs_input");
     const oldSession = chief.calls()[0].session;
 
-    // A new prompt instead of an answer: the question is withdrawn, the step starts again, and the run waits for Resume.
     const r = await s.api("POST", `/api/runs/${run}/steps/write`, { prompt: `WRITE-NEW ${fake({ output: { status: "done" } })}` });
     expect(r.body).toMatchObject({ changed: true, restarted: 1 });
     expect(r.body.run.status).toBe("paused");
@@ -273,7 +256,6 @@ edges: [write -> after]
     const rec = (await s.api("GET", `/api/runs/${run}/transcript`)).body.map((m: any) => m.kind);
     expect(rec).toEqual(expect.arrayContaining(["run_step_changed", "run_paused"]));
 
-    // Resume: a new session with the new prompt; the old session and its question are not continued.
     await s.api("POST", `/api/runs/${run}/resume`);
     d = await waitFor(s, run, "completed");
     const fresh = chief.calls().find((c) => c.prompt.startsWith("WRITE-NEW"))!;

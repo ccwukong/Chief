@@ -67,8 +67,7 @@ test("E8.1-3 disabled schedules do not fire, and a restart in the same minute do
   try {
     await settle(600);
     expect((await s.api("GET", "/api/runs")).body).toHaveLength(1);
-    // Enabling over the API works; the next minute fires both. `enabled` is a boolean in the API (15.1
-    // made the representation of the row the page's as well).
+    // `enabled` is a boolean in the API (15.1).
     expect((await s.api("PATCH", "/api/schedules/2", { enabled: true })).body.enabled).toBe(true);
   } finally { await s.stop(); }
 

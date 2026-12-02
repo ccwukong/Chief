@@ -12,11 +12,8 @@ export function parseEnv(output: string): Record<string, string> {
   return env;
 }
 /**
- * The environment a person has in a terminal. An app opened from Finder gets `/usr/bin:/bin:/usr/sbin:/sbin`,
- * where no agent CLI is, so chief would report every adapter as not installed. The login shell is
- * asked once (it reads the person's own `.zprofile` / `.zshrc`), with a timeout; when it cannot
- * answer, the environment the app was given is used as it is. Variables the shell exports (an
- * `ANTHROPIC_API_KEY`) come along.
+ * The login shell's environment. An app opened from Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`,
+ * where no agent CLI is; on timeout or failure the app's own environment is used.
  */
 export async function loginEnvironment(base: NodeJS.ProcessEnv, timeoutMs = 8000): Promise<{ env: NodeJS.ProcessEnv; from: string }> {
   const shell = base.SHELL || "/bin/zsh";

@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, ROOT_DIR, test } from "../helpers";
 
-/**
- * The product is written "Chief" (15.134): wherever a person reads it as a name. The command a person types is still
- * `chief`, so the CLI's usage line is the control — the rename must not have reached it.
- */
+// Task 15.134. The CLI's usage line is the control: the rename must not reach the command.
 test("E15.134-1 the app is written Chief, and the command is still chief", async ({ chief, page }) => {
   const srv = await chief.serve();
   try {
@@ -24,11 +21,7 @@ test("E15.134-1 the app is written Chief, and the command is still chief", async
   expect(help.stdout + help.stderr).toContain("Usage: chief <command>");
 });
 
-/**
- * The bundle is `Chief.app` (15.136): macOS takes the name in the menu bar, the Dock and Finder from the bundle, never
- * from anything the app draws, so the rename has to reach the packaging, the installer and the CI check. The packaged
- * bundle itself is checked by the desktop cases (E10.5-1, E15.31-1, E10.8-1), which need a built app.
- */
+// Task 15.136. The packaged bundle itself is checked by the desktop cases (E10.5-1, E15.31-1, E10.8-1).
 test("E15.136-1 the macOS bundle is Chief.app, and the installer replaces either spelling", () => {
   const read = (p: string) => readFileSync(join(ROOT_DIR, p), "utf8");
   const build = read("packages/desktop/scripts/build.ts");

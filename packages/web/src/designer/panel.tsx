@@ -9,10 +9,7 @@ import { Select } from "../components/ui/select";
 import { Textarea } from "../components/ui/textarea";
 import { Checkbox } from "../components/ui/checkbox";
 
-/**
- * Where each agent CLI adds its MCP servers. A step with no servers gets the line for *its own* CLI:
- * the general text used to name Claude Code's `claude mcp` for every CLI (task 15.12).
- */
+/** Where each agent CLI configures its MCP servers (15.12). */
 const ADD_SERVERS: Record<string, string> = {
   "claude-code": "claude mcp",
   codex: "the [mcp_servers.*] tables in ~/.codex/config.toml",
@@ -25,7 +22,7 @@ export const addServersHint = (adapter: string) => ADD_SERVERS[adapter] ?? "the 
 
 type Change = (patch: Record<string, any>) => void;
 
-/** What "Refine" needs to know about a prompt field: what the text is for, which agent CLI rewrites it, and a key for keeping the author's own text. */
+/** `id` keys the draft that keeps the author's own text. */
 interface RefineSpec { kind: "agent" | "gate"; adapter: string; model?: string; id: string }
 
 function Txt({ label, value, onChange, testid, area, hint, placeholder, help, refine }: { label: string; value: any; onChange: (v: string) => void; testid: string; area?: number; hint?: string; placeholder?: string; help?: string; refine?: RefineSpec }) {
@@ -41,11 +38,7 @@ function Txt({ label, value, onChange, testid, area, hint, placeholder, help, re
   );
 }
 
-/**
- * "Refine": the node's agent CLI rewrites what was typed so that it is clear and complete. The
- * rewritten text replaces the prompt at once; the author's own text is kept (as a draft, so a
- * refresh does not lose it) until they go back to it or keep the new one.
- */
+/** The rewrite replaces the prompt at once; the original is kept as a draft until reverted or kept. */
 function Refine({ spec, testid, value, onChange, hint }: { spec: RefineSpec; testid: string; value: string; onChange: (v: string) => void; hint?: string }) {
   const [mine, setMine, clearMine] = useDraft<{ text: string; refined: string; cost: number } | null>(`refine:${spec.id}:${testid}`, null);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +46,6 @@ function Refine({ spec, testid, value, onChange, hint }: { spec: RefineSpec; tes
     setError(null);
     try {
       const r = await api("POST", "/api/prompts/refine", { text: value, kind: spec.kind, adapter: spec.adapter, model: spec.model });
-      // Refined twice in a row: "my text" stays what the author typed, not the first rewrite.
       setMine({ text: mine && mine.refined === value ? mine.text : value, refined: r.text, cost: r.cost_usd });
       onChange(r.text);
     } catch (e: any) { setError(e.message); }
@@ -63,9 +55,6 @@ function Refine({ spec, testid, value, onChange, hint }: { spec: RefineSpec; tes
       <div className="flex flex-wrap items-center gap-2">
         <AsyncButton data-testid={`${testid}-refine`} variant="outline" size="sm" disabled={!value.trim()} onClick={run}
           title={value.trim() ? `Ask ${spec.adapter} to rewrite this text so that it is clear and complete. You can go back to your own text.` : "Type what the step should do first"}>
-          {/* The sparkle says "an agent writes this", which the words alone do not: it is the shape people
-              know from every other AI feature, and it distinguishes this from the buttons that only save or
-              send (asked for 2026-11-21). Decorative, so it is hidden from a screen reader. */}
           <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5 shrink-0">
             <path d="M8 1.5l1.4 3.9 3.9 1.4-3.9 1.4L8 12.1 6.6 8.2 2.7 6.8l3.9-1.4z" fill="currentColor" />
             <path d="M12.6 10.4l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor" />
@@ -100,22 +89,14 @@ function Irreversible({ node, change, p }: { node: any; change: Change; p: strin
 interface ModelChoice { value: string; label: string; description?: string }
 const modelCache = new Map<string, Promise<{ models: ModelChoice[]; note?: string }>>();
 
-/**
- * The model of an agent node: a dropdown with the models the node's agent CLI offers
- * (asked from the CLI through /api/models), not free text.
- */
+/** Models offered by the node's agent CLI, via /api/models. */
 export function ModelSelect({ adapter, value, onChange, testid, saySource = true }: {
   adapter: string; value: string | undefined; onChange: (v: string) => void; testid: string;
-  /**
-   * Whether the field says which CLI the list came from. On by default; off where the caller already says it, because the
-   * two would otherwise print the same sentence twice — once with the CLI's own name and once with its label (found on
-   * Settings: "from opencode" above "from OpenCode").
-   */
+  /** Off where the caller already names the CLI. */
   saySource?: boolean;
 }) {
   const [list, setList] = useState<{ models: ModelChoice[]; note?: string; signIn?: boolean; failed?: boolean } | null>(null);
-  // A counter, so pressing Refresh asks again: the server caches a good list for ten minutes, and a
-  // failure is deliberately not cached — signing a CLI in has to show up on the next look.
+  // Non-zero forces `refresh=1` past the server's 10-minute cache (failures are not cached).
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
@@ -135,14 +116,9 @@ export function ModelSelect({ adapter, value, onChange, testid, saySource = true
   const unknown = !!value && list !== null && !choices.some((m) => m.value === value);
   const refresh = () => { modelCache.delete(adapter); setTries((t) => t + 1); };
   return (
-    // Short label, one line, so this field lines up with the three beside it; which CLI the list came from
-    // is the "?" and the hint below, not a paragraph in the label (reported 2026-11-21).
-    // The label, not the slug: the list comes from "OpenCode", and the app should not call the same CLI two things.
     <Field label="Model" help="model" hint={list?.failed || list?.signIn ? undefined : (list?.note ?? (saySource && list?.models.length ? `from ${agentName(adapter)}` : undefined))}>
       {list?.failed && <span data-testid={`${testid}-error`} className="mb-1 block text-xs text-red-700">{list.note}</span>}
       {list?.signIn && (
-        // Not a red error and not a wall of flags: the CLI is fine, it just needs a one-time sign-in, and
-        // this line says which command to run and lets the person try again without reloading the page.
         <span data-testid={`${testid}-signin`} className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-amber-800">
           <span>{list.note}</span>
           <Button variant="outline" className="border-amber-300 text-amber-900" type="button" data-testid={`${testid}-refresh`} onClick={refresh}>Check again</Button>
@@ -159,9 +135,8 @@ export function ModelSelect({ adapter, value, onChange, testid, saySource = true
 }
 
 function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]>; p: string; adapter: string; adapters: string[] }) {
-  // The servers on offer are those of the agent CLI that runs this node.
   const servers = byAgent[node.agent ?? adapter] ?? [];
-  // No list at all: the node may use every server the agent CLI is connected to, and the agent decides.
+  // No `mcp` list means every connected server; an empty list means none.
   const unrestricted = !Array.isArray(node.mcp);
   const mcp: string[] = node.mcp ?? [];
   const all = [...new Set([...servers, ...mcp])];
@@ -184,10 +159,7 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
           </div>
         )}
       </Field>
-      {/* Four short fields in two rows. The labels are one word each on purpose: "Knows about earlier steps"
-          wrapped to two lines and pushed its select out of line with the row beside it, which is what made
-          the block look clunky (reported 2026-11-21). What the long label said is in the "?" — and in the
-          options, which spell the choice out. */}
+      {/* One-word labels keep the grid's selects aligned. */}
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
         <Field label="Context" help="context">
           <Select data-testid={`${p}context`}  value={node.context ?? "previous"} onChange={(e) => change({ context: e.target.value === "previous" ? undefined : e.target.value })}>
@@ -199,9 +171,7 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
         <Field label="Agent CLI" help="agent" hint={node.agent && !adapters.includes(node.agent) ? `${node.agent} is not installed, or is switched off in Settings, so a run that uses this step cannot start. Choose another CLI, or set it up.` : undefined}>
           <Select data-testid={`${p}agent`}  value={node.agent ?? ""} onChange={(e) => change({ agent: e.target.value || undefined, model: undefined })}>
             <option value="">workflow’s ({adapter})</option>
-            {/* The step's own choice is shown even when it is not on offer (task 15.14): the picker only
-                lists the CLIs switched on, and a stored value that vanished from it would read as
-                "the workflow's" — silently changing which CLI the step runs on. */}
+            {/* Keep an unavailable stored choice visible, or it would read as "workflow's" (15.14). */}
             {node.agent && !adapters.includes(node.agent) && <option value={node.agent}>{node.agent} (not available)</option>}
             {adapters.map((a) => <option key={a} value={a}>{a}</option>)}
           </Select>
@@ -244,7 +214,6 @@ function ScriptFields({ node, change, p }: { node: any; change: Change; p: strin
   );
 }
 
-/** What each kind of gate gives the steps after it: your answer, in a shape fixed by the kind. */
 const GATE_OUTPUT: Record<string, { shape: string; fields: [string, string][]; note?: string }> = {
   input: { shape: '{ "text": "…", "option": "…" }', fields: [["option", "the option you picked (one of the Options below; empty when there are none)"], ["text", "what you typed"]] },
   approve: { shape: '{ "approved": true, "value": …, "text": "…" }', fields: [["value", "the value shown, as you left it (edited or not)"], ["text", "your note"], ["approved", "always true: a rejection cancels the run"]] },
@@ -252,7 +221,6 @@ const GATE_OUTPUT: Record<string, { shape: string; fields: [string, string][]; n
   ask: { shape: '{ "selected": […], "unselected": […], "summary": "…", … }', fields: [["selected", "what you picked, when the form has a list to pick from"], ["unselected", "what you left out"], ["summary", "a one-line summary of your answers"]], note: "The form is worked out when the run gets here, so other questions add fields of their own. When a later step needs an exact field name, use one of the fixed forms." },
 };
 
-/** Shown under a gate's Kind: the output of that kind, and how a later step's prompt reads it. A gate has no output schema to define. */
 function GateOutput({ node }: { node: any }) {
   const out = GATE_OUTPUT[node.kind];
   if (!out) return null;
@@ -314,9 +282,7 @@ function GateFields({ node, change, adapter }: { node: any; change: Change; adap
   );
 }
 
-/**
- * A wait step (task 17.1): how often to look, for how long, what "it happened" means, and the one step that looks.
- */
+/** Wait step (17.1). */
 function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, p }: { node: any; change: Change; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[]; p: string }) {
   const check = node.check ?? { type: "agent", prompt: "" };
   const changeCheck: Change = (patch) => change({ check: { ...check, ...patch } });
@@ -341,7 +307,7 @@ function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, 
   );
 }
 
-/** A step that runs another workflow (task 17.2). The names come from the server, so a typo is not a way to fail a run. */
+/** A step that runs another workflow (17.2). */
 function CallFields({ node, change, p }: { node: any; change: Change; p: string }) {
   const [names, setNames] = useState<string[]>([]);
   useEffect(() => { get("/api/workflows").then((r: any) => setNames((Array.isArray(r) ? r : r?.workflows ?? []).map((w: any) => w.name))).catch(() => { /* the field is still a text box */ }); }, []);
@@ -366,11 +332,7 @@ function CallFields({ node, change, p }: { node: any; change: Change; p: string 
   );
 }
 
-/**
- * A loop's own fields and its steps (task 16.9). The steps are a short ordered list, not a graph of their own: they run
- * top to bottom, then the loop asks whether it is done. One step is open at a time, so the panel stays a form and not a
- * second canvas.
- */
+/** Loop (16.9): an ordered list of steps, one open at a time. */
 function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
   const steps: any[] = node.nodes ?? [];
   const [open, setOpen] = useState(0);
@@ -465,10 +427,6 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
     <div data-testid="node-panel" data-node-type={node.type}>
       <div className="mb-3 flex items-center justify-between">
         <span className="rounded bg-slate-200 px-2 py-0.5 text-xs font-semibold uppercase text-slate-800">{node.type}</span>
-        {/* A bin, not a filled red bar (asked 2026-11-22: *"let's change all Delete buttons to the Bin icon button"*). The
-            same control as every other delete in chief (15.94–15.96): slate at rest, `--destructive` on hover, the name in
-            `aria-label` and `title` because a glyph has no text. It names the step, since a bin in a panel has no row to
-            lean on. */}
         <TrashButton testid="node-delete" label={`Delete step ${node.id}`} title={`Delete step “${node.id}” and its arrows`} onClick={onDelete} />
       </div>
       <Txt label="Id (lower-case kebab-case)" testid="node-id" value={node.id} onChange={(v) => change({ id: v })}
@@ -501,7 +459,7 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
           {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
         </>
       )}
-      {/* Every kind of step can be made optional (task 17.5): one value, and the step is skipped unless it is true. */}
+      {/* Any step can be optional (17.5). */}
       <Txt label="Only run when (optional)" help="when" testid="node-when" value={node.when} onChange={(v) => change({ when: v })} placeholder="{{nodes.plan.output.deploy}}"
         hint="Leave empty to always run. With a value, the step is skipped unless that value is true, and the steps after it go on." />
     </div>

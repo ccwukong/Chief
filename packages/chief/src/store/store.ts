@@ -23,24 +23,15 @@ function parseRow<T>(row: any): T {
     if (k.endsWith("_json")) out[k.slice(0, -5)] = p(v as string | null);
     else out[k] = v;
   }
-  // A for-each step was written `map` until 16.5. What is stored is left as it was written — a record is not rewritten,
-  // and an older Chief reading the same database still finds the word it knows — and it is read here as `for-each`,
-  // the one place every row passes through.
+  // `map` was renamed `for-each` in 16.5; stored rows are never rewritten, so it is translated here on read.
   if (out.node_type === "map") out.node_type = "for-each";
   if (Array.isArray(out.definition?.nodes)) for (const n of out.definition.nodes) if (n?.type === "map") n.type = "for-each";
   return out as T;
 }
 
 /**
- * A small adapter over `node:sqlite` that gives the rest of this file the surface it expects:
- * `exec`, `query(...).get/all`, `run(sql, params)` returning `{ changes, lastInsertRowid }`, and
- * `transaction(fn)` (called as `tx(fn)()` or `tx(fn)().immediate()`).
- *
- * Two differences that matter and are handled here rather than at every call site:
- * - `node:sqlite` binds parameters spread out (`run(...params)`) and refuses `undefined` and
- *   booleans; this wraps them into `null` and `0`/`1`, which is what SQLite accepts.
- * - a transaction is `BEGIN IMMEDIATE` (the old `.immediate()`), so two processes writing the 5
- *   rows of one step cannot interleave.
+ * Adapter over `node:sqlite`: binds `undefined`/booleans as null/0/1 (it refuses them otherwise), and every
+ * transaction is `BEGIN IMMEDIATE` so two processes cannot interleave a step's writes.
  */
 class Database {
   private readonly db: DatabaseSync;
@@ -77,7 +68,7 @@ class Database {
     return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) };
   }
 
-  /** `db.transaction(fn)()` as before; `.immediate()` is kept so call sites read the same. */
+  /** Returns a runner: call it as `transaction(fn)()`; `.immediate()` is an alias. */
   transaction<T>(fn: () => T) {
     const run = () => {
       this.db.exec("BEGIN IMMEDIATE");
@@ -95,10 +86,7 @@ class Database {
   }
 }
 
-/**
- * Thin repository over the single SQLite file. This is the only module that imports
- * `node:sqlite`. All methods are synchronous, like the driver.
- */
+/** Repository over the single SQLite file; the only module that imports `node:sqlite`. Synchronous. */
 export class Store {
   readonly db: Database;
 
@@ -111,7 +99,7 @@ export class Store {
   close() { this.db.close(); }
 
   private migrate() {
-    // The migrations table itself moved into the `system` schema with migration 003.
+    // The migrations table moved into the `system` schema in migration 003.
     const has = (t: string) => !!this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
     if (has("schema_migrations") && !has("system__migrations")) this.db.exec("ALTER TABLE schema_migrations RENAME TO system__migrations");
     this.db.exec("CREATE TABLE IF NOT EXISTS system__migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
@@ -125,10 +113,7 @@ export class Store {
     }
   }
 
-  /**
-   * The schemas of the one database and their tables. Every table is named `<schema>__<table>`;
-   * anything else is reported under "(none)" so that it is noticed.
-   */
+  /** Tables are named `<schema>__<table>`; anything else is reported under "(none)". */
   schemas(): Record<string, { table: string; rows: number }[]> {
     const out: Record<string, { table: string; rows: number }[]> = {};
     for (const { name } of this.db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]) {
@@ -170,22 +155,15 @@ export class Store {
   }
 
   // ── workflows ───────────────────────────────────────────────────────────
-  /** Every workflow, archived included: use this where a workflow's *identity* matters (names are unique across both). */
+  /** Archived included: use where identity matters (names are unique across both). */
   listWorkflows(): WorkflowRow[] { return this.all("SELECT * FROM workflow__definitions ORDER BY name"); }
-  /** The ones in service: what a picker, a run or a schedule may offer (task 15.2). */
+  /** In service only (15.2). */
   liveWorkflows(): WorkflowRow[] { return this.all("SELECT * FROM workflow__definitions WHERE archived_at IS NULL ORDER BY name"); }
   archivedWorkflows(): WorkflowRow[] { return this.all("SELECT * FROM workflow__definitions WHERE archived_at IS NOT NULL ORDER BY name"); }
-  /**
-   * Take a workflow out of service, or put it back.
-   *
-   * Nothing is deleted and no schedule is switched off: `archived_at` alone takes it out of the lists, and
-   * `schedules()` stops returning its schedules, so the scheduler cannot fire one. That is deliberate — the schedule's
-   * own `enabled` is what the person said, and unarchiving must not have to guess what to switch back on.
-   */
+  /** Only `archived_at` changes: schedules keep their own `enabled`, and `schedules()` skips archived workflows. */
   setWorkflowArchived(id: number, archived: boolean) {
     this.db.run("UPDATE workflow__definitions SET archived_at = ?, updated_at = ? WHERE id = ?", [archived ? now() : null, now(), id]);
   }
-  /** How many runs a workflow has, so a delete can say why it is refused rather than just refusing. */
   countWorkflowRuns(id: number): number { return (this.one("SELECT COUNT(*) AS n FROM run__runs WHERE workflow_id = ?", [id]) as { n: number }).n; }
   getWorkflow(nameOrId: string | number): WorkflowRow | null {
     return typeof nameOrId === "number" || /^\d+$/.test(String(nameOrId))
@@ -193,10 +171,8 @@ export class Store {
       : this.one("SELECT * FROM workflow__definitions WHERE name = ?", [nameOrId]);
   }
   /**
-   * Insert, or update when the definition changed.
-   * `version` mode (an explicit import): every change is a new version.
-   * `autosave` mode (the designer saving on every edit): a new version starts only when the
-   * current one has been run, and never for a change that only moves nodes on the canvas.
+   * `version` mode: every change is a new version. `autosave` mode: a new version only when the current one has
+   * been run, and never for a layout-only change.
    */
   saveWorkflow(name: string, definition: any, baseDir: string | null, mode: "version" | "autosave" = "version"): WorkflowRow {
     const existing = this.getWorkflow(name);
@@ -211,7 +187,7 @@ export class Store {
     }
     return this.getWorkflow(name)!;
   }
-  /** Rename a workflow. Runs, schedules and approvals follow because they refer to its id. */
+  /** Runs, schedules and approvals refer to the id, so they follow. */
   renameWorkflow(id: number, name: string) {
     this.db.run("UPDATE workflow__definitions SET name = ?, updated_at = ? WHERE id = ?", [name, now(), id]);
   }
@@ -241,38 +217,32 @@ export class Store {
     );
     return this.getRun(id)!;
   }
-  /** The run a caller already started for this piece of work, if any (17.2). */
+  /** The run a caller already started for this key (17.2). */
   runByKey(workflowId: number, key: string): RunRow | null { return this.one("SELECT * FROM run__runs WHERE workflow_id = ? AND run_key = ? ORDER BY id DESC LIMIT 1", [workflowId, key]); }
   /** Runs started by a `workflow` step of this run. */
   calledRuns(callerId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE caller_run_id = ? ORDER BY id", [callerId]); }
-  /** Runs waiting for the server to start them, oldest first. */
   queuedRuns(): RunRow[] { return this.all("SELECT * FROM run__runs WHERE queued = 1 AND status = 'pending' ORDER BY id"); }
-  /** Finished runs of a workflow, newest first: what `keep-runs` prunes from. */
+  /** Newest first: what `keep-runs` prunes from. */
   finishedRuns(workflowId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE workflow_id = ? AND status IN ('completed', 'cancelled') ORDER BY id DESC", [workflowId]); }
   getRun(id: number): RunRow | null { return this.one("SELECT * FROM run__runs WHERE id = ?", [id]); }
-  /** Runs, newest first, optionally only those of one workflow; `offset` skips the newest ones. */
   listRuns(limit = 50, workflowId?: number, offset = 0): (RunRow & { workflow_name: string })[] {
     return workflowId == null
       ? this.all("SELECT r.*, w.name AS workflow_name FROM run__runs r JOIN workflow__definitions w ON w.id = r.workflow_id ORDER BY r.id DESC LIMIT ? OFFSET ?", [limit, offset])
       : this.all("SELECT r.*, w.name AS workflow_name FROM run__runs r JOIN workflow__definitions w ON w.id = r.workflow_id WHERE r.workflow_id = ? ORDER BY r.id DESC LIMIT ? OFFSET ?", [workflowId, limit, offset]);
   }
-  /** How many runs there are, optionally only those of one workflow. */
   countRuns(workflowId?: number): number {
     const r = (workflowId == null
       ? this.db.query("SELECT COUNT(*) AS n FROM run__runs").get()
       : this.db.query("SELECT COUNT(*) AS n FROM run__runs WHERE workflow_id = ?").get(workflowId)) as any;
     return r.n as number;
   }
-  /**
-   * Delete runs and everything recorded for them, in one transaction. Runs carried over from a
-   * deleted run stay, without the link back to it. Callers check that the runs are finished.
-   */
+  /** One transaction. Runs linked to a deleted run lose the link; callers check that the runs are finished. */
   deleteRuns(ids: number[]) {
     if (!ids.length) return;
     const marks = ids.map(() => "?").join(",");
     this.db.transaction(() => {
       for (const t of ["run__messages", "run__events", "run__side_effects", "run__gates", "run__node_runs"]) this.db.run(`DELETE FROM ${t} WHERE run_id IN (${marks})`, ids);
-      // What a person kept from a run outlives it, and says that its source is gone (16.11).
+      // Takeaways outlive their run (16.11).
       this.db.run(`UPDATE digest__takeaways SET source_deleted_at = ? WHERE run_id IN (${marks}) AND source_deleted_at IS NULL`, [now(), ...ids]);
       this.db.run(`UPDATE run__runs SET parent_run_id = NULL WHERE parent_run_id IN (${marks})`, ids);
       this.db.run(`UPDATE run__runs SET caller_run_id = NULL, caller_node_run_id = NULL WHERE caller_run_id IN (${marks})`, ids);
@@ -282,7 +252,7 @@ export class Store {
   runsByStatus(statuses: RunStatus[]): RunRow[] {
     return this.all(`SELECT * FROM run__runs WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY id`, statuses);
   }
-  /** Replace the definition a run follows (a step changed while the run is stopped). */
+  /** For a step changed while the run is stopped. */
   updateRunDefinition(id: number, definition: unknown) { this.db.run("UPDATE run__runs SET definition_json = ? WHERE id = ?", [j(definition), id]); }
   childRuns(parentId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE parent_run_id = ? ORDER BY id", [parentId]); }
   updateRun(id: number, patch: Partial<Record<"status" | "requested_action" | "owner_pid" | "error" | "started_at" | "finished_at" | "tokens_in" | "tokens_out" | "cost_usd" | "queued", any>> & { budget?: any; worktree?: any }) {
@@ -293,7 +263,7 @@ export class Store {
     if (!sets.length) return;
     this.db.run(`UPDATE run__runs SET ${sets.join(", ")} WHERE id = ?`, [...vals, id]);
   }
-  /** Take ownership of a run for this process. Fails if another live process owns it. */
+  /** Fails if another live process owns it. */
   claimRun(id: number, pid: number, isAlive: (pid: number) => boolean): boolean {
     return this.db.transaction(() => {
       const r = this.db.query("SELECT owner_pid FROM run__runs WHERE id = ?").get(id) as any;
@@ -315,7 +285,7 @@ export class Store {
   }
   getNodeRun(id: number): NodeRunRow | null { return this.one("SELECT * FROM run__node_runs WHERE id = ?", [id]); }
   nodeRuns(runId: number): NodeRunRow[] { return this.all("SELECT * FROM run__node_runs WHERE run_id = ? ORDER BY id", [runId]); }
-  /** Latest attempt of a node (or of one map child) in the forward phase. */
+  /** Latest forward-phase attempt of a node (or of one for-each child). */
   latestNodeRun(runId: number, nodeId: string, parentId: number | null = null, itemIndex: number | null = null): NodeRunRow | null {
     return this.one(
       "SELECT * FROM run__node_runs WHERE run_id = ? AND node_id = ? AND phase = 'forward' AND parent_node_run_id IS ? AND item_index IS ? ORDER BY attempt DESC, id DESC LIMIT 1",
@@ -369,7 +339,7 @@ export class Store {
   // ── takeaways ───────────────────────────────────────────────────────────
   getTakeaway(runId: number): TakeawayRow | null { return this.one("SELECT * FROM digest__takeaways WHERE run_id = ?", [runId]); }
   takeawayById(id: number): TakeawayRow | null { return this.one("SELECT * FROM digest__takeaways WHERE id = ?", [id]); }
-  /** Start (or restart) a run's takeaway. The person's own note is kept: regenerating rewrites the reading, not them. */
+  /** Restarting keeps the person's note. */
   beginTakeaway(v: { run_id: number; workflow_id: number | null; workflow_name: string }): TakeawayRow {
     const t = now();
     this.db.run(
@@ -411,17 +381,17 @@ export class Store {
     this.db.run("UPDATE digest__patterns SET status = ?, body_json = ?, error = ?, adapter = ?, model = ?, usage_json = ?, updated_at = ? WHERE id = ?",
       [v.error ? "failed" : "ready", v.body === undefined ? null : j(v.body), v.error ?? null, v.adapter ?? null, v.model ?? null, v.usage === undefined ? null : j(v.usage), now(), id]);
   }
-  /** Ready takeaways newer than a given one: what a reading has not seen yet. */
+  /** Ready takeaways a reading has not seen yet. */
   takeawaysSince(takeawayId: number): number { return (this.db.query("SELECT COUNT(*) AS n FROM digest__takeaways WHERE status = 'ready' AND id > ?").get(takeawayId) as any).n as number; }
   readyTakeaways(limit: number): TakeawayRow[] { return this.all("SELECT * FROM digest__takeaways WHERE status = 'ready' ORDER BY id DESC LIMIT ?", [limit]); }
 
-  /** The newest finished takeaway of the same workflow before this run: what "new since last time" is measured against. */
+  /** The baseline for "new since last time". */
   previousTakeaway(workflowName: string, beforeRunId: number): TakeawayRow | null {
     return this.one("SELECT * FROM digest__takeaways WHERE workflow_name = ? AND run_id < ? AND status = 'ready' ORDER BY run_id DESC LIMIT 1", [workflowName, beforeRunId]);
   }
 
   // ── events ──────────────────────────────────────────────────────────────
-  /** Called for every event once it is stored (`chief serve` prints them in its terminal). */
+  /** Called after every stored event (`chief serve` prints them). */
   onEvent: ((e: { runId: number; type: string; payload: any; nodeRunId: number | null }) => void) | null = null;
   addEvent(runId: number, type: string, payload: any = {}, nodeRunId: number | null = null) {
     this.insert("INSERT INTO run__events (run_id, node_run_id, ts, type, payload_json) VALUES (?, ?, ?, ?, ?)", [runId, nodeRunId, now(), type, j(payload)]);
@@ -439,7 +409,7 @@ export class Store {
   // ── run messages (the full record of a run) ─────────────────────────────
   private workflowOf = new Map<number, number>();
 
-  /** Append to a run's record. Content is stored in full (capped at 2 MB per message). */
+  /** Content is capped at MAX_MESSAGE_CHARS per message. */
   addMessage(runId: number, v: { node_run_id?: number | null; node_id?: string | null; direction: MessageDirection; kind: string; content?: string; meta?: any }) {
     let wf = this.workflowOf.get(runId);
     if (wf === undefined) {
@@ -464,18 +434,13 @@ export class Store {
     if (filter.kinds?.length) { w.push(`kind IN (${filter.kinds.map(() => "?").join(", ")})`); p.push(...filter.kinds); }
     return this.all(`SELECT * FROM run__messages WHERE ${w.join(" AND ")} ORDER BY id LIMIT ?`, [...p, filter.limit ?? 100_000]);
   }
-  /** How many rows a run's record has; `excludeKindPrefix` leaves out kinds that start with it (the conversation about the run). */
+  /** `excludeKindPrefix` leaves out kinds starting with it (the conversation about the run). */
   messageCount(runId: number, opts: { excludeKindPrefix?: string } = {}): number {
     if (opts.excludeKindPrefix) return (this.db.query("SELECT COUNT(*) AS n FROM run__messages WHERE run_id = ? AND kind NOT LIKE ? ESCAPE '\\'").get(runId, opts.excludeKindPrefix.replace(/[\\%_]/g, (c) => "\\" + c) + "%") as any).n;
     return (this.db.query("SELECT COUNT(*) AS n FROM run__messages WHERE run_id = ?").get(runId) as any).n;
   }
 
-  /**
-   * What each node was given and answered, for the run page: only the message kinds it shows, and only
-   * the columns it needs. Reading the whole record here made every page load — and every event, since the
-   * page refetches on each one — as expensive as the run's entire transcript, which is megabytes for a
-   * run with big tool results (task 15.23).
-   */
+  /** Only the kinds and columns the run page shows: it refetches on every event, and full records are megabytes (15.23). */
   runInputs(runId: number): MessageRow[] {
     return this.all(
       "SELECT id, node_run_id, kind, content FROM run__messages WHERE run_id = ? AND node_run_id IS NOT NULL AND kind IN ('prompt', 'stdin', 'gate_question', 'gate_answer') ORDER BY id",
@@ -484,12 +449,7 @@ export class Store {
   }
 
   // ── the assistant's conversations (tasks 9.64, 15.67) ────────────────────
-  /**
-   * Past conversations, newest first, without their messages: enough for a list a person can pick from.
-   *
-   * `title` is the first thing asked in the thread, set once and never rewritten, so the list reads as what each
-   * conversation was about rather than as a timestamp.
-   */
+  /** Newest first, without messages. `title` is the first question asked, never rewritten. */
   assistantThreads(): AssistantThreadRow[] {
     return this.all<AssistantThreadRow>(
       `SELECT t.id, t.title, t.created_at, t.updated_at, t.current,
@@ -503,43 +463,32 @@ export class Store {
       ?? this.db.query("SELECT id FROM assistant__threads ORDER BY updated_at DESC, id DESC LIMIT 1").get() as any;
     return row?.id ?? this.createAssistantThread();
   }
-  /**
-   * One thread's memory and the id it was compacted through, for the prompt and for `canResume` (task 15.98).
-   *
-   * Read on every question, so it is one row and three columns rather than a join over the messages.
-   */
+  /** One row, read on every question (15.98). */
   assistantThreadMemory(thread: number): { memory: string | null; compactedThrough: number | null; compactedAt: string | null } {
     const r = this.one("SELECT memory, compacted_through, compacted_at FROM assistant__threads WHERE id = ?", [thread]) as any;
     return { memory: r?.memory ?? null, compactedThrough: r?.compacted_through ?? null, compactedAt: r?.compacted_at ?? null };
   }
-  /** Write a compaction: the memory, and the last message it covers (which retires the session it came from). */
+  /** Covering a message retires the session it came from. */
   setAssistantThreadMemory(thread: number, memory: string, throughMessageId: number) {
     this.db.run("UPDATE assistant__threads SET memory = ?, compacted_through = ?, compacted_at = ?, updated_at = ? WHERE id = ?", [memory, throughMessageId, now(), now(), thread]);
   }
-  /**
-   * What the CLI's session was carrying at the last answer: the `input_tokens` it reported. This is the honest measure of
-   * a resumed conversation's size — chief cannot count the CLI's own context, and a model's window is not something chief
-   * should guess at.
-   */
+  /** The last answer's reported input tokens: the measure of a resumed session's size (chief cannot count the CLI's context). */
   assistantThreadSessionTokens(thread: number): number {
-    // `one()` goes through `parseRow`, which renames `meta_json` to `meta` — reading `meta_json` here returned undefined,
-    // and a `try` around the parse turned that into a silent 0, so compaction never fired (found by logging the decision,
-    // not by reading the SQL).
+    // `one()` renames `meta_json` to `meta`.
     const r = this.one("SELECT meta_json FROM assistant__messages WHERE thread_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1", [thread]) as { meta?: any } | null;
     const u = r?.meta?.usage;
     return Number(u?.input_tokens ?? 0) + Number(u?.cache_read_tokens ?? 0) + Number(u?.cache_write_tokens ?? 0);
   }
   createAssistantThread(title = ""): number {
     const ts = now();
-    // Only one thread is current: a new conversation is where the next question goes.
+    // Only one thread is current.
     this.db.run("UPDATE assistant__threads SET current = 0");
     return this.insert("INSERT INTO assistant__threads (title, created_at, updated_at, current) VALUES (?, ?, ?, 1)", [title.slice(0, 120), ts, ts]);
   }
   /** Made current, and bumped so the list shows it first. */
   useAssistantThread(id: number): boolean {
     if (!this.db.query("SELECT 1 FROM assistant__threads WHERE id = ?").get(id)) return false;
-    // `transaction(fn)` **returns** the runner (see the wrapper above), so this calls it: without the `()` the block
-    // is built and never run, which silently did nothing (found 2026-11-22 by testing the endpoint, not the SQL).
+    // `transaction(fn)` returns the runner; the trailing `()` runs it.
     this.db.transaction(() => {
       this.db.run("UPDATE assistant__threads SET current = 0");
       this.db.run("UPDATE assistant__threads SET current = 1, updated_at = ? WHERE id = ?", [now(), id]);
@@ -560,14 +509,11 @@ export class Store {
     const thread = v.thread ?? this.currentAssistantThread();
     const ts = now();
     const id = this.insert("INSERT INTO assistant__messages (ts, role, content, meta_json, thread_id) VALUES (?, ?, ?, ?, ?)", [ts, v.role, content, j(meta), thread]);
-    // A question names the conversation, if nothing has yet: the first thing asked is what it was about.
+    // The first question names the thread.
     if (v.role === "user") this.db.run("UPDATE assistant__threads SET title = CASE WHEN title = '' THEN ? ELSE title END, updated_at = ? WHERE id = ?", [content.replace(/\s+/g, " ").slice(0, 120), ts, thread]);
     return id;
   }
-  /**
-   * Delete one conversation, or every one. **New chat creates a thread rather than deleting**, so a conversation is
-   * only thrown away when it is asked for — the point of keeping history (reported 2026-11-22).
-   */
+  /** New chat creates a thread rather than deleting; history is only deleted when asked. */
   clearAssistant(): number { return this.db.run("DELETE FROM assistant__messages").changes; }
   deleteAssistantThread(id: number): number {
     let gone = 0;
@@ -575,11 +521,11 @@ export class Store {
       this.db.run("DELETE FROM assistant__messages WHERE thread_id = ?", [id]);
       gone = this.db.run("DELETE FROM assistant__threads WHERE id = ?", [id]).changes;
     })();
-    // Deleting the current one leaves no current: the next question makes a fresh conversation.
+    // Deleting the current one leaves none current, so a fresh one is made.
     if (!this.db.query("SELECT 1 FROM assistant__threads WHERE current = 1").get()) this.createAssistantThread();
     return gone;
   }
-  /** The id of the newest run event of any run: a cheap way to know whether anything has happened since. */
+  /** A cheap way to know whether anything has happened since. */
   lastEventId(): number { return (this.db.query("SELECT COALESCE(MAX(id), 0) AS n FROM run__events").get() as any).n; }
 
   // ── drafts (text typed in the web UI that is not saved or sent yet) ──────
@@ -606,20 +552,19 @@ export class Store {
 
   // ── mcp servers ─────────────────────────────────────────────────────────
   // Per folder: an agent CLI has different servers in different folders (local scope, .mcp.json).
-  /** The servers an adapter reported for a folder; with no folder, every remembered row (for counts and listings). */
+  /** With no folder, every remembered row (for counts and listings). */
   mcpServers(adapter?: string, folder?: string): McpServerRow[] {
     if (adapter && folder != null) return this.all("SELECT * FROM agent__mcp_servers WHERE adapter = ? AND folder = ? ORDER BY name", [adapter, folder]);
     if (folder != null) return this.all("SELECT * FROM agent__mcp_servers WHERE folder = ? ORDER BY adapter, name", [folder]);
     return adapter ? this.all("SELECT * FROM agent__mcp_servers WHERE adapter = ? ORDER BY folder, name", [adapter]) : this.all("SELECT * FROM agent__mcp_servers ORDER BY adapter, folder, name");
   }
-  /** Replace what is remembered about one adapter's servers in one folder with what its CLI reports now. */
   replaceMcpServers(adapter: string, folder: string, servers: { name: string; config: any }[]) {
     this.db.transaction(() => {
       this.db.run("DELETE FROM agent__mcp_servers WHERE adapter = ? AND folder = ?", [adapter, folder]);
       for (const s of servers) {
         this.db.run("INSERT INTO agent__mcp_servers (adapter, folder, name, source, config_json, updated_at) VALUES (?, ?, ?, 'discovered', ?, ?)", [adapter, folder, s.name, j(s.config), now()]);
       }
-      // "No servers" is asked again next time instead of being trusted for minutes.
+      // An empty result is stored as read_at 0, so it is asked again next time.
       this.db.run("INSERT INTO agent__mcp_reads (adapter, folder, read_at) VALUES (?, ?, ?) ON CONFLICT(adapter, folder) DO UPDATE SET read_at = excluded.read_at", [adapter, folder, servers.length ? Date.now() : 0]);
     })();
   }
@@ -633,33 +578,28 @@ export class Store {
     const id = this.insert("INSERT INTO workflow__schedules (workflow_id, cron, inputs_json, created_at) VALUES (?, ?, ?, ?)", [workflowId, cron, j(inputs), now()]);
     return this.one("SELECT * FROM workflow__schedules WHERE id = ?", [id])!;
   }
-  /**
-   * The schedules that may fire: **not** the ones whose workflow is archived, because an archived workflow is out of
-   * service and must not start a run at 9am. The Schedules page uses `listSchedules`, so they are still visible there,
-   * with `workflow_archived` saying why one of them is quiet.
-   */
+  /** Skips archived workflows; `listSchedules` still shows them, with `workflow_archived`. */
   schedules(): (ScheduleRow & { workflow_name: string })[] {
     return this.all("SELECT s.*, w.name AS workflow_name FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id WHERE w.archived_at IS NULL ORDER BY s.id");
   }
-  /** One page of them, for the Schedules page (every list page is paged; see AGENTS.md). */  listSchedules(limit: number, offset: number): (ScheduleRow & { workflow_name: string; workflow_archived: number })[] {
+  listSchedules(limit: number, offset: number): (ScheduleRow & { workflow_name: string; workflow_archived: number })[] {
     return this.all("SELECT s.*, w.name AS workflow_name, (w.archived_at IS NOT NULL) AS workflow_archived FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id ORDER BY s.id LIMIT ? OFFSET ?", [limit, offset]);
   }
   countSchedules(): number { return (this.one("SELECT COUNT(*) AS n FROM workflow__schedules") as { n: number }).n; }
   removeSchedule(id: number): boolean { return this.db.run("DELETE FROM workflow__schedules WHERE id = ?", [id]).changes > 0; }  setScheduleEnabled(id: number, enabled: boolean) { this.db.run("UPDATE workflow__schedules SET enabled = ? WHERE id = ?", [enabled ? 1 : 0, id]); }
-  /** Change what a schedule runs on: its expression, its inputs, whether it fires. Only the given fields. */
+  /** Only the given fields change. */
   updateSchedule(id: number, patch: { cron?: string; inputs?: any; enabled?: boolean }) {
     if (patch.cron !== undefined) this.db.run("UPDATE workflow__schedules SET cron = ? WHERE id = ?", [patch.cron, id]);
     if (patch.inputs !== undefined) this.db.run("UPDATE workflow__schedules SET inputs_json = ? WHERE id = ?", [j(patch.inputs), id]);
     if (patch.enabled !== undefined) this.db.run("UPDATE workflow__schedules SET enabled = ? WHERE id = ?", [patch.enabled ? 1 : 0, id]);
   }
-  /** One schedule joined with its workflow's name, or undefined. */
   schedule(id: number): (ScheduleRow & { workflow_name: string; workflow_archived: number }) | undefined {
     return this.one("SELECT s.*, w.name AS workflow_name FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id WHERE s.id = ?", [id]) ?? undefined;
   }
   touchSchedule(id: number, at: string) { this.db.run("UPDATE workflow__schedules SET last_run_at = ? WHERE id = ?", [at, id]); }
 
-  // ── input data sets: input values prepared over days, used when a run is started (15.122) ───────
-  /** An input data set of this workflow with that name, or undefined: names are unique within a workflow. */
+  // ── input data sets (15.122) ────────────────────────────────────────────
+  /** Names are unique within a workflow. */
   inputSetNamed(workflowId: number, name: string): InputSetRow | undefined {
     return this.one("SELECT * FROM input_set__sets WHERE workflow_id = ? AND name = ?", [workflowId, name]) ?? undefined;
   }
@@ -669,14 +609,10 @@ export class Store {
     return this.getInputSet(id)!;
   }
   getInputSet(id: number): InputSetRow | null { return this.one("SELECT * FROM input_set__sets WHERE id = ?", [id]); }
-  /** One input data set with its workflow's name, or undefined. */
   inputSetWithWorkflow(id: number): (InputSetRow & { workflow_name: string; workflow_archived: number }) | undefined {
     return this.one("SELECT s.*, w.name AS workflow_name, (w.archived_at IS NOT NULL) AS workflow_archived FROM input_set__sets s JOIN workflow__definitions w ON w.id = s.workflow_id WHERE s.id = ?", [id]) ?? undefined;
   }
-  /**
-   * A page of them, the one prepared most recently first: an input data set is worked on over days, so that is the one
-   * someone came back for. Optionally only those of one workflow.
-   */
+  /** Most recently prepared first: that is the one someone came back for. */
   listInputSets(limit: number, offset: number, workflowId?: number): (InputSetRow & { workflow_name: string; workflow_archived: number })[] {
     const cols = "s.*, w.name AS workflow_name, (w.archived_at IS NOT NULL) AS workflow_archived";
     return workflowId == null
@@ -688,7 +624,7 @@ export class Store {
       ? this.one("SELECT COUNT(*) AS n FROM input_set__sets") as { n: number }
       : this.one("SELECT COUNT(*) AS n FROM input_set__sets WHERE workflow_id = ?", [workflowId]) as { n: number }).n;
   }
-  /** Change a name or its values. Only the given ones, and the time it was last prepared always moves. */
+  /** Only the given fields; `updated_at` always moves. */
   updateInputSet(id: number, patch: { name?: string; values?: any }) {
     if (patch.name !== undefined) this.db.run("UPDATE input_set__sets SET name = ?, updated_at = ? WHERE id = ?", [patch.name, now(), id]);
     if (patch.values !== undefined) this.db.run("UPDATE input_set__sets SET values_json = ?, updated_at = ? WHERE id = ?", [j(patch.values), now(), id]);

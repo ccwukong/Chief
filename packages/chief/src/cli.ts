@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// First, before anything imports the store: Node 22 warns about `node:sqlite` when it is loaded, and the
-// warning describes a choice this project made on purpose (see the module).
+// Must be the first import: it filters the `node:sqlite` warning before the store loads.
 import "./node-warnings.ts";
 import { writeFileSync } from "node:fs";
 import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "./engine/engine.ts";
@@ -168,8 +167,7 @@ async function main(): Promise<number> {
 
     case "mcp": {
       if (sub === "list" || !sub) {
-        // Always the agent CLIs' current state; `--cached` shows what was read last time. The servers
-        // depend on the folder: this one, or the folder of the workflow given with --workflow.
+        // Servers depend on the folder: cwd, or the --workflow's folder. `--cached` skips re-reading.
         const wf = typeof args.flags.workflow === "string" ? store.getWorkflow(args.flags.workflow) : null;
         if (typeof args.flags.workflow === "string" && !wf) throw new EngineError(`workflow "${args.flags.workflow}" not found`);
         const folder = resolve(wf?.base_dir ?? process.cwd());
@@ -191,7 +189,7 @@ async function main(): Promise<number> {
 
     case "workflow": {
       if (sub === "import") {
-        // A link (a template's file, 15.133) or a path on disk. A link's workflow gets a folder in the workspace, as in the app.
+        // A link (15.133) or a path on disk.
         const source = need(rest[0], "file or link");
         const approve = !!args.flags["approve-sandbox"];
         const ws = () => expandDir(store.getSetting<string | null>("workspace-dir", null) || defaultWorkspace(), process.cwd());
@@ -214,8 +212,7 @@ async function main(): Promise<number> {
         return 0;
       }
       if (sub === "list") {
-        // Archived ones are listed with a marker rather than hidden: this is the surface where a script asks what exists, and
-        // "gone from the list but still owning its name" would be the worst of both (task 15.2).
+        // Archived ones are listed with a marker, not hidden: they still own their name (15.2).
         const rows = store.listWorkflows();
         const state = (w: (typeof rows)[number]) => (w.archived_at ? "archived" : "live");
         emit(rows.map((w) => ({ name: w.name, version: w.version, nodes: w.definition.nodes.length, updated_at: w.updated_at, archived: w.archived_at != null })), () =>
@@ -338,10 +335,7 @@ async function main(): Promise<number> {
         const target = store.getWorkflow(old.workflow_id);
         if (target?.base_dir) { try { mkdirSync(target.base_dir, { recursive: true }); } catch { /* reported by the run if it matters */ } }
         if (target) await ensureMcp(store, target.definition, target.base_dir ?? process.cwd());
-        // `--from <step>`: start at that step and take the steps before it from the run this one continues (15.117). A
-        // script that wants the saving needs it as much as the page does.
-        // `--from` is parsed off argv by `parseArgs`, so it arrives in `flags`: it is never in `rest`, and the first
-        // version that looked for it there silently ran the whole workflow again.
+        // `--from <step>` (15.117) arrives in `flags`, never in `rest`.
         const from = typeof args.flags.from === "string" ? args.flags.from.trim() || null : null;
         const run = rerunRun(store, old.id, from);
         if (!asJson) out(from ? `started run ${run.id} (run ${old.id} again, from step "${from}")` : `started run ${run.id} (run ${old.id} again)`);
@@ -367,7 +361,7 @@ async function main(): Promise<number> {
       }
       if (sub === "show") { printRun(store, num(rest[0], "run id")); return 0; }
       if (sub === "replay") {
-        // Plays back the stored record of a run. Nothing is executed again.
+        // Plays back the stored record; nothing is executed.
         const id = num(rest[0], "run id");
         const run = store.getRun(id);
         if (!run) throw new EngineError(`run ${id} not found`);

@@ -8,15 +8,12 @@ export class Log {
     this.file = file;
     try {
       mkdirSync(dirname(file), { recursive: true });
-      // One generation of history is enough: a log of a local app that is opened every day.
       if (statSync(file).size > MAX_BYTES) renameSync(file, file + ".1");
     } catch { /* no log yet */ }
   }
-  /** One line written by the wrapper. */
   note(text: string) {
     this.raw(`${new Date().toISOString()} [desktop] ${text}\n`);
   }
-  /** Text from the server, kept as it came. */
   raw(text: string) {
     try { appendFileSync(this.file, text); } catch { /* a log that cannot be written must not stop the app */ }
   }

@@ -1,14 +1,7 @@
 /**
- * Build the desktop app, in two steps that can be run apart:
- *
- *   node scripts/build.ts            stage: `dist/desktop/app/` (the Electron main process, one file)
- *                                    and `dist/desktop/server/` (the server bundle `dist/chief.mjs` and
- *                                    its migrations). Enough to run with `electron dist/desktop/app`.
- *   node scripts/build.ts --package  stage, then the macOS app `dist/Chief.app` and `dist/chief.dmg`
- *                                    (unsigned apart from the ad-hoc signature Apple silicon requires).
- *
- * The server is the one the CLI runs (`npm run build` first); it is JavaScript, so the app runs it on
- * the Node inside Electron (`ELECTRON_RUN_AS_NODE=1`), and nothing here is a second implementation.
+ *   node scripts/build.ts            stage `dist/desktop/app/` (main process) and `dist/desktop/server/` (CLI bundle + migrations)
+ *   node scripts/build.ts --package  stage, then `dist/Chief.app` (ad-hoc signed) and `dist/chief.dmg`
+ * Requires `npm run build` first; the app runs the CLI bundle with `ELECTRON_RUN_AS_NODE=1`.
  */
 import { build } from "esbuild";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -37,30 +30,22 @@ await build({
 writeFileSync(join(stage, "app/package.json"), JSON.stringify({ name: "chief", productName: "Chief", version, main: "main.cjs", description: "Chief for macOS", license: "Apache-2.0" }, null, 2) + "\n");
   cpSync(bundle, join(stage, "server/chief.mjs"));
   cpSync(join(dist, "migrations"), join(stage, "server/migrations"), { recursive: true });
-  // The licence files sit beside the bundle in dist/ (the server build writes them there); the app ships
-  // the whole server folder, so they end up in Contents/Resources/server/ inside the .dmg (task 15.18).
+  // Licence files ship in Contents/Resources/server/ (15.18).
   for (const name of ["LICENSE", "THIRD-PARTY-NOTICES.md"]) {
     if (existsSync(join(dist, name))) cpSync(join(dist, name), join(stage, "server", name));
   }
 console.log(`staged ${stage} (app/main.cjs, server/chief.mjs, ${version})`);
 
-/** How `hdiutil info` describes an attached image: the disk, and where it is mounted, if it is. */
 interface Attachment {
-  /** The whole disk, e.g. `/dev/disk5`; empty only when `hdiutil info` did not name one. */
+  /** e.g. `/dev/disk5`; empty when `hdiutil info` names none. */
   device: string;
-  /** The mount point, e.g. `/Volumes/Chief — drag to Applications 1`; empty while it is released. */
+  /** e.g. `/Volumes/Chief — drag to Applications 1`; empty once released. */
   mount: string;
 }
 
 /**
- * The image at `image` as `hdiutil info` sees it, or `null` when it is not attached.
- *
- * The **image path** is the identity, never the volume's name. A name is not unique: attaching a
- * second volume called `Chief — drag to Applications` mounts it as `… 1`, so a substring test on the
- * name answers "attached" about the other disk, and `hdiutil detach` by that name ejects the other
- * volume. Both were reproduced on a machine that had the published `.dmg` mounted while a build ran.
- *
- * The plist is the authority; the text output is the fallback for a `hdiutil` that will not answer one.
+ * `null` when not attached. Matched by image path, never by volume name: a second volume with the same
+ * name mounts as `… 1`, and matching or detaching by name would hit the other disk.
  */
 function attachment(image: string): Attachment | null {
   const info = spawnSync("hdiutil", ["info", "-plist"], { encoding: "utf8", timeout: 60_000 });
@@ -77,7 +62,7 @@ function attachment(image: string): Attachment | null {
         const mounted = entities.find((e) => e["mount-point"]);
         return { device: entities[0]?.["dev-entry"] ?? mounted?.["dev-entry"] ?? "", mount: mounted?.["mount-point"] ?? "" };
       } catch {
-        // Not JSON after all: the text output below carries the same facts.
+        // Fall back to the text output below.
       }
     }
   }
@@ -87,89 +72,61 @@ function attachment(image: string): Attachment | null {
   return { device: /\/dev\/disk\d+/.exec(block)?.[0] ?? "", mount: /\/Volumes\/[^\t\n]+/.exec(block)?.[0].trim() ?? "" };
 }
 
-/** A failure a second attempt may not have: the volume was still being released. */
+/** The volume was still being released; worth a retry. */
 class TransientImageError extends Error {}
 
 /**
- * Make `dist/chief.dmg` with the layout an installer is expected to have: chief on the left, an
- * `Applications` shortcut on the right, and the instruction written on the window. A bare
- * `-srcfolder dist/Chief.app` puts exactly one item on the volume, so there is nowhere to drop the app
- * and the README has to explain the drag in words.
- *
- * The hint is given three times, because each layer reaches a machine the others do not:
- *
- *  - the **volume name** says it. Finder shows it in the window's title bar, and it is there even when
- *    Finder never runs the layout script (CI, a headless session, an automation permission refused).
- *  - the **background picture** says it in words, beside the arrow that points at the shortcut. It is a
- *    committed PNG (`assets/dmg-background.png`, rendered once from an SVG/HTML mock — drawing text with
- *    `sips` is not possible and a headless browser is not a build dependency), so the build only copies it.
- *  - the **Finder layout** puts the two icons where the picture expects them. That step is the only one
- *    that needs a display session, and it is allowed to fail.
+ * `dist/chief.dmg`: Chief.app beside an `Applications` symlink, with the drag hint in the volume name and
+ * the committed background picture. The Finder layout step needs a display session and may fail (CI).
  */
 function makeDmg(): void {
   const app = join(dist, "Chief.app");
   const dmg = join(dist, "chief.dmg");
-  // Where the two icons go, in the window's own coordinates. The background picture is drawn for
-  // exactly this: its text sits above `Chief.app`, its arrow points between the icons at `Applications`.
+  // Window coordinates; assets/dmg-background.png is drawn for exactly these positions.
   const VOLUME = "Chief — drag to Applications";
   const WINDOW = { left: 200, top: 120, right: 800, bottom: 520 };
   const ICON_SIZE = 128;
   const CHIEF_AT = { x: 170, y: 190 };
   const APPLICATIONS_AT = { x: 460, y: 190 };
-  // What goes on the volume, not the volume itself. `Applications` is a symlink to the real folder,
-  // never a copy of it: dragging `Chief.app` onto it hands the app to `/Applications`, where a copied
-  // folder would leave a second, empty one behind.
   const layout = join(stage, "dmg");
   rmSync(layout, { recursive: true, force: true });
   mkdirSync(join(layout, ".background"), { recursive: true });
   symlinkSync("/Applications", join(layout, "Applications"));
-  // The picture Finder shows behind the icons. `.background` is a dot-folder, so the volume looks like
-  // two items; Finder keeps the reference in the `.DS_Store` and needs the file to stay in the image.
+  // Finder's `.DS_Store` references the picture, so it must stay inside the image.
   const backgroundName = "dmg-background.png";
   const background = join(pkg, "assets", backgroundName);
-  // It is committed, not drawn here, so a build from a bad checkout must say which file is missing.
   if (!existsSync(background)) throw new Error(`${background} is missing: the installer's background picture is a committed asset (docs/desktop.md).`);
   cpSync(background, join(layout, ".background", backgroundName));
-  // `verbatimSymlinks` keeps the framework links inside the bundle exactly as they were signed; a
-  // rewritten link invalidates the signature, and macOS then refuses to start the copy.
+  // `verbatimSymlinks`: a rewritten framework link invalidates the signature.
   cpSync(app, join(layout, "Chief.app"), { recursive: true, verbatimSymlinks: true });
   console.log(`staged the install folder ${layout} (Chief.app, Applications → /Applications, .background/${backgroundName})`);
 
-  // A synchronous pause (no shell, no timer).
   const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   const output = (r: SpawnSyncReturns<string>) => `${r.stderr ?? ""}${r.stdout ?? ""}`.trim();
-  // The answers `hdiutil` gives while a volume, or the image behind it, is still being released.
   const transient = (r: SpawnSyncReturns<string>) => /Resource\s+(temporarily\s+unavailable|busy)|couldn.t unmount .*- Resource busy/i.test(output(r));
   const step = (what: string, r: SpawnSyncReturns<string>): void => {
     if (r.status === 0) return;
     const detail = output(r) || r.error?.message || "";
     const message = `${what} failed${detail ? `: ${detail}` : ""}`;
-    // A busy image is worth another attempt; a bad path or a full disk is not.
     throw transient(r) ? new TransientImageError(message) : new Error(message);
   };
 
-  // Patience is free: a DMG build may take minutes, and a loaded runner can take tens of seconds to
-  // release a 128 MB volume. The ten seconds the old loop allowed is what failed the E10.5-1 case on
-  // CI (run 44762380794) with a detach that had nothing left to wait for but was not there yet.
+  // Generous: a loaded CI runner can take tens of seconds to release the volume.
   const ATTACH_WAIT_MS = 20_000;
   const DETACH_GENTLE_MS = 12_000;
   const DETACH_TOTAL_MS = 45_000;
   const CONVERT_RELEASE_MS = 45_000;
   const IMAGE_BUDGET_MS = 240_000;
 
-  /**
-   * Why the volume would not go away, with the evidence: `hdiutil`'s own stderr (asked again without
-   * `-quiet`, which is why CI's message had none) and whatever `lsof` finds holding it.
-   */
+  /** Error with evidence: hdiutil's own message and what `lsof` finds holding the volume. */
   const whyStillAttached = (image: string, at: Attachment, said: string, elapsed: number): TransientImageError => {
     const where = at.device || at.mount;
     const probe = where ? spawnSync("hdiutil", ["detach", where], { encoding: "utf8", timeout: 120_000 }) : null;
     const holders = at.mount
       ? (spawnSync("lsof", ["+c", "0", "+D", at.mount], { encoding: "utf8", timeout: 120_000 }).stdout ?? "").trim()
       : "";
-    // Both matter: the loop's last answer may be a deprecation warning (macOS 27 prints one on success
-    // too), and the probe's answer is the real reason this time. Neither is allowed to hide the other.
+    // Keep both: the loop's last output may be just a deprecation warning.
     const spoken = [...new Set([said, probe ? output(probe) : ""].map((s) => s.trim()).filter(Boolean))].join("\n");
     return new TransientImageError([
       `hdiutil detach failed after ${secs(elapsed)}: ${where || image}${at.mount ? ` (${at.mount})` : ""} is still attached to ${image}`,
@@ -179,12 +136,8 @@ function makeDmg(): void {
   };
 
   /**
-   * Detach the image and do not return until `hdiutil info` no longer lists it: the mount point going
-   * away is not the same as the image being released, and `hdiutil convert` answers "Resource
-   * temporarily unavailable" while it is (the 0.2.1 build failed exactly there). The first detaches are
-   * gentle, because a volume Finder is still writing deserves them; forced ones start after
-   * DETACH_GENTLE_MS. It is detached by **device**, taken from `hdiutil info`, so a name another mounted
-   * volume also carries can neither be mistaken for ours nor be ejected in ours.
+   * Returns only once `hdiutil info` no longer lists the image (unmounted is not released; `convert` fails
+   * until it is). Detaches by device; `-force` only after DETACH_GENTLE_MS.
    */
   const detach = (image: string): void => {
     const started = Date.now();
@@ -200,7 +153,7 @@ function makeDmg(): void {
       const elapsed = Date.now() - started;
       if (elapsed >= DETACH_TOTAL_MS) {
         const why = whyStillAttached(image, at, said, elapsed);
-        // The probe inside the message is itself a real, unforced attempt: it may have been the one that worked.
+        // The probe in whyStillAttached is itself a detach attempt and may have succeeded.
         if (!attachment(image)) {
           console.log(`hdiutil detach: released after ${secs(Date.now() - started)}`);
           return;
@@ -215,7 +168,6 @@ function makeDmg(): void {
     }
   };
 
-  /** One attempt: a fresh scratch image, through create → attach → layout → detach → convert. */
   const buildImage = (attempt: number): void => {
     const scratch = mkdtempSync(join(tmpdir(), "chief-dmg-"));
     const rw = join(scratch, "chief-rw.dmg");
@@ -227,9 +179,7 @@ function makeDmg(): void {
 
       const attachStart = Date.now();
       step(`hdiutil attach (attempt ${attempt})`, spawnSync("hdiutil", ["attach", "-readwrite", "-noverify", "-noautoopen", rw], { encoding: "utf8", timeout: 120_000 }));
-      // The attach status is not the mount: wait until `hdiutil info` knows the image and where it is.
-      // The mount point is `/Volumes/<the volume's name>`, or `… 1` when that name is taken, which is
-      // also the name Finder needs; it comes from `hdiutil info` rather than a guess at the output.
+      // Attach success is not the mount; the mount point (maybe `… 1`) comes from `hdiutil info`.
       let at: Attachment | null = null;
       for (let waited = 0; waited < ATTACH_WAIT_MS; waited += 250) {
         at = attachment(rw);
@@ -241,10 +191,7 @@ function makeDmg(): void {
       console.log(`hdiutil attach: ${secs(Date.now() - attachStart)} → ${mount} (${at.device || "no device named"})`);
       const disk = basename(mount);
       try {
-        // Finder writes the `.DS_Store` that makes the positions and the picture stick. A build machine has
-        // no Finder (and nobody to grant the automation permission), so a failure here is a warning and the
-        // build goes on: the volume still holds the app, the shortcut and the `Applications` in its own
-        // name, which is the hint a person reads when the window cannot be arranged.
+        // Needs Finder and the automation permission; failure is only a warning.
         const script = [
           'tell application "Finder"',
           `  tell disk "${disk}"`,
@@ -256,7 +203,6 @@ function makeDmg(): void {
           "    set theViewOptions to the icon view options of container window",
           "    set arrangement of theViewOptions to not arranged",
           `    set icon size of theViewOptions to ${ICON_SIZE}`,
-          // The picture is inside the volume, so the path Finder records in the `.DS_Store` travels with it.
           `    set background picture of theViewOptions to file ".background:${backgroundName}"`,
           `    set position of item "Chief.app" of container window to {${CHIEF_AT.x}, ${CHIEF_AT.y}}`,
           `    set position of item "Applications" of container window to {${APPLICATIONS_AT.x}, ${APPLICATIONS_AT.y}}`,
@@ -271,15 +217,12 @@ function makeDmg(): void {
           const detail = (look.error?.message ?? String(look.stderr || look.stdout || "")).trim();
           console.warn(`warning: Finder did not lay out the installer window${detail ? `: ${detail}` : ""}. The volume still says "${VOLUME}" and holds Chief.app and the Applications shortcut.`);
         }
-        // Finder's writes are still reaching the image when the script returns.
         spawnSync("sync", [], { timeout: 30_000 });
       } finally {
         detach(rw);
       }
 
-      // `hdiutil convert` answers "Resource temporarily unavailable" while the image it is reading is still
-      // being released. Only that answer is retried — long enough for a loaded runner to finish releasing —
-      // and anything else (a bad path, no space) is a real error and is reported at once.
+      // Only "Resource temporarily unavailable" (image still being released) is retried.
       const convertStart = Date.now();
       let conv = spawnSync("hdiutil", ["convert", rw, "-format", "UDZO", "-ov", "-o", dmg], { encoding: "utf8", timeout: 600_000 });
       while (conv.status !== 0 && transient(conv) && Date.now() - convertStart < CONVERT_RELEASE_MS) {
@@ -295,17 +238,14 @@ function makeDmg(): void {
       console.log(`hdiutil convert: ${secs(Date.now() - convertStart)} → ${dmg}`);
       console.log(`made ${dmg} in ${secs(Date.now() - started)} (attempt ${attempt})`);
     } finally {
-      // Best effort, and it must not hide the error that got here: this runs after a failure too. It
-      // never detaches `""` — a mount point that was never resolved is not a path (an empty string is a
-      // substring of everything, which is how the old loop could spin on a volume it could not name).
+      // Best effort; must not mask the original error.
       const left = attachment(rw);
       const target = left ? left.device || left.mount : "";
       if (target) spawnSync("hdiutil", ["detach", target, "-force"], { encoding: "utf8", timeout: 120_000 });
       if (!target) {
         rmSync(scratch, { recursive: true, force: true });
       } else if (attachment(rw)) {
-        // Unlinking the file behind a still-mounted volume would leave macOS with a disk whose image is
-        // gone. Leave both, and say where, so a person can see what happened instead of chasing a phantom.
+        // Never delete the image behind a still-mounted volume.
         console.warn(`warning: ${rw} is still attached as ${target} (attempt ${attempt}); its scratch folder ${scratch} is left in place rather than deleting the image behind a mounted volume`);
       } else {
         rmSync(scratch, { recursive: true, force: true });
@@ -313,8 +253,7 @@ function makeDmg(): void {
     }
   };
 
-  // One attempt, then one retry — only when the volume refused to go, and with a fresh scratch folder
-  // and a fresh image. A genuinely broken build (no space, a bad path) fails at once, with its message.
+  // Retries only TransientImageError, with a fresh scratch image, within IMAGE_BUDGET_MS.
   const deadline = Date.now() + IMAGE_BUDGET_MS;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -343,13 +282,10 @@ if (process.argv.includes("--package")) {
     ...(existsSync(icon) ? { icon } : {}), extraResource: [join(stage, "server")],
     prune: false, asar: false, quiet: true,
   });
-  // A rename, not a copy: the frameworks inside are symlinks, which a recursive copy would break.
+  // Rename, not copy: the frameworks contain symlinks.
   renameSync(join(appPath, "Chief.app"), join(dist, "Chief.app"));
   rmSync(out, { recursive: true, force: true });
-  // No Developer ID, no notarization, no hardened runtime (dev plan §3 "Distribution"). Changing the
-  // bundle's Info.plist and adding the server invalidates the signature Electron ships with, and an
-  // app on Apple silicon does not start without one, so the whole bundle is signed ad hoc: identity
-  // "-", which is no identity at all. Nothing nested needs separate signing: the server is JavaScript.
+  // Ad-hoc signature (dev plan §3 "Distribution"): Apple silicon will not start an unsigned app.
   const sign = spawnSync("codesign", ["--force", "--deep", "--sign", "-", join(dist, "Chief.app")], { encoding: "utf8" });
   if (sign.status !== 0) { console.error(sign.stderr || sign.stdout); process.exit(1); }
   try {

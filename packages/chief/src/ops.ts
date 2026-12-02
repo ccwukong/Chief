@@ -29,7 +29,7 @@ export function pendingApprovals(store: Store, wf: WorkflowRow): PendingApproval
   }));
 }
 
-/** Approve the current scripts of every node that widens the sandbox. Approval is tied to the script's hash. */
+/** Approval is tied to the script's hash. */
 export function approveWorkflow(store: Store, name: string): PendingApproval[] {
   const wf = store.getWorkflow(name);
   if (!wf) throw new EngineError(`workflow "${name}" not found`);
@@ -42,12 +42,12 @@ export function approveWorkflow(store: Store, name: string): PendingApproval[] {
 
 export interface SaveResult { workflow: WorkflowRow; warnings: string[]; approvals: PendingApproval[] }
 
-/** Validate and store a definition. Throws an EngineError listing every problem when it is invalid. */
+/** Throws an EngineError listing every problem when invalid. */
 export function saveDefinition(store: Store, raw: unknown, baseDir: string | null, opts: { approve?: boolean; autosave?: boolean; renameFrom?: string } = {}): SaveResult {
   const v = validateWorkflow(raw);
   if (!v.ok) throw new EngineError(`invalid workflow:\n- ${v.errors.join("\n- ")}`);
   const name = v.workflow!.name;
-  // The designer renames by typing: the workflow keeps its identity (runs, schedules, approvals).
+  // A rename keeps the workflow's identity (runs, schedules, approvals).
   if (opts.renameFrom && opts.renameFrom !== name) {
     const from = store.getWorkflow(opts.renameFrom);
     if (from) {
@@ -62,14 +62,8 @@ export function saveDefinition(store: Store, raw: unknown, baseDir: string | nul
 }
 
 /**
- * Copy a workflow under a new name, as a workflow of its own at version 1: the same steps, layout,
- * arrows, inputs, budget and agent. Nothing that belongs to the original's history comes along:
- * not its runs, not its schedules, and not its script approvals (a script that widens the sandbox
- * is approved again for the copy).
- *
- * The folder: a workflow in its default folder (`<workspace>/<name>`) gives the copy its own
- * default folder; a workflow with a folder the author chose keeps that folder, where its scripts
- * and its folder-local MCP servers are.
+ * Copies as a new workflow at version 1, without runs, schedules or script approvals. A workflow in its default folder
+ * gives the copy its own default folder; one with a chosen folder keeps it (its scripts and local MCP servers are there).
  */
 export function cloneWorkflow(store: Store, source: string, opts: { name?: string; workspace: string }): SaveResult & { from: string } {
   const src = store.getWorkflow(source);
@@ -89,24 +83,19 @@ export function cloneWorkflow(store: Store, source: string, opts: { name?: strin
   return { ...r, from: src.name };
 }
 
-/** Where the predefined workflow templates live (15.133): linked from the designer's Import and from the README. */
+/** The predefined workflow templates (15.133). */
 export const TEMPLATES_REPO = "https://github.com/ccwukong/chief-workflow-templates";
 const MAX_WORKFLOW_BYTES = 1024 * 1024;
 
-/** True when `source` is a web link rather than a path on disk. */
 export const isUrl = (source: string) => /^https?:\/\//i.test(source.trim());
 
 /**
- * The text of a workflow file behind a link (15.133). A GitHub page link (`github.com/<o>/<r>/blob/<ref>/<path>`) is
- * turned into its raw file, because that is the link a person copies from the browser. Only `https` (or `http` on this
- * machine); at most 1 MB;
- * 15 seconds. The text is returned, not saved: what to do with it is the caller's (the designer puts it on the canvas
- * for review, the CLI saves it as an import from a file would).
+ * A workflow file behind a link (15.133); a GitHub blob link is turned into its raw file. https only (http on loopback),
+ * at most 1 MB, 15 s. Returns the text without saving it.
  */
 export async function fetchWorkflowText(source: string): Promise<{ text: string; url: string }> {
   let url: URL;
   try { url = new URL(source.trim()); } catch { throw new EngineError(`not a link: ${source}`); }
-  // Plain http only from this machine (a file served locally); anything that crosses a network is https.
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw new EngineError("only https links can be imported");
   const blob = url.hostname === "github.com" ? url.pathname.match(/^\/([^/]+)\/([^/]+)\/blob\/(.+)$/) : null;
@@ -123,11 +112,7 @@ export async function fetchWorkflowText(source: string): Promise<{ text: string;
   return { text, url: url.href };
 }
 
-/**
- * A template's folder in the templates repository, `<Category>/<name>`, from what a person typed (15.135): the folder
- * itself, or any link into it that they copied — the folder page (`…/tree/main/Education/study-plan`), the file page
- * (`…/blob/main/…/study-plan.yaml`) or the raw file. Anything else is refused with the form it should have.
- */
+/** `<Category>/<name>` from the folder or any GitHub link into it: tree, blob or raw (15.135). */
 export function templateFolder(input: string): string {
   let s = input.trim().replace(/[?#].*$/, "");
   const link = s.match(/^https?:\/\/(?:github\.com\/ccwukong\/chief-workflow-templates\/(?:tree|blob)\/[^/]+|raw\.githubusercontent\.com\/ccwukong\/chief-workflow-templates\/[^/]+)\/(.*)$/i);
@@ -137,10 +122,7 @@ export function templateFolder(input: string): string {
   return s;
 }
 
-/**
- * The workflow file of a template, by its folder. The files are read from the repository's `main` branch;
- * `CHIEF_TEMPLATES_RAW` points somewhere else (a local copy, the e2e cases' file server).
- */
+/** Read from the repo's `main` branch; `CHIEF_TEMPLATES_RAW` points elsewhere (a local copy, the e2e file server). */
 export async function fetchTemplate(input: string): Promise<{ text: string; url: string; folder: string }> {
   const folder = templateFolder(input);
   const base = (process.env.CHIEF_TEMPLATES_RAW || "https://raw.githubusercontent.com/ccwukong/chief-workflow-templates/main").replace(/\/+$/, "");
@@ -155,15 +137,8 @@ export interface TemplateEntry { category: string; name: string; folder: string;
 let templateList: { at: number; base: string; list: TemplateEntry[] } | null = null;
 
 /**
- * Every template in the templates repository, by category, for the Import dialog to list (17.14).
- *
- * Read from **one file**, `index.json` at the repository's root (asked 2026-12-01: *"in order to avoid scanning the
- * repo's directories everytime, can we have a single index file to index all the published workflows by categories"*).
- * The repository generates it from its folders and its validator refuses a pull request where the two differ, so it
- * is the list. It comes through the same raw address a template's file does: no GitHub API, no rate limit, no token.
- * Kept for five minutes, so opening the dialog twice is not two requests.
- *
- * A repository that has no index yet (it was added with this) is read from the table in its README instead.
+ * Templates by category (17.14), from the repo's generated `index.json` via the raw address (no GitHub API, no token),
+ * cached five minutes. A repo without an index is read from its README table instead.
  */
 export async function listTemplates(): Promise<TemplateEntry[]> {
   const base = (process.env.CHIEF_TEMPLATES_RAW || "https://raw.githubusercontent.com/ccwukong/chief-workflow-templates/main").replace(/\/+$/, "");
@@ -194,7 +169,7 @@ export async function listTemplates(): Promise<TemplateEntry[]> {
   return list;
 }
 
-/** Import a workflow from a link, as `importFile` does from disk. Its folder is the workspace's, as for an import in the app. */
+/** Like `importFile`, from a link; the folder is the workspace's. */
 export async function importUrl(store: Store, source: string, baseDirFor: (name: string) => string, opts: { approve?: boolean } = {}): Promise<SaveResult> {
   const { text, url } = await fetchWorkflowText(source);
   let raw: unknown;
@@ -224,7 +199,7 @@ export function validateFull(store: Store, raw: unknown, baseDir: string, workfl
   return { ok: true, errors: [] as string[], warnings: v.warnings, environment: pre.errors, estimates: promptEstimates(v.workflow!), workflow: v.workflow };
 }
 
-/** The folder to start an agent CLI in to ask about a folder: that folder, or the nearest one above it that exists (nothing is created). */
+/** That folder, or the nearest existing one above it (nothing is created). */
 function existingDir(dir: string): string {
   let d = resolve(dir);
   while (!existsSync(d) && dirname(d) !== d) d = dirname(d);
@@ -232,9 +207,8 @@ function existingDir(dir: string): string {
 }
 
 /**
- * Ask the agent CLIs for their MCP servers in each folder and remember the answers per folder.
- * A CLI's servers depend on the folder it runs in (Claude Code's local scope and `.mcp.json`).
- * chief has no MCP configuration of its own; this is a cache of what the CLIs report.
+ * Caches what each CLI reports, per folder: a CLI's servers depend on where it runs (local scope, `.mcp.json`).
+ * chief has no MCP configuration of its own.
  */
 export async function refreshMcp(store: Store, adapters: string[] = availableAdapters(), folders: string[] = [process.cwd()]) {
   const result: Record<string, { count: number; error?: string; folders: Record<string, number> }> = {};
@@ -264,21 +238,18 @@ export async function refreshMcp(store: Store, adapters: string[] = availableAda
   return result;
 }
 
-/**
- * For each adapter a workflow's agent steps (and its ask gates) use, the folders they run in.
- * Those are the folders whose MCP servers matter for the workflow.
- */
+/** Per adapter, the folders a workflow's agent steps and ask gates run in, called workflows included. */
 export function agentFolders(store: Store, wf: Workflow, ownDir: string, seen: Set<string> = new Set()): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const add = (adapter: string, folder: string) => { if (availableAdapters().includes(adapter)) (out.get(adapter) ?? out.set(adapter, new Set()).get(adapter)!).add(folder); };
   const fallback = wf.agent ?? store.getSetting<string>("default-adapter", "claude-code");
-  // A workflow with `repo:` runs in a copy of that repository; its servers are the repository's (17.4).
+  // A `repo:` workflow runs in a copy of that repository (17.4).
   const baseDir = workFolder(wf, ownDir);
   seen.add(wf.name);
   for (const { node } of leafSteps(wf)) {
     if (node.type === "agent" || node.compensate?.prompt) add(node.agent ?? fallback, agentFolder(node, baseDir));
     if (node.type === "gate" && node.kind === "ask") add(node.agent ?? fallback, resolve(baseDir));
-    // The workflows this one runs are checked when their runs start, so their servers have to be known by then (17.2).
+    // Called workflows are checked when their runs start, so their servers must be known by then (17.2).
     if (node.type === "workflow" && !seen.has(node.workflow)) {
       const target = store.getWorkflow(node.workflow);
       if (target) for (const [adapter, folders] of agentFolders(store, target.definition, target.base_dir ?? ownDir, seen)) for (const f of folders) add(adapter, f);
@@ -287,11 +258,7 @@ export function agentFolders(store: Store, wf: Workflow, ownDir: string, seen: S
   return out;
 }
 
-/**
- * Bring the remembered server lists up to date before a workflow is checked, run or resumed, so
- * that "which servers exist and are connected" always comes from the agent CLI's current state in
- * the folders the steps run in. `maxAgeMs` lets interactive checks reuse a list read a moment ago.
- */
+/** Refreshes the server lists before a check, run or resume; `maxAgeMs` lets interactive checks reuse a recent read. */
 export async function ensureMcp(store: Store, wf: Workflow, baseDir: string, maxAgeMs = 0): Promise<void> {
   for (const [adapter, folders] of agentFolders(store, wf, baseDir)) {
     const stale = [...folders].filter((f) => !maxAgeMs || Date.now() - store.mcpReadAt(adapter, f) >= maxAgeMs);
@@ -309,8 +276,7 @@ export function knownFolders(store: Store, defaultFolder: string): string[] {
 }
 
 export async function doctor(store: Store) {
-  // Detection happens here, and it is what fills the paths in Settings (task 15.14): the page asks
-  // `doctor`, so a CLI installed after the last check is found without anyone typing anything.
+  // Detection here is what fills the Settings paths (15.14).
   const providers = await detectProviders(store);
   const adapters = providers.map((p) => ({ name: p.name, found: p.found, path: p.path, version: p.version, ok: p.ok, note: p.note, enabled: p.enabled }));
   const sandbox = sandboxStatus();
@@ -318,7 +284,7 @@ export async function doctor(store: Store) {
   const defaultAdapter = store.getSetting<string>("default-adapter", "claude-code");
   const problems: string[] = [];
   const def = adapters.find((a) => a.name === defaultAdapter);
-  // A provider that was turned off on purpose is not a problem; one that is on but unusable is.
+  // A provider turned off on purpose is not a problem; one that is on but unusable is.
   if (def?.enabled && !def.ok) problems.push(`default adapter ${defaultAdapter}: ${def.note ?? "not usable"}`);
   if (def && !def.enabled) problems.push(`default adapter ${defaultAdapter} is turned off in Settings (Providers)`);
   if (!sandbox.available) problems.push(`script nodes disabled: ${sandbox.reason}`);
@@ -331,10 +297,7 @@ export async function doctor(store: Store) {
   };
 }
 
-/**
- * The models an adapter's CLI offers, for the model dropdown. Asked from the CLI and remembered
- * for ten minutes; `refresh` asks again now.
- */
+/** Asked from the CLI and cached for ten minutes; `refresh` asks again now. */
 export async function listModels(store: Store, adapter: string, refresh = false): Promise<{ adapter: string; models: ModelChoice[]; note?: string; signIn?: boolean }> {
   if (!availableAdapters().includes(adapter)) throw new EngineError(unknownAdapter(adapter));
   const cached = store.getSetting<any>(`models.${adapter}`, null);
@@ -343,30 +306,23 @@ export async function listModels(store: Store, adapter: string, refresh = false)
   const info = await impl.info();
   if (!info.found) return { adapter, models: [], note: "CLI not installed" };
   const r = await impl.listModels();
-  // A CLI that is installed but not signed in is the most common reason a list comes back empty, and its
-  // own message is a wall of flags. Say what to do instead — and do NOT cache it: signing in has to fix
-  // this on the next look, not in ten minutes.
+  // Not cached: signing in must fix this on the next look.
   const signIn = !r.models.length && /authentication required|not (?:logged|signed) in|unauthorized|\b401\b|\blogin\b/i.test(r.note ?? "");
   if (signIn) {
     log(`models: ${adapter} is installed but not signed in`);
     const bin = adapterBin(store, adapter);
     return { adapter, models: [], signIn: true, note: `${cliName(adapter, bin)} is installed but not signed in. Sign in once in a terminal — \`${signInHint(adapter, bin)}\` — then refresh.` };
   }
-  // Failures are not cached either: the next attempt is cheap, and a stale error is worse than none.
+  // Failures are not cached either.
   if (r.models.length || !r.note) store.setSetting(`models.${adapter}`, { at: Date.now(), models: r.models, note: r.note });
   return { adapter, ...r };
 }
 
-/** How each CLI is named in its own documentation, for a message a person reads. */
 const CLI_NAME: Record<string, string> = {
   "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes",
 };
 const cliName = (adapter: string, bin: string) => CLI_NAME[adapter] ?? bin;
 
-/**
- * The command that signs a CLI in, or — where the vendor offers none of its own — the environment
- * variable its documentation says to set. Each has a command of its own.
- */
 function signInHint(adapter: string, bin: string): string {
   if (adapter === "grok-build") return `${bin} login`;
   if (adapter === "claude-code") return "claude /login";
@@ -377,17 +333,12 @@ function signInHint(adapter: string, bin: string): string {
   return `${bin} login`;
 }
 
-/**
- * Check what a schedule would run on, without writing it: the workflow exists, the expression parses,
- * and every input its steps need has a value (from the schedule, the workflow's own defaults, or a run
- * would be refused later with nobody there to read it). Shared by the form, the assistant and `setSchedule`,
- * so every way a schedule is written is checked the same way.
- */
+/** Validates a schedule without writing it; every way a schedule is written goes through this. */
 export function checkSchedule(store: Store, workflowName: string, cron: string, inputs: Record<string, unknown> = {}) {
   const wf = store.getWorkflow(workflowName);
   if (!wf) throw new EngineError(`workflow "${workflowName}" not found`);
   try { parseCron(cron); } catch (e: any) { throw new EngineError(`invalid cron expression: ${e.message}`); }
-  // A schedule whose runs would be refused for a missing input is refused now, while someone is there to read it.
+  // Refused now, while someone is there to read it, rather than when it fires.
   const merged = mergeInputs(wf.definition.inputs, inputs);
   const required = missingRequired(wf.definition, merged);
   if (required.length) throw new EngineError(requiredFieldsMessage(`schedule "${wf.name}"`, required));
@@ -401,15 +352,11 @@ export function addSchedule(store: Store, workflowName: string, cron: string, in
   return store.addSchedule(checked.wf.id, checked.cron, inputs);
 }
 
-// ── input data sets: input values prepared over days, used when a run is started (15.122) ──────
+// ── input data sets (15.122) ──────────────────────────────────────────────
 
 /**
- * Whether an input data set can start, and what is still empty if it cannot. Judged on **the set's own values**.
- * A workflow default does not count: it is the sample stored on the workflow, and counting it made a set with
- * nothing prepared look ready (reported 2026-11-27 — three year-end sets read `0 of 5 fields` and `ready`,
- * because the workflow's `inputs` held another person's text for every field). A run started without a set
- * still uses those defaults; a run started from a set does not, and is refused while anything is unanswered,
- * so the list cannot offer a start the click then refuses.
+ * Judged on the set's own values only: workflow defaults do not count, and a run started from a set is refused while
+ * anything is unanswered.
  */
 export function readiness(wf: { definition: any }, values: Record<string, unknown>) {
   const fields = describeInputs(wf.definition);
@@ -420,26 +367,20 @@ export function readiness(wf: { definition: any }, values: Record<string, unknow
     ready: unanswered.length === 0,
     missingRequired: required.map((f) => ({ path: f.path, label: f.label })),
     missing: unanswered.filter((f) => !requiredPaths.has(f.path)).map((f) => f.path),
-    /** How many of the fields the page asks for are answered **by this set**: what a person has filled in so far. A
-     *  workflow's own default is not counted — it is not something anybody prepared, and a new set starts empty. */
+    /** Fields answered by this set itself; workflow defaults are not counted. */
     fields: fields.length,
     filled: fields.filter((f) => inputAnswered(values, f.path)).length,
   };
 }
 
-/** A name for an input data set: only trimmed — it is a person's words, not an id. */
+/** Only trimmed: it is a person's words, not an id. */
 function inputSetName(name: unknown): string {
   const n = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
   if (n.length > 120) throw new EngineError("an input data set's name is at most 120 characters");
   return n;
 }
 
-/**
- * A name for a set whose own name is empty: the workflow and the day. This is **the server's** job, not the page's,
- * because the name has to be unique within the workflow and only the server can see what is taken — a page that guessed
- * it made two sets with the same name and the second was refused (found 2026-11-25, pressing "New" twice). It is not a
- * placeholder: it is the set's name, and the person can rename it.
- */
+/** The workflow and the day; made here because only the server sees which names are taken. */
 export function defaultInputSetName(store: Store, workflowId: number, workflowName: string): string {
   const day = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   const base = `${workflowName} · ${day}`;
@@ -452,17 +393,13 @@ export function addInputSet(store: Store, workflowName: string, name: unknown, v
   const wf = store.getWorkflow(workflowName);
   if (!wf) throw new EngineError(`workflow "${workflowName}" not found`);
   const clean = inputSetName(name);
-  // No name given: one is made, unique within the workflow. Asking for one first would be a field between a person and
-  // "start this run now", and every set is renameable afterwards.
+  // No name given: one is made, so naming never stands between a person and starting a run.
   if (!clean) return store.addInputSet(wf.id, defaultInputSetName(store, wf.id, wf.name), isObject(values) ? values : {});
   if (store.inputSetNamed(wf.id, clean)) throw new EngineError(`"${clean}" is already an input data set of this workflow; give this one another name`);
   return store.addInputSet(wf.id, clean, isObject(values) ? values : {});
 }
 
-/**
- * Change one. Its values are **not** checked for completeness: that is the point of it, to be half prepared for days.
- * Only the name is checked, because two input data sets of one workflow cannot share one.
- */
+/** Values are not checked for completeness (a set is prepared over days); only the name's uniqueness is. */
 export function setInputSet(store: Store, id: number, patch: { name?: unknown; values?: unknown }) {
   const row = store.inputSetWithWorkflow(id);
   if (!row) throw new EngineError(`input data set ${id} not found`);
@@ -491,10 +428,7 @@ export function inputSetValues(store: Store, id: number, workflowName: string): 
   return { set: row, values: isObject(row.values) ? row.values : {} };
 }
 
-/**
- * Change an existing schedule: its expression, its inputs, or whether it fires. Checked like a new one,
- * so an edit cannot put a workflow somewhere it would be refused. Only the fields given change.
- */
+/** Checked like a new schedule; only the given fields change. */
 export function setSchedule(store: Store, scheduleId: number, patch: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean }) {
   const row = store.schedule(scheduleId);
   if (!row) throw new EngineError(`schedule ${scheduleId} not found`);
@@ -511,19 +445,11 @@ export function setSchedule(store: Store, scheduleId: number, patch: { cron?: st
 const REFINE: Record<string, string> = {
   agent: "The text is the prompt of one step of an automated workflow. An agent carries it out unattended: it cannot ask the author anything while it works, and it is given the results of earlier steps automatically.",
   gate: "The text is an instruction for a checkpoint of an automated workflow. It describes, in plain words, what the person running the workflow should be asked at that point; another agent turns it into a form.",
-  /**
-   * A message typed into chief bot's chat box — a question, or an instruction to answer, build or change a workflow,
-   * or add or change a schedule (asked 2026-11-23: *"my random thoughts or words can be rephrased in a better
-   * agent-friendly prompt"*). The usual rewriting rules do not quite fit: a chat message is read once by an assistant
-   * that acts on it, so what is left implicit is what goes wrong.
-   */
+  /** A message typed into chief bot's chat box: read once by an assistant that acts on it. */
   question: "The text is a message a person typed into Chief's assistant. The assistant reads it on its own and can answer it, build or change a workflow on the canvas, or add or change a schedule — so what the person left implicit has to be written down: which workflow or run, which times, what to do with the answer. Keep it a question if it is a question, and an instruction if it is an instruction.",
 };
 
-/**
- * Ask an agent CLI to rewrite a prompt the author typed, so that it is clear and complete. Nothing
- * is stored: the caller shows the result and the author keeps it or goes back. Not part of any run.
- */
+/** Asks an agent CLI to rewrite a prompt. Nothing is stored; not part of any run. */
 export async function refinePrompt(store: Store, v: { text: string; kind?: string; adapter?: string; model?: string }): Promise<{ text: string; adapter: string; cost_usd: number }> {
   const text = String(v.text ?? "").trim();
   if (!text) throw new EngineError("there is nothing to refine yet: type something first");
@@ -537,8 +463,7 @@ export async function refinePrompt(store: Store, v: { text: string; kind?: strin
     "- Keep every template placeholder exactly as written, for example {{inputs.x}}, {{nodes.id.output.path}} and {{item}}.",
     "- Fix grammar and spelling, remove repetition, put the goal first, and use short paragraphs or a list where that helps.",
     "- Do not add instructions about the format of the reply (a JSON block, side effects): the orchestrator appends those itself.",
-    // A chat message is not a step prompt: the two things that matter are that a question stays a question, and that
-    // nothing is invented — "make it clearer" must not become "also do these four other things".
+    // A chat message must stay a question if it is one, and nothing may be invented.
     ...(v.kind === "question"
       ? [
           "- Say what the person means, not more: do not invent a workflow name, a run, a time, a file or a requirement they did not mention. If something is genuinely missing, leave it open rather than choosing for them.",
@@ -567,18 +492,10 @@ export async function refinePrompt(store: Store, v: { text: string; kind?: strin
 export const STOPPED_RUN = ["failed", "paused", "interrupted", "waiting_gate"];
 
 /**
- * Change an agent step of a run, for this run only, while the run is stopped: its model, its prompt,
- * or both. The step must not have completed (completed steps keep their results); a step that has
- * not started yet can be changed too. The workflow itself is not changed. Each change is written to
- * the run's record (`run_step_changed`, with the old and the new value).
- *
- * On resume a failed step gets a new attempt with what was changed. An interrupted step continues
- * its session with a new model, but a new prompt starts it again: its interrupted attempt is closed
- * as cancelled and a new attempt is opened. A step waiting for the answer to its own question is
- * treated the same way when its prompt changes: the question is withdrawn and the step starts again,
- * and the run is then paused so that Resume runs it (a new model alone is used when it continues
- * after the answer). For a map, the change applies to its inner step: its completed items stay, the
- * others use the new version. `model` null or "" means the CLI's default.
+ * Changes an agent step's model and/or prompt for this run only, while the run is stopped; completed steps are refused.
+ * Each change is recorded as `run_step_changed`. A new prompt restarts an interrupted or gate-waiting attempt (its
+ * question is withdrawn and the run paused for Resume); a new model alone continues the session. For a for-each, the
+ * inner step changes and completed items stay. `model` null or "" means the CLI's default.
  */
 export function changeStep(store: Store, runId: number, nodeId: string, patch: { model?: string | null; prompt?: string }) {
   const run = store.getRun(runId);
@@ -612,14 +529,13 @@ export function changeStep(store: Store, runId: number, nodeId: string, patch: {
   const missing = missingInputs(def, mergeInputs(def.inputs, run.inputs));
   if (missing.length) throw new EngineError(`the step refers to ${missing.length === 1 ? "an input this run does not have" : "inputs this run does not have"}: ${missing.map((m) => `inputs.${m}`).join(", ")}`);
 
-  // A new prompt cannot continue a session that was started with the old one: start those again.
+  // A new prompt cannot continue a session started with the old one.
   let restarted = 0;
   if (restart) {
     const interrupted = node.type === "for-each"
       ? (last ? latestChildren(store, runId, last.id).filter((c) => c.status === "interrupted" || c.status === "waiting_gate") : [])
       : last && (last.status === "interrupted" || last.status === "waiting_gate") ? [last] : [];
     for (const nr of interrupted) {
-      // Its own question is withdrawn: the step is not asking it any more.
       if (nr.status === "waiting_gate") { const g = store.latestGateFor(nr.id); if (g?.status === "waiting") store.cancelGate(g.id); }
       store.updateNodeRun(nr.id, { status: "cancelled", error: "the prompt was changed while the run was stopped; the step starts again with the new prompt", finished_at: new Date().toISOString() });
       store.createNodeRun({ run_id: runId, node_id: nr.node_id, node_type: nr.node_type, attempt: nr.attempt + 1, parent_node_run_id: nr.parent_node_run_id, item_index: nr.item_index, input: nr.input?.item !== undefined ? { item: nr.input.item } : undefined });
@@ -636,7 +552,7 @@ export function changeStep(store: Store, runId: number, nodeId: string, patch: {
   return { run: store.getRun(runId)!, node_id: nodeId, changes, restarted, changed: true };
 }
 
-/** The latest attempt of each item of a map's node run. */
+/** The latest attempt of each item of a for-each node run. */
 function latestChildren(store: Store, runId: number, parentId: number) {
   const latest = new Map<number, ReturnType<Store["nodeRuns"]>[number]>();
   for (const n of store.nodeRuns(runId)) if (n.parent_node_run_id === parentId) latest.set(n.item_index ?? -1, n);
@@ -651,21 +567,12 @@ export function setStepModel(store: Store, runId: number, nodeId: string, model:
   return { run: r.run, node_id: nodeId, from: c ? c.from : target?.model ?? null, to: c ? c.to : target?.model ?? null, changed: r.changed };
 }
 
-/**
- * The same model for several steps of a stopped run, in **one** call.
- *
- * Written for the case that made it necessary: every step of a run failed because it had no model and the CLI's
- * default one was refused, so putting the steps right meant repeating the same edit once per step (run #51,
- * 2026-11-22 — three steps, three rounds of "set the model, press Resume"). Doing it here rather than as three
- * requests from the page is what makes it all-or-nothing: the steps are checked as a set first, so a model that
- * one of them refuses cannot leave the others half changed.
- */
+/** One model for several steps of a stopped run, all-or-nothing: every step is checked before any is changed. */
 export function setModelForSteps(store: Store, runId: number, model: string | null, nodeIds: string[]) {
   const wanted = [...new Set(nodeIds)];
   if (!wanted.length) throw new EngineError("give the steps to change");
   const run = store.getRun(runId);
   if (!run) throw new EngineError(`run ${runId} not found`);
-  // Every named step must be one the run can change, checked before anything is written.
   for (const nodeId of wanted) {
     const last = store.latestNodeRun(runId, nodeId);
     if (last?.status === "completed") throw new ConflictError(`step "${nodeId}" of run ${runId} has already completed and its result is kept: only steps that have not completed can be changed`);
@@ -684,10 +591,7 @@ export function setModelForSteps(store: Store, runId: number, model: string | nu
 /** A request that is valid but cannot be done in the current state (HTTP 409). */
 export class ConflictError extends EngineError {}
 
-/**
- * Delete finished runs with their whole record. Nothing is deleted when one of them is unknown or
- * still active: an active run has to be cancelled first, so that no process is still writing to it.
- */
+/** All-or-nothing; an active run must be cancelled first, so no process is still writing to it. */
 export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
   const unique = [...new Set(ids)];
   if (!unique.length) throw new EngineError("no runs given");
@@ -696,7 +600,7 @@ export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
     if (!run) throw new EngineError(`run ${id} not found`);
     if (!TERMINAL_RUN.includes(run.status)) throw new ConflictError(`run ${id} is ${run.status}: cancel it before deleting it`);
   }
-  // A copy of a repository that a failed run kept goes with the run's record.
+  // A worktree kept by a failed run goes with its record.
   for (const id of unique) { const wt = store.getRun(id)?.worktree; if (wt) void removeWorktree(wt).catch(() => { /* found by `git worktree prune` */ }); }
   store.deleteRuns(unique);
   return { deleted: unique };
@@ -707,8 +611,7 @@ export function runDetail(store: Store, runId: number) {
   const run = store.getRun(runId);
   if (!run) throw new EngineError(`run ${runId} not found`);
   const wf = store.getWorkflow(run.workflow_id);
-  // What each node received and, for a gate, what was answered: taken from the run's record. Only those
-  // kinds are read — the transcript itself is megabytes and is not what this page needs (task 15.23).
+  // Only these kinds are read; the full transcript is megabytes (15.23).
   const sent = new Map<number, { kind: string; text: string }>();
   const answers = new Map<number, string>();
   for (const m of store.runInputs(runId)) {
@@ -720,13 +623,11 @@ export function runDetail(store: Store, runId: number) {
     run: { ...run, workflow_name: wf?.name ?? null },
     node_runs: store.nodeRuns(runId).map((n) => ({
       ...n,
-      // `appended_at` is where the step's own prompt ends and chief's own text starts (the earlier results, the result
-      // contract, the MCP sentence), so the page can say which is which instead of showing one undivided block.
+      // `appended_at`: where the step's own prompt ends and chief's appended text starts.
       io: { input_kind: sent.get(n.id)?.kind ?? null, input: sent.get(n.id)?.text ?? null, appended_at: typeof n.input?.authored_chars === "number" ? n.input.authored_chars : null, answer: answers.get(n.id) ?? null, reply: typeof n.state?.reply === "string" && n.state.reply ? n.state.reply : null },
     })),
     gates: store.gates({ runId }),
-    // The workflow as it is now, when it has changed since the run started: the run page offers its
-    // steps' prompts and models to an unfinished step of the run.
+    // The workflow as it is now, if changed since the run started: offered to an unfinished step.
     current: wf && wf.version !== run.workflow_version ? { version: wf.version, nodes: wf.definition.nodes } : null,
     side_effects: store.sideEffects({ runId }),
     messages: store.messageCount(runId),

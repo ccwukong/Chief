@@ -1,14 +1,4 @@
-/**
- * Build the `chief` server: the CLI, engine and server bundled into one Node module, with the
- * built web UI embedded, plus the SQL migrations beside it. Run `npm run build` from the repo root
- * (it builds the web UI first).
- *
- * The build produces `dist/chief.mjs`, run with `node dist/chief.mjs`; Node is therefore a
- * requirement of the server (>= 22.18, for TypeScript type stripping if the source is run
- * directly). A self-contained executable needs the SEA (single executable application) step, or
- * a Node bundled into the desktop app: those are the ways to remove that requirement
- * (dev plan §12, B.11).
- */
+/** Bundle the CLI, engine, server and embedded web UI into dist/chief.mjs, migrations beside it. Run `npm run build` from the repo root. */
 import { build } from "esbuild";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
@@ -64,18 +54,17 @@ try {
     target: "node22",
     outfile,
     minify: true,
-    // esbuild keeps the entry file's own `#!/usr/bin/env node` line, so no banner is added here.
+    // esbuild keeps the entry file's shebang, so no banner.
   });
   chmodSync(outfile, 0o755);
-  // A bundled dependency (yaml, hono) is CommonJS and calls `require` for Node built-ins. An ES
-  // module has no `require`, so one is created and put in scope just after the shebang line.
+  // Bundled CommonJS deps (yaml, hono) call `require`; ESM has none, so inject one after the shebang.
   {
     const code = readFileSync(outfile, "utf8");
     const shim = 'import{createRequire as __chiefCreateRequire}from"node:module";const require=__chiefCreateRequire(import.meta.url);';
     const eol = code.indexOf("\n");
     writeFileSync(outfile, code.startsWith("#!") ? code.slice(0, eol + 1) + shim + code.slice(eol + 1) : `#!/usr/bin/env node\n${shim}\n${code}`);
   }
-  // The migrations are read from disk at startup; beside the bundle they live in migrations/.
+  // Migrations are read from disk at startup.
   const outMigrations = join(dirname(outfile), "migrations");
   mkdirSync(outMigrations, { recursive: true });
   let sql = 0;
@@ -85,13 +74,12 @@ try {
     sql++;
   }
   const size = statSync(outfile).size;
-  // What a distributed copy must carry (task 15.18): chief's own LICENSE, and the third-party notices
-  // MIT/ISC/BSD require to travel with the code — generated here from the lockfile, not committed.
+  // LICENSE and third-party notices must travel with distributed copies (15.18).
   const notices = writeNotices(dirname(outfile));
   copyFileSync(join(root, "LICENSE"), join(dirname(outfile), "LICENSE"));
   console.log(`built ${outfile} (${(size / 1024 / 1024).toFixed(1)} MB, ${Object.keys(files).length} web files embedded, ${sql} migrations beside it, ${notices.packages} third-party notices; state in ~/.chief)`);
   console.log(`run it with: node ${relative(process.cwd(), outfile) || outfile} --help`);
 } finally {
-  // Left in place, the dev server would serve these stale assets instead of packages/web/dist.
+  // Left in place, the dev server would serve these stale assets.
   rmSync(generated, { force: true });
 }

@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
-/**
- * The one place the web UI may own a timer (`local/no-raw-timers`); the reason is in
- * docs/guardrails.md, rule 2. A missing "the data changed" signal belongs in the SSE stream or a
- * callback; a missing "the render is done" signal belongs in an effect; debouncing a keystroke is a
- * `setTimeout` with a real delay, and is allowed.
- */
+/** The one module the web UI may own a timer in (`local/no-raw-timers`; docs/guardrails.md rule 2). */
 
 /** Run `run` now, then every `everyMs`, for as long as the component is mounted. */
 export function usePolling(run: () => void, everyMs: number | null, deps: readonly unknown[] = []) {
-  // The interval calls whatever the latest render passed, so a new closure does not re-arm it.
+  // Latest `run` via ref, so a new closure does not re-arm the interval.
   const latest = useRef(run);
   useEffect(() => { latest.current = run; });
 
@@ -23,11 +18,7 @@ export function usePolling(run: () => void, everyMs: number | null, deps: readon
   }, [everyMs, ...deps]);
 }
 
-/**
- * `reveal("node-run-12")` scrolls that element into view once the render that set it has been
- * painted. Call it in the same handler that opens the row: the effect runs after the row exists,
- * so there is nothing to race.
- */
+/** `reveal(testid)` scrolls that element into view after the render that created it. */
 export function useReveal(): (testid: string | null) => void {
   const [target, setTarget] = useState<string | null>(null);
   useEffect(() => {

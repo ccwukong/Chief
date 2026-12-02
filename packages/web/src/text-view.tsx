@@ -6,10 +6,9 @@ import { FormattedMarkdown, JsonColours, Linked, looksLikeJson } from "./formatt
 import { ReadingView } from "./reading-view";
 import { toMarkdown } from "./reading";
 
-// Where these used to live; the pages that read them from here still do.
+// Re-exported for pages that still import them from here.
 export { FormattedMarkdown, JsonColours, looksLikeJson };
 
-/** Whether an element's content is taller than the element (it is clipped). Follows size changes. */
 function useOverflow(ref: React.RefObject<HTMLElement>, deps: unknown[]) {
   const [over, setOver] = useState(false);
   useLayoutEffect(() => {
@@ -25,13 +24,7 @@ function useOverflow(ref: React.RefObject<HTMLElement>, deps: unknown[]) {
   return over;
 }
 
-/**
- * Where chief's appended text begins in a recorded prompt, for runs recorded before the engine wrote it down.
- *
- * chief has always started its own part with one of three markers: the result contract, the compensation contract, or the
- * earlier steps' results; the adapter then adds the MCP sentence. Matching them is the only option for an old record, so
- * it lives here once rather than in each page (the run page carried its own copy for the collapsed preview).
- */
+/** Where chief's appended text begins in a prompt, for old runs recorded without `appended_at`; matches chief's markers. */
 export function rawPromptBoundary(text: string): number | null {
   const at = [
     /\n---\n(?:Output contract|You are undoing earlier work|Results of earlier steps)/,
@@ -42,17 +35,12 @@ export function rawPromptBoundary(text: string): number | null {
 
 type JsonView = "reading" | "parsed" | "json";
 
-/** The one highlight every Find on the page paints with (`::highlight(chief-find)` in styles.css). */
+/** Styled by `::highlight(chief-find)` in styles.css. */
 const FIND = "chief-find";
 
 /**
- * Find in a block (task 16.4): every place the text occurs, counted and painted, and the first one brought into view.
- *
- * The matches are read from the block as it is drawn, so what is counted is what a person can see — a table cell, a
- * heading, a formatted list — and not the JSON behind it. They are painted with the CSS Custom Highlight API, which
- * marks ranges of text without changing the DOM: wrapping matches in elements would fight React for the same nodes.
- * Where the browser has no such API the count is still right and nothing is painted. No timer: the work is done in
- * the effect that follows the render which changed the query or the content.
+ * Find in a block (16.4), over the rendered text. Painted with the CSS Custom Highlight API so the DOM is untouched
+ * (wrapping matches would fight React); without the API the count still works.
  */
 function useFind(box: React.RefObject<HTMLElement>, query: string, deps: unknown[]): number {
   const [count, setCount] = useState(0);
@@ -82,11 +70,7 @@ function useFind(box: React.RefObject<HTMLElement>, query: string, deps: unknown
 }
 
 let lastDownload: string | null = null;
-/**
- * Save a text as a file, from the page: a Blob and a link that is clicked and removed. The Blob's address is released
- * when the next file is saved rather than on a timer — the browser needs it for as long as the save takes, and nothing
- * says when that is.
- */
+/** The Blob URL is revoked on the next download, not on a timer: nothing says when the save is done. */
 export function downloadText(filename: string, text: string, type = "text/markdown;charset=utf-8") {
   if (lastDownload) URL.revokeObjectURL(lastDownload);
   const url = lastDownload = URL.createObjectURL(new Blob([text], { type }));
@@ -98,15 +82,8 @@ export function downloadText(filename: string, text: string, type = "text/markdo
 }
 
 /**
- * A labelled block of recorded text on the run page: the prompt, what a step wrote, its result.
- *
- * Markdown is shown formatted, with a switch to the raw text exactly as recorded. JSON — a result, a gate question —
- * has three views: **Reading** (the default: the value drawn for a person, `reading-view.tsx`), **Parsed** (the tree of
- * names and values) and **JSON** (the text itself, in colour). The block shows a good part of the text and grows to all
- * of it on Expand; nothing is ever cut off for good, and Copy always copies the text as recorded.
- *
- * `download` names a Markdown file and, with it, turns on Find and "Download .md" while the block is in a view meant
- * for reading (16.4): the outputs have them, the prompt does not.
+ * A labelled block of recorded text. JSON has Reading / Parsed / JSON views; Copy always copies the text as recorded.
+ * `download` names a Markdown file and enables Find and "Download .md" in reading views (16.4).
  */
 export function TextSection({ label, text, testid, markdown = false, empty = "(none)", appendedAt = null, download }: { label: ReactNode; text: string | null | undefined; testid: string; markdown?: boolean; empty?: string; appendedAt?: number | null; download?: string }) {
   const [raw, setRaw] = useState(false);
@@ -118,11 +95,9 @@ export function TextSection({ label, text, testid, markdown = false, empty = "(n
   const formatted = markdown && !raw;
   const json = !formatted && !markdown && has && looksLikeJson(text);
   const parsed = useMemo(() => { if (!json) return undefined; try { return { value: JSON.parse(text!) }; } catch { return undefined; } }, [json, text]);
-  // One choice for every block, remembered. Nothing stored means Reading; "parsed" and "json" are what was stored when
-  // there were two views, and they still mean what they meant.
+  // One remembered choice for every block; anything unrecognised means Reading.
   const [stored, setJsonView] = useDraft<JsonView>("ui:json-view", "reading");
   const view: JsonView | null = !parsed ? null : stored === "parsed" || stored === "json" ? stored : "reading";
-  // What is typed in Find is kept like any other field (AGENTS.md), per block.
   const [find, setFind] = useDraft<string>(`ui:find:${download ?? testid}`, "");
   const readable = !!download && has && (formatted || view === "reading");
   const over = useOverflow(box, [text, raw, expanded, view]);
@@ -130,8 +105,7 @@ export function TextSection({ label, text, testid, markdown = false, empty = "(n
   const tool = "rounded px-1.5 py-0.5 text-2xs font-medium";
   const quiet = `${tool} border border-slate-300 bg-surface text-slate-600 hover:bg-slate-100`;
   const pick = (on: boolean) => `${tool} ${on ? "bg-primary text-primary-foreground" : "text-slate-600 hover:bg-slate-100"}`;
-  // Where chief's own text begins. Given by the engine (`appended_at`); older runs recorded nothing, so their boundary
-  // falls back to the markers chief has always used, and a prompt with neither is shown whole.
+  // `appended_at` from the engine, else the marker fallback for older runs.
   const cut = (() => {
     if (!has) return 0;
     const at = appendedAt != null && appendedAt > 0 && appendedAt < text!.length ? appendedAt : rawPromptBoundary(text!);
@@ -188,9 +162,6 @@ export function TextSection({ label, text, testid, markdown = false, empty = "(n
             {body(head)}
             {tail && (
               <>
-                {/* The boundary, in words. The prompt the author wrote used to run straight into chief's own instructions,
-                    so the numbered output contract read as if the author had written it (asked 2026-11-22: "it looks like
-                    appended by chief system itself, why is this needed?"). It is appended — and this is where. */}
                 <div data-testid={`${testid}-appended`} className="my-3 border-t border-dashed border-slate-300 pt-2 text-2xs font-semibold uppercase tracking-wide text-slate-500"
                   title="Chief adds this to every agent prompt so it gets a machine-readable result: the JSON contract, the steps before this one, and the MCP servers it may use. The step's own prompt is above.">
                   Appended by Chief, not by the step
@@ -213,10 +184,6 @@ export function TextSection({ label, text, testid, markdown = false, empty = "(n
 
 const label = (v: unknown) => (Array.isArray(v) ? `${v.length} item${v.length === 1 ? "" : "s"}` : `${Object.keys(v as object).length} field${Object.keys(v as object).length === 1 ? "" : "s"}`);
 
-/**
- * Parsed JSON as a readable tree: a field's name next to its value, list items numbered, text with
- * its real line breaks and clickable links, nested parts folded open (and foldable).
- */
 export function JsonTree({ value, depth = 0 }: { value: unknown; depth?: number }): ReactNode {
   if (value === null) return <span data-json="word" className="text-purple-700">null</span>;
   if (typeof value === "boolean") return <span data-json="word" className="text-purple-700">{String(value)}</span>;
@@ -250,10 +217,6 @@ export function JsonTree({ value, depth = 0 }: { value: unknown; depth?: number 
   );
 }
 
-/**
- * A short preview on a node row. When the text is longer than the preview, a fade and "more"
- * say so; the row opens the full text.
- */
 export function Preview({ children, testid, error = false, plain = false }: { children: ReactNode; testid: string; error?: boolean; plain?: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const over = useOverflow(box, [children]);

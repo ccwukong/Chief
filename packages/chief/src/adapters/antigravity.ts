@@ -2,20 +2,13 @@ import { existsSync } from "node:fs";
 import { runProcess, which } from "../util/proc.ts";
 import { emptyUsage, redact, slugServer, type AdapterInfo, type AgentAdapter, type AgentRequest, type AgentResult, type McpWritePlan, type McpWriteRequest, type ModelChoice } from "./types.ts";
 
-/**
- * Google Antigravity CLI (`agy`) in print mode with stream-json in and out.
- * Checked against agy 1.5.11 (see docs/adapters/antigravity.md).
- */
+/** Antigravity (`agy`) print mode, stream-json in and out; checked against agy 1.5.11 (docs/adapters/antigravity.md). */
 export class AntigravityAdapter implements AgentAdapter {
   readonly name = "antigravity";
   private bin: string;
   constructor(bin: string = "agy") { this.bin = bin; }
 
-  /**
-   * `agy mcp add` / `remove`, its own command for its own `~/.gemini/config/mcp_config.json`.
-   * One list for every folder, so there is no scope to pass. Flags must come before the name —
-   * the CLI rejects one placed after it — which is why the name is pushed last.
-   */
+  /** One global list, so no scope. Flags must precede the name: the CLI rejects one after it. */
   mcpWrite(req: McpWriteRequest): McpWritePlan {
     if (req.action === "remove") {
       const argv = [this.bin, "mcp", "remove", req.name];
@@ -38,10 +31,7 @@ export class AntigravityAdapter implements AgentAdapter {
     return { name: this.name, found: true, path, version, ok: !!version, note: version ? undefined : "could not read the version" };
   }
 
-  /**
-   * `agy mcp list` prints a table (NAME TYPE STATUS COMMAND/URL) of the servers in its
-   * `~/.gemini/config/mcp_config.json`. agy has no per-folder servers.
-   */
+  /** `agy mcp list` prints a table: NAME TYPE STATUS COMMAND/URL. */
   async discoverMcp(cwd: string = process.cwd()) {
     const r = await runProcess({ argv: [this.bin, "mcp", "list"], cwd, timeoutMs: 30_000, env: process.env as Record<string, string> });
     if (r.spawnError) throw new Error(`could not start ${this.bin}: ${r.spawnError}`);
@@ -69,19 +59,15 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   buildArgs(req: AgentRequest): string[] {
-    // `--print=` with an empty value: the prompt comes from stdin as a stream-json message.
+    // Empty `--print=`: the prompt comes from stdin as a stream-json message.
     const args = ["--print=", "--input-format", "stream-json", "--output-format", "stream-json"];
     if (req.model) args.push("--model", req.model);
     if (req.resumeSessionId) args.push("--conversation", req.resumeSessionId);
-    // `plan` researches without changing anything; `auto` approves edits and safe commands.
     args.push("--mode", req.builtinTools === "default" || Array.isArray(req.builtinTools) ? "auto" : "plan");
     return args;
   }
 
-  /**
-   * agy has no per-invocation switch to hide a configured server (`agy mcp disable` changes global
-   * state, which chief does not touch), so scoping is by instruction, as for Grok Build.
-   */
+  /** No per-run switch to hide a server (`agy mcp disable` is global), so scoping is by instruction. */
   scopeNote(req: AgentRequest): string {
     if (req.resumeSessionId || req.unrestricted) return "";
     const names = req.servers.map((s) => s.config?.cli_name ?? s.name);

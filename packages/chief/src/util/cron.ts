@@ -38,18 +38,14 @@ export function cronMatches(expr: string, d: Date): boolean {
   return min.has(d.getMinutes()) && hour.has(d.getHours()) && mon.has(d.getMonth() + 1) && dayOk;
 }
 
-/** `2026-11-10T09:30` — used to make sure a schedule fires once per minute. */
+/** `2026-11-10T09:30`: the key that makes a schedule fire once per minute. */
 export const minuteKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (n: number) => String(n).padStart(2, "0");
 const at = (h: number, m: number) => `${pad(h)}:${pad(m)}`;
 
-/**
- * A cron expression in words, for the Schedules page. The common shapes are spelled out; anything
- * else is returned as it was written, so the row always shows something true (the raw expression is
- * shown next to it in the UI either way).
- */
+/** Cron in words; uncommon shapes are returned as written. */
 export function describeCron(expr: string): string {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== 5) return expr;
@@ -65,7 +61,6 @@ export function describeCron(expr: string): string {
     return expr;
   }
   if (dom === "*" && mon === "*") {
-    // A single weekday, a range such as 1-5, or a list.
     const time = /^\d+$/.test(hour) && /^\d+$/.test(min) ? at(Number(hour), Number(min)) : null;
     if (!time) return expr;
     if (dow === "1-5") return `every weekday at ${time}`;
@@ -79,11 +74,7 @@ export function describeCron(expr: string): string {
   return expr;
 }
 
-/**
- * When the expression next matches, strictly after `from` (the Schedules page's "next"). One year of
- * looking is enough for any expression that matches at all; `null` when none does. Local time, like
- * the scheduler.
- */
+/** Next match strictly after `from`, local time; searches one year, `null` when none. */
 export function nextRun(expr: string, from: Date = new Date()): Date | null {
   let sets: Set<number>[];
   let fields: string[];

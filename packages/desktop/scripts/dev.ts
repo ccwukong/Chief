@@ -1,21 +1,7 @@
 /**
- * `npm run dev:desktop` — the app as a window over a live development setup.
- *
- * Three processes, each reloading on its own:
- *
- *   the web UI      Vite on http://127.0.0.1:5173, so a page or a stylesheet edit is in the window
- *                   without a reload (hot module replacement);
- *   the server      `packages/chief/src/cli.ts serve` from source under `node --watch` on
- *                   http://127.0.0.1:8080, so an edit to the engine restarts it in place;
- *   the app itself  `src/main.ts` bundled by esbuild into `dist/desktop-dev/app/main.cjs`; when that
- *                   bundle changes the app is relaunched.
- *
- * The window starts no sidecar in this mode: `CHIEF_DESKTOP_DEV_URL` makes it show the Vite page and
- * leave the server to this script (see `src/main.ts`). The Vite dev server proxies `/api` to 8080 as
- * the server's own host and origin (`packages/web/vite.config.ts`), so the server's host/origin guard
- * still accepts writes.
- *
- * Development only. `npm run build:desktop` and the packaged app do not use any of this.
+ * `npm run dev:desktop`: Vite (HMR) on :5173, the server from source under `node --watch` on :8080, and the
+ * main process rebuilt by esbuild and relaunched on change. `CHIEF_DESKTOP_DEV_URL` stops the app starting
+ * its own sidecar; Vite proxies `/api` with the server's own host/origin so its write guard still accepts.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,13 +17,12 @@ const pkg = resolve(here, "..");
 const root = resolve(pkg, "../..");
 const stage = join(root, "dist/desktop-dev");
 const appDir = join(stage, "app");
-// The ports can be moved (CHIEF_DEV_API, CHIEF_DEV_WEB_PORT), which is how the e2e case runs the loop
-// beside whatever else is on this machine. Vite reads the first one for its proxy's target.
+// Overridable for the e2e case; Vite reads CHIEF_DEV_API as its proxy target.
 const API = process.env.CHIEF_DEV_API ?? "http://127.0.0.1:8080";
 const WEB_PORT = Number(process.env.CHIEF_DEV_WEB_PORT ?? 5173);
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
 const electronApp = join(root, "node_modules/electron/dist/Electron.app");
-/** Vite is the web package's dependency and need not be hoisted to the root. */
+/** Vite may not be hoisted to the root. */
 const viteBin = join(dirname(createRequire(join(root, "packages/web/package.json")).resolve("vite/package.json")), "bin/vite.js");
 const icon = join(pkg, "assets/icon.icns");
 const version: string = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version;
@@ -63,7 +48,7 @@ let watcher: BuildContext | null = null;
 let relaunching = false;
 let pendingRelaunch = false;
 
-/** SIGTERM, then SIGKILL after a few seconds. A detached child is a process-group leader, so its own children go with it. */
+/** SIGTERM, then SIGKILL. With `group`, signals the detached child's whole process group. */
 async function stop(child: ChildProcess | null, group = false, graceMs = 4000): Promise<void> {
   if (!child || child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   const closed = new Promise<void>((res) => child.once("close", () => res()));
@@ -72,7 +57,6 @@ async function stop(child: ChildProcess | null, group = false, graceMs = 4000): 
   };
   send("SIGTERM");
   const killer = setTimeout(() => send("SIGKILL"), graceMs);
-  // The grace on top of SIGKILL keeps a missed "close" from hanging the whole shutdown.
   await Promise.race([closed, sleep(graceMs + 2000)]);
   clearTimeout(killer);
 }
@@ -86,11 +70,10 @@ async function shutdown(code: number): Promise<void> {
   process.exit(code);
 }
 
-// SIGHUP too: a loop started in the background of a shell goes away with that shell, and the server and
-// Vite it started (in their own process groups, so their own agent CLIs go with them) must not stay.
+// SIGHUP too, so closing the shell does not orphan the server and Vite.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal as NodeJS.Signals, () => void shutdown(0));
 
-/** A process started in its own group, so a stop takes the children it started as well. */
+/** Detached into its own process group, so stop() also takes its children. */
 function start(command: string, args: string[], env: NodeJS.ProcessEnv = process.env, cwd = root): ChildProcess {
   return spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "inherit", "inherit"] });
 }
@@ -110,8 +93,7 @@ async function ready(url: string, child: ChildProcess, what: string, ms = 60_000
 
 async function startApp(): Promise<void> {
   const env: NodeJS.ProcessEnv = { ...process.env, CHIEF_DESKTOP_DEV_URL: WEB };
-  delete env.ELECTRON_RUN_AS_NODE; // inherited from a shell that serves the CLI, it would run Electron as Node
-  // chief's own bundle, so the menu bar says chief and the Dock shows chief's icon, not Electron's.
+  delete env.ELECTRON_RUN_AS_NODE; // if inherited, Electron would run as Node
   const executable = ensureDevBundle({ electronApp, out: join(stage, "Chief.app"), icon, electronVersion });
   const child = spawn(executable, [appDir], { env, stdio: "inherit" });
   electron = child;
@@ -123,7 +105,7 @@ async function startApp(): Promise<void> {
   });
 }
 
-/** Relaunch the app on a main-process change. A change during a relaunch is remembered, never dropped. */
+/** A change during a relaunch is queued, never dropped. */
 async function relaunchApp(): Promise<void> {
   if (stopping) return;
   if (relaunching) { pendingRelaunch = true; return; }
@@ -138,7 +120,7 @@ async function relaunchApp(): Promise<void> {
   }
 }
 
-/** Is the development API port free? A second server on it would be a second scheduler over one database. */
+/** A second server would mean a second scheduler over one database. */
 function free(port: number): Promise<boolean> {
   return new Promise((res) => {
     const probe = createServer();
@@ -154,8 +136,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // A stage of its own: the development bundle never mixes with dist/desktop, the one the e2e cases launch.
-  // The renamed Electron app beside it is kept, since it is rebuilt only when Electron or the icon changes.
+  // Separate from dist/desktop, which the e2e cases launch.
   rmSync(appDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
   writeFileSync(join(appDir, "package.json"), JSON.stringify({ name: "chief", productName: "Chief", version, main: "main.cjs", description: "Chief for macOS", license: "Apache-2.0" }, null, 2) + "\n");

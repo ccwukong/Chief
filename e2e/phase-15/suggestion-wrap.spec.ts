@@ -1,18 +1,7 @@
 import { expect, test } from "../helpers";
 import type { Page } from "@playwright/test";
 
-/**
- * Task 15.107: a suggestion wraps instead of running out of the panel.
- *
- * Reported 2026-11-22, with one selected under the box the panel sits beside: *"this part is overlapped by the other
- * section, can we make it text wrapping?"* `Button`'s base class carries `whitespace-nowrap` — a rule that is right for a
- * toolbar and wrong for a sentence — so a row of pills in a 380 px panel drew 415 px of text and the last part of it went
- * under the neighbouring column. The rail's "14 MCP servers" was the same fault (15.88); this is the other place a
- * `Button` holds prose.
- *
- * What is asserted is geometry, not a class name: every suggestion fits inside the panel, and the long ones are **taller
- * than one line**, which is what "it wrapped" means.
- */
+/** Task 15.107: a suggestion wraps inside the panel instead of overflowing it. */
 const tid = (page: Page, id: string) => page.getByTestId(id);
 
 const suggestions = (page: Page) => page.evaluate(() => {
@@ -44,18 +33,15 @@ test("E15.107-1 a suggestion wraps inside the panel, and the long ones take two 
     expect(list.length, "the designer's suggestions are the long ones").toBeGreaterThan(2);
     for (const s of list) {
       expect(s.wrap, `"${s.text}" may wrap`).toBe("normal");
-      // Inside the panel, with its own padding on both sides: no text under the column beside it.
       expect(s.right, `"${s.text}" ends inside the panel`).toBeLessThanOrEqual(s.panelRight);
       expect(s.w + 8, `"${s.text}" leaves room on both sides`).toBeLessThanOrEqual(s.panelRight - s.panelLeft + 1);
     }
-    // A sentence that does not fit on one line is taller than one, which is the wrap itself: a `nowrap` button stays at
-    // the one-line height however wide its text is.
+// A wrapped pill is taller than the shortest (one-line) one.
     const oneLine = Math.min(...list.map((s) => s.h));
     const longest = list.reduce((a, b) => (b.text.length > a.text.length ? b : a));
     expect(longest.h, `"${longest.text}" wraps onto a second line`).toBeGreaterThan(oneLine);
     expect(longest.h, "and no more than a couple of lines").toBeLessThan(oneLine * 3);
 
-    // The panel does not scroll sideways either, and the page does not at 375 px (AGENTS.md).
     expect(await page.evaluate(() => { const p = document.getElementById("assistant-panel")!; return p.scrollWidth > p.clientWidth + 1; })).toBe(false);
     await page.setViewportSize({ width: 375, height: 700 });
     await page.waitForTimeout(300);

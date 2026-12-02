@@ -3,14 +3,10 @@ import { dirname, join } from "node:path";
 import { chiefHome, expandDir } from "./paths.ts";
 import { runProcess } from "./util/proc.ts";
 
-/**
- * A run's own copy of a repository (task 17.4): a git worktree on its own branch, so two runs of a workflow that
- * changes code never write into the same folder. Nothing here knows what the run is for — it is `git worktree`, with
- * the three cases a branch name can be in.
- */
+/** A run's own git worktree on its own branch (17.4), so concurrent runs never share a folder. */
 export interface Worktree { repo: string; dir: string; branch: string }
 
-/** Where the copies live: beside the home, like the default workspace, because a script may never write the home. */
+/** Beside the home, not in it: a script may never write the home. */
 export const worktreeRoot = () => join(dirname(chiefHome()), "worktrees");
 
 async function git(repo: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
@@ -18,10 +14,7 @@ async function git(repo: string, args: string[]): Promise<{ ok: boolean; out: st
   return { ok: !r.spawnError && r.code === 0, out: r.stdout.trim(), err: (r.spawnError ?? r.stderr.trim()) || `git exited with code ${r.code}` };
 }
 
-/**
- * Make the copy. The branch is used as it is when it exists here, taken from `origin` when it exists only there (a
- * pull request someone else opened), and otherwise made from `base` — or from where the repository stands now.
- */
+/** Branch: the local one if it exists, else tracked from `origin`, else created from `base` (or HEAD). */
 export async function createWorktree(spec: { path: string; branch?: string; base?: string }, baseDir: string, runId: number): Promise<Worktree> {
   const repo = expandDir(spec.path, baseDir);
   if (!existsSync(repo)) throw new Error(`repo: ${repo} does not exist`);
@@ -31,7 +24,7 @@ export async function createWorktree(spec: { path: string; branch?: string; base
   if (!(await git(repo, ["check-ref-format", "--branch", branch])).ok) throw new Error(`repo: "${branch}" is not a valid branch name`);
   const dir = join(worktreeRoot(), `run-${runId}`);
   mkdirSync(worktreeRoot(), { recursive: true });
-  // Best effort: a repository without a remote, or a machine that is offline, still gets its copy.
+  // Best effort: no remote or offline still works.
   await git(repo, ["fetch", "--quiet", "origin"]);
   const has = async (ref: string) => (await git(repo, ["rev-parse", "--verify", "--quiet", ref])).ok;
   let made;
@@ -45,7 +38,7 @@ export async function createWorktree(spec: { path: string; branch?: string; base
   return { repo, dir, branch };
 }
 
-/** Remove the copy. The branch stays in the repository, with every commit made on it; only uncommitted files go. */
+/** The branch and its commits stay; only uncommitted files go. */
 export async function removeWorktree(wt: Worktree): Promise<void> {
   if (!existsSync(wt.dir)) return;
   await git(wt.repo, ["worktree", "remove", "--force", wt.dir]);

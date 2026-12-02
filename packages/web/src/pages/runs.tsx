@@ -11,43 +11,24 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from ".
 import { Checkbox } from "../components/ui/checkbox";
 
 /**
- * Runs — and the input data a run is given, which is the same page because it is the same act (15.124–15.126).
- *
- * Three things, and the order matters:
- *
- * - A **column of workflows** on the left, like the designer's building blocks: see them, choose one, open one in the
- *   designer, or make one — without leaving the page, and collapsible so the lists get the room.
- * - The page's own two tabs: **Collections** first, because a run starts from one, and **Runs** second, the record of
- *   what has been run. An **input data set** is the input data of one run, prepared over as many days as it takes
- *   (15.122); it has been called a case, then a collection, and now what the person called it, and it used to have a page of its own.
- * - A run opened in a panel over whichever list it was started from (`#/runs/37`), as before.
+ * Runs and input data sets (15.122, 15.124–15.126): a workflow column, two tabs (runs, input data), and an opened run
+ * in a right-hand panel (`#/runs/37`).
  */
 export function Runs({ openId = null }: { openId?: number | null }) {
   const [workflows, setWorkflows] = useState<any[]>([]);
-  /** The workflow the page is about: the panel's choice, which filters both lists and names a new set's workflow. */
+  // Filters both lists and is the default workflow of a new input set.
   const [focus, setFocus] = useDraft("runs:workflow", "");
   const [panelOpen, setPanelOpen] = useDraft("runs:workflows-open", true);
-  /**
-   * The page opens on **Runs** (asked 2026-12-01, once Runs became a tab of Workflows: *"when i click the `Runs` tab, it
-   * should open the Runs listing instead of opening the Input data listing"*; from 2026-11-24 until then it opened on the
-   * input data). Not kept in a draft — a sticky tab means a person who opened Input data yesterday lands there today —
-   * but it **is** in the address: `#/runs` is the runs and `#/runs?tab=input-data` is the input data. `?tab=runs`, which
-   * older links carry, still means the runs.
-   */
+  // Defaults to Runs; the tab lives in the address (`?tab=input-data`), deliberately not in a draft.
   const [tab, setTab] = useState<"input-sets" | "runs">(() => (hashQuery().get("tab") === "input-data" ? "input-sets" : "runs"));
   const [error, setError] = useState<string | null>(null);
-  /** True when no agent CLI is set up: a run cannot start, and the button says why (task 15.15). */
+  // No agent CLI is usable, so a run cannot start (15.15).
   const [noAgent, setNoAgent] = useState(false);
   const [noAgentWhy, setNoAgentWhy] = useState("");
 
-  /**
-   * Read the workflow list again. The panel draws a count of collections on each card, and a count that is only read
-   * when the page loads is a count that is wrong the moment anything is created — which is exactly what was reported
-   * (2026-11-25: *"i had to manually refresh the page to see the collection listing and counter updated"*).
-   */
+  // Re-read after every change: the workflow column shows input-set counts.
   const refreshWorkflows = useCallback(() => get("/api/workflows").then((w) => {
     setWorkflows(w);
-    // A workflow that no longer exists is not a filter: fall back to all of them.
     setFocus((cur) => (cur && !w.some((x: any) => x.name === cur) ? "" : cur));
   }).catch(() => {}), [setFocus]);
 
@@ -60,32 +41,25 @@ export function Runs({ openId = null }: { openId?: number | null }) {
     }).catch(() => {});
   }, [refreshWorkflows]);
 
-  // ── input data: the values of a run, prepared and then run ────────────────
+  // ── input data ─────────────────────────────────────────────────────────────
   const { rows: inputSets, total: setsCount, loading: setsLoading, error: setsError, reload: reloadInputSets } = useInputSets(focus);
   const [colPage, setColPage] = useState(1);
   const [colPerPage, setColPerPage] = useDraft("runs:input-sets-per-page", 25);
-  /** Which row opened the panel: an id, "new", or nothing. */
   const [editing, setEditing] = useState<number | "new" | null>(null);
-  /**
-   * The set the open panel has **become**, once its first change created one. Kept apart from `editing` on purpose: the
-   * panel is keyed by `editing`, so writing the new id there remounted it — and remounting threw away what was being
-   * typed the moment it was first saved (found 2026-11-25 by watching the panel lose a field).
-   */
+  // The id a "new" panel's first save created. Kept apart from `editing`, which keys the panel: changing it remounts and loses typing.
   const [panelId, setPanelId] = useState<number | null>(null);
   useEffect(() => { setColPage(1); }, [focus]);
 
-  // ── runs: the record of what has been run ─────────────────────────────────
+  // ── runs ───────────────────────────────────────────────────────────────────
   const [runs, setRuns] = useState<any[] | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useDraft("runs:per-page", 10);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  /** The ids the delete confirmation is about: the ticked runs, or the single row whose bin was pressed. */
   const [confirming, setConfirming] = useState<number[] | null>(null);
   useEffect(() => { setPage(1); setSelected(new Set()); }, [focus]);
 
   const load = useCallback(() => getPage(focus ? `/api/runs?workflow=${encodeURIComponent(focus)}` : "/api/runs", page, perPage).then(({ items, total }) => {
-    // A page that emptied (runs deleted, a smaller total) moves back to the last page that has runs.
     const last = Math.max(1, Math.ceil(total / perPage));
     if (page > last) return setPage(last);
     setRuns(items); setTotal(total);
@@ -93,17 +67,15 @@ export function Runs({ openId = null }: { openId?: number | null }) {
   }).catch((e) => setError(e.message)), [focus, page, perPage]);
   usePolling(load, 2000, [load]);
 
-  // ── the panel with the opened run ─────────────────────────────────────────
+  // ── opened-run panel ───────────────────────────────────────────────────────
   const runPanelResize = useRightPanelResize({
     draftKey: "ui:run-panel-width",
     defaultWidth: (vw) => Math.round(vw * 0.66),
     minWidth: 520,
     maxWidth: (vw) => Math.max(520, vw - 300),
   });
-  /** Closing a run goes back to the list it was opened from — the record, not the collections. */
   const closePanel = () => go("/runs?tab=runs");
-  // The panel slides in from the right and out again. While it slides out it still shows the run that
-  // was open, so `shownId` lags behind `openId` by the length of that movement.
+  // `shownId` lags `openId` by the slide-out animation so the closing panel keeps its content.
   const [shownId, setShownId] = useState<number | null>(openId);
   useEffect(() => {
     if (openId != null) { setShownId(openId); setTab("runs"); return; }
@@ -113,8 +85,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
   const closing = openId == null && shownId != null;
   const openIndex = openId == null ? -1 : (runs ?? []).findIndex((r) => r.id === openId);
   const neighbour = (step: number) => (openIndex < 0 ? null : (runs ?? [])[openIndex + step] ?? null);
-  // Keys while a run is open: Escape closes it, the arrows go to the run above or below in the list.
-  // Not while typing, and not while a dialog or a tooltip is using the key.
+  // Escape closes, arrows move between runs; ignored while typing or while a dialog/tooltip has the key.
   useEffect(() => {
     if (openId == null) return;
     const onKey = (e: KeyboardEvent) => {
@@ -161,7 +132,6 @@ export function Runs({ openId = null }: { openId?: number | null }) {
       <div className="page-width min-h-0 min-w-0 flex-1 overflow-y-auto py-6" data-testid="page-column">
         <h1 className="mb-3 text-xl font-semibold">Runs</h1>
         <ErrorBox error={error} />
-        {/* Above the tabs: a run cannot start at all, which is true of both of them. */}
         {noAgent && (
           <p data-testid="new-run-no-agent" className="mb-2 text-xs text-red-800">
             {noAgentWhy} <a className="underline" href="#/settings">Open Settings › Agent CLIs</a>.
@@ -170,7 +140,6 @@ export function Runs({ openId = null }: { openId?: number | null }) {
         <Tabs value={tab} onValueChange={(v) => {
             const next = v as "input-sets" | "runs";
             setTab(next);
-            // The address follows the tab, so a refresh — or a bookmark — lands on the same view.
             const hash = window.location.hash.split("?")[0] || "#/runs";
             window.history.replaceState(null, "", next === "input-sets" ? `${hash}?tab=input-data` : hash);
           }} data-testid="runs-tabs" data-tab={tab}>
@@ -185,7 +154,6 @@ export function Runs({ openId = null }: { openId?: number | null }) {
             </TabsTrigger>
           </TabsList>
 
-          {/* ── Collections: the input data of a run, prepared here and started from here ── */}
           <TabsContent value="input-sets" data-testid="runs-pane-input-sets" className="mt-0">
             <ErrorBox error={setsError} testid="input-sets-error" />
             <div className="mb-2 flex flex-wrap items-center gap-3">
@@ -199,8 +167,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                 workflows={workflows} defaultWorkflow={focus} blocked={noAgent ? { why: noAgentWhy } : undefined}
                 onClose={() => { setEditing(null); setPanelId(null); }}
                 onSaved={(c) => {
-                  // It saves itself as the person types, so the list and the workflow column's count follow every
-                  // write — and the panel stays open and **unmounted-free**, because that is where the person is working.
+                  // Autosaves as the person types: refresh the lists but keep the panel mounted.
                   setPanelId(c.id);
                   setColPage(1);
                   reloadInputSets(1, colPerPage);
@@ -248,8 +215,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                         </TableCell>
                         <TableCell className="px-3 py-2 text-slate-600">{new Date(c.updated_at).toLocaleString()}</TableCell>
                         <TableCell className="whitespace-nowrap px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                          {/* One row of actions, centred on one line: the link and the bin are different heights, and
-                              side by side as inline boxes they sat on different baselines (15.138). */}
+                          {/* Flex, not inline: the link and bin differ in height (15.138). */}
                           <div className="flex items-center justify-end gap-1" data-testid={`input-set-actions-${c.id}`}>
                             {c.ready && !c.workflow_archived && (
                               <Button variant="link" size="sm" className="h-7 px-1 text-xs" data-testid={`input-set-start-${c.id}`}
@@ -269,13 +235,11 @@ export function Runs({ openId = null }: { openId?: number | null }) {
               onPage={(p) => { setColPage(p); reloadInputSets(p, colPerPage); }} onPerPage={(n) => { setColPerPage(n); setColPage(1); reloadInputSets(1, n); }} />
           </TabsContent>
 
-          {/* ── Runs: the record ─────────────────────────────────────────────── */}
           <TabsContent value="runs" data-testid="runs-pane-runs" className="mt-0">
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <span className="text-sm text-slate-600">{focus ? `Runs of ${focus}` : "Every run, newest first"}</span>
               <div className="ml-auto flex items-center gap-2">
                 {selected.size > 0 && <span className="text-sm text-slate-600" data-testid="runs-selected">{selected.size} selected</span>}
-                {/* A bin, not a filled red bar: this is a list, and the destructive action should not be its loudest control. */}
                 <TrashButton testid="runs-delete" disabled={!selected.size}
                   label={selected.size ? `Delete ${selected.size} selected run${selected.size === 1 ? "" : "s"}` : "Delete the selected runs"}
                   title={selected.size ? "Delete the ticked runs…" : "Tick finished runs to delete them"} onClick={() => setConfirming([...selected].sort((a, b) => a - b))} />
@@ -302,8 +266,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                         </TableCell>
                         <TableCell className="px-3 py-2 font-medium">#{r.id}</TableCell>
                         <TableCell className="px-3 py-2">{r.workflow_name}</TableCell>
-                        {/* The set's name as it was when the run started: the run keeps it, so renaming or deleting the set later
-                            does not change what this row says it ran with (15.132). */}
+                        {/* The run's own copy of the set name (15.132). */}
                         <TableCell className="max-w-[16rem] truncate px-3 py-2" data-testid={`run-input-set-${r.id}`} title={r.input_set_name ?? "Started without an input data set"}>
                           {r.input_set_name ?? <span className="text-slate-400">—</span>}
                         </TableCell>
@@ -314,7 +277,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
                         {SHOW_COST && <TableCell className="px-3 py-2 mono" data-testid={`run-cost-${r.id}`}>{usd(r.cost_usd)}</TableCell>}
                         <TableCell className="px-3 py-2 text-slate-600">{new Date(r.created_at).toLocaleString()}</TableCell>
                         <TableCell className="w-10 px-2 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                          {/* Only a finished run can be deleted — a run in flight is not a record yet, and the server refuses it. */}
+                          {/* The server refuses to delete an unfinished run. */}
                           {finished && <TrashButton testid={`run-delete-${r.id}`} size="sm" label={`Delete run #${r.id}`} onClick={() => setConfirming([r.id])} />}
                         </TableCell>
                       </TableRow>
@@ -333,8 +296,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
           </TabsContent>
         </Tabs>
       </div>
-      {/* The opened run: a panel that slides in over the right part of the page, the full height of the window.
-          There is no backdrop: the rest of the page stays as it is and in use, as in a log viewer. */}
+      {/* No backdrop: the page behind the run panel stays usable. */}
       {shownId != null && (
         <aside data-testid="run-panel" data-closing={closing} aria-label={`Run #${shownId}`} aria-hidden={closing || undefined}
           className={`fixed inset-y-0 right-0 z-50 flex flex-col border-l border-slate-300 bg-page shadow-2xl ${closing ? "slide-out-right" : "slide-in-right"}`} style={{ width: runPanelResize.width }}>

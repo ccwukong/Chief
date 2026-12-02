@@ -3,14 +3,7 @@ import { api, get } from "./api";
 import { usePolling } from "./polling";
 import { AsyncButton, ErrorBox, Spinner } from "./ui";
 
-/**
- * What several runs say together (task 16.14), at the top of the Library.
- *
- * One run's takeaway is a thing learned once. This is what shows only across runs — an idea met again and again, a
- * step that keeps needing the same correction, a chore always left open — and the three things a person does with a
- * pattern: know it, change a workflow, or make a new one. Every item names its runs, because a pattern nobody can
- * check is an opinion.
- */
+/** Patterns across runs' takeaways (16.14), at the top of the Library. */
 interface Patterns {
   patterns: null | {
     id: number; created_at: string; covers: number[] | null;

@@ -12,21 +12,16 @@ test.describe.configure({ mode: "serial" });
 test("E8.4-1 the build produces one chief bundle that runs on Node", () => {
   test.setTimeout(300_000);
   mkdirSync(join(ROOT_DIR, "e2e/.tmp/_bin"), { recursive: true });
-  // The web UI is already built by e2e/global-setup.ts. It is not rebuilt here: that would empty
-  // packages/web/dist while the browser cases in other workers are loading it.
+  // Do not rebuild the web UI here: it would empty packages/web/dist under other workers' browser cases.
   const r = spawnSync(process.execPath, ["packages/chief/scripts/build.ts", BIN], { cwd: ROOT_DIR, encoding: "utf8" });
   expect(r.status, r.stdout + r.stderr).toBe(0);
-  // The line a release build prints: one bundle, the embedded UI, the migrations, and the notices it
-  // generated beside it (task 15.18).
   expect(r.stdout).toMatch(/built .*chief\.mjs \(\d+\.\d MB, \d+ web files embedded, \d+ migrations beside it, \d+ third-party notices; state in .*\.chief\)/);
   for (const beside of ["LICENSE", "THIRD-PARTY-NOTICES.md"]) expect(existsSync(join(ROOT_DIR, "e2e/.tmp/_bin", beside)), beside).toBe(true);
   const st = statSync(BIN);
   expect(st.isFile()).toBe(true);
-  // It is run as `node chief.mjs`, and also carries a shebang so it can be started on its own.
   expect(st.mode & 0o111).not.toBe(0);
   expect(st.size).toBeGreaterThan(1 * 1024 * 1024);
   expect(readFileSync(BIN, "utf8").startsWith("#!/usr/bin/env node"), "the bundle starts with a node shebang");
-  // The SQL migrations are read at startup and are copied beside the bundle.
   for (const m of ["001-init", "010-run-start-from"]) expect(existsSync(join(ROOT_DIR, "e2e/.tmp/_bin/migrations", `${m}.sql`)), m).toBe(true);
   // The generated asset module must not be left behind (the dev server would serve stale files).
   expect(existsSync(join(ROOT_DIR, "packages/chief/src/server/web-assets.generated.ts"))).toBe(false);

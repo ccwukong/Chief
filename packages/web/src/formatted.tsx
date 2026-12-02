@@ -2,15 +2,11 @@ import type { ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-/**
- * Markdown as formatted text. HTML tags in the text are left out, never rendered (the raw view
- * shows them), and links open in a new tab: what an agent wrote cannot change the page.
- */
+/** Raw HTML is never rendered and links open in a new tab: what an agent wrote cannot change the page. */
 export function FormattedMarkdown({ text }: { text: string }) {
   return (
     <Markdown remarkPlugins={[remarkGfm]} components={{
       a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" />,
-      // A ```json block is coloured like the results are.
       code: ({ node: _n, className, children, ...p }) => /language-json/.test(className ?? "") && typeof children === "string"
         ? <code className={className} data-lang="json" {...p}><JsonColours text={children} /></code>
         : <code className={className} {...p}>{children}</code>,
@@ -20,16 +16,12 @@ export function FormattedMarkdown({ text }: { text: string }) {
   );
 }
 
-/** Whether a text is JSON (an object or a list), as results and gate questions are. */
 export const looksLikeJson = (text: string | null | undefined) => !!text && /^\s*[{[]/.test(text);
 
-// Keys, strings, numbers, and true / false / null. Works on a cut-off text too (a preview).
+// Works on cut-off text too (a preview).
 const JSON_TOKEN = /("(?:\\.|[^"\\])*"?)(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b/g;
 
-/**
- * JSON with its parts in colour: names, text, numbers, and true / false / null. The characters are
- * exactly those of the text (colour only), so it reads, selects and copies as before.
- */
+/** Colour only: the characters are exactly those of the text, so it selects and copies as before. */
 export function JsonColours({ text }: { text: string }) {
   const out: ReactNode[] = [];
   let last = 0, k = 0;
@@ -49,7 +41,6 @@ export function JsonColours({ text }: { text: string }) {
 
 const URL_IN_TEXT = /(https?:\/\/[^\s<>"')\]]+)/g;
 
-/** Text with its links clickable (opening in a new tab). */
 export function Linked({ text }: { text: string }) {
   const parts = text.split(URL_IN_TEXT);
   return <>{parts.map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noopener noreferrer" className="text-primary underline">{p}</a> : p))}</>;

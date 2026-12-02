@@ -19,37 +19,19 @@ import { Card } from "../components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 
 
-/**
- * Which actions a run offers, by what state it is in. **Only the applicable ones are drawn** (asked 2026-11-22: *"i think
- * there should be only a Resume button, no?"* — a cancelled run was showing five, four of them greyed out).
- *
- * The model, which the engine already enforces (`resumeRun` refuses anything but paused/interrupted/failed, and
- * `requestCancel` refuses a terminal run) and which this row now reflects instead of contradicting:
- *
- *  - **Pause** only while it is doing something. There is nothing to pause in a run that has stopped.
- *  - **Resume** only when something stopped it that a person can fix — the server went away (`interrupted`), a step
- *    failed on a connection or quota problem (`failed`), or it was paused on purpose. **Never after a cancel**: a
- *    cancelled run is finished, and the way forward is a new run.
- *  - **Cancel** only while it is going. A finished or stopped run has nothing to cancel.
- *  - **Run again** only once this run is no longer progressing: it starts a *new* run and leaves this one as it is, so
- *    offering it beside Cancel would suggest two ways to end the same thing.
- *  - **Delete** only for a finished one — a run in flight is not a record yet.
- */
-/**
- * A solid fill per run status, for the dot on a step's tab. `STATUS_COLOR` is the badge's pair (`bg-*-100 text-*-800`) and
- * a 100 step is invisible at 6 px, so this is the same family one step in, not a second palette.
- */
+// `STATUS_COLOR`'s 100-step fill is invisible at 6 px, so the tab dot uses a solid step of the same family.
 const STEP_DOT: Record<string, string> = {
   pending: "bg-slate-300", running: "bg-blue-500", waiting_gate: "bg-amber-500",
   paused: "bg-purple-500", interrupted: "bg-purple-500", completed: "bg-green-600",
   failed: "bg-red-600", cancelled: "bg-slate-400", reverting: "bg-orange-500", reverted: "bg-orange-500",
 };
 
-/** The tab that holds the steps of the workflow that have no attempt yet. Not an attempt id, hence the prefix. */
+// Tab for steps with no attempt yet; not an attempt id.
 const PENDING_TAB = "pending";
 
-/** Finished: nothing is left to control, which is why the same four appear under `rerun` and `delete`. */
 const FINISHED = ["completed", "failed", "reverted", "cancelled"];
+// Only applicable actions are drawn; mirrors the engine (`resumeRun` accepts paused/interrupted/failed, never cancelled;
+// `requestCancel` refuses a terminal run).
 const ACTIONS = {
   pause: ["pending", "running", "waiting_gate"],
   resume: ["paused", "interrupted", "failed"],
@@ -57,32 +39,21 @@ const ACTIONS = {
   rerun: FINISHED,
   delete: FINISHED,
 } as const;
-/** Errors that mean the model's context window was too small for what the step had to read. */
 const CONTEXT_ERROR = /context (window|length|limit)|prompt is too long|too many tokens|maximum context|input (is )?too long|exceeds? (the )?(model'?s? )?(maximum )?context/i;
-/**
- * Errors that mean the step's model — or the account behind it — was refused rather than the task going wrong.
- *
- * The case this is for: a step left on **"CLI default"** passes no `-m` at all, so the CLI uses whatever model its
- * own configuration names, and that model can need an account token this machine does not have. Run #51 of
- * `flight-weather-forecast` failed every agent step that way — "Personal Access Tokens are not supported for this
- * endpoint" — and the page said only "This step failed", so the setting at fault was a guess (2026-11-22).
- */
+// The model or its account was refused (typically a step on "CLI default", which passes no `-m`), not the task.
 const MODEL_AUTH_ERROR = /personal access token|third-party user token|invalid[_ ]?api[_ ]?key|no api key|api key|unauthorized|not authorized|authentication|not authenticated|please (sign|log) in|sign[- ]?in required|\b(401|403)\b/i;
-/** Run statuses in which a step that has not completed may be changed before resuming (see STOPPED_RUN in ops.ts). */
+// Run statuses in which an unfinished step may be changed before resuming (STOPPED_RUN in ops.ts).
 const STOPPED = ["failed", "paused", "interrupted", "waiting_gate"];
 
 const IN_LABEL: Record<string, string> = { prompt: "Input: prompt sent to the agent", stdin: "Input: sent to the script", gate_question: "Input: what you were asked" };
-/** The first lines of a text, for the compact view on a node. */
 const preview = (t: string | null | undefined, max = 420) => (!t ? "" : t.length > max ? t.slice(0, max) + " …" : t);
-/** For the compact view: the prompt as the author wrote it, without what chief appends for every agent (the full text is in the details). */
-/** The author's own words from a recorded prompt: chief's appended part is not what the row is previewing. */
+// The author's prompt without the part chief appends for every agent.
 const ownPrompt = (t: string | null | undefined, at?: number | null) => {
   const text = t ?? "";
   const cut = at != null && at > 0 && at < text.length ? at : rawPromptBoundary(text) ?? 0;
   return cut > 0 ? text.slice(0, cut) : text;
 };
 
-/** Subscribe to the run's SSE stream; calls back for every event. Returns when the stream ends. */
 async function streamEvents(runId: number, after: number, onEvent: (e: any) => void, signal: AbortSignal) {
   const res = await fetch(`/api/runs/${runId}/events?after=${after}`, { signal, headers: { Accept: "text/event-stream" } });
   if (!res.ok || !res.body) return;
@@ -104,56 +75,37 @@ async function streamEvents(runId: number, after: number, onEvent: (e: any) => v
   }
 }
 
-/** One run. On its own page, or (`panel`) inside the panel that the run list opens beside itself. */
 export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }) {
   const [d, setD] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /**
-   * Which row's details are open: an attempt id, `null` for none, and `undefined` until the person has chosen — which
-   * is when the page decides for them (`openId` below, task 16.2).
-   */
+  // `undefined` until the person chooses; the page decides until then (`openId`, 16.2).
   const [open, setOpen] = useState<number | null | undefined>(undefined);
   const [defaultAdapter, setDefaultAdapter] = useState("claude-code");
   const [openPending, setOpenPending] = useState<string | null>(null);
-  /** Scrolls a row into view after it renders (see polling.ts). */
   const reveal = useReveal();
   useEffect(() => { get("/api/meta").then((m) => m?.default_adapter && setDefaultAdapter(m.default_adapter)).catch(() => {}); }, []);
 
   const [confirmDelete, setConfirmDelete] = useState(false);
-  /** Resume normally takes the designer's newer prompt and model for unfinished steps; this keeps the run's own. */
+  // Resume normally adopts the designer's newer prompt/model for unfinished steps; this keeps the run's own.
   const [keepOwn, setKeepOwn] = useState(false);
   const [streamKey, setStreamKey] = useState(0);
-  /**
-   * Which step is in view, by attempt id (`roots` are attempts, not definitions: a rerun makes a second `plan`).
-   *
-   * One step at a time, rather than every step's output stacked in one column: with three steps the card was already 589 px
-   * before anything was expanded, and a ten-step workflow would be a page of scrolling to compare two outputs (asked
-   * 2026-11-22: *"can we use tabs to show all the building blocks of this workflow?"*).
-   *
-   * Declared here, with the other hooks, and not beside the values derived from it: those are computed after `if (!d)
-   * return`, and a hook below an early return runs on some renders and not others — which is React error #310, and it took
-   * the whole run page down when it was first written that way.
-   */
+  // Step tab in view, by attempt id (a rerun makes a second attempt of a step). Declared with the other hooks, above
+  // the `if (!d) return`: a hook after an early return is React error #310.
   const [stepTab, setStepTab] = useState<string>("");
   const lastEvent = useRef(0);
 
   const load = useCallback(() => get(`/api/runs/${id}`).then(setD).catch((e) => setError(e.message)), [id]);
 
-  /**
-   * The run's takeaway (16.10): what is worth keeping from it, above the result. It is written by the server a moment
-   * after the run completes, so the page asks until it is there — closely while it is being written, and not at all
-   * once it is ready or when takeaways are off for this run.
-   */
+  // The takeaway (16.10) is written shortly after completion; poll only while it is pending or just expected.
   const [kept, setKept] = useState<{ takeaway: Takeaway | null; on: boolean } | null>(null);
   const loadKept = useCallback(() => { get(`/api/runs/${id}/takeaway`).then(setKept).catch(() => {}); }, [id]);
   const runStatus: string | undefined = d?.run?.status;
   useEffect(() => { if (runStatus === "completed") loadKept(); }, [runStatus, loadKept]);
-  // "Just finished" is what makes waiting worth it: a run from last week that has none is not about to get one.
   const finishedAt: string | undefined = d?.run?.finished_at;
   const justFinished = !!finishedAt && Date.now() - new Date(finishedAt).getTime() < 120_000;
   const expecting = !!kept?.on && !kept.takeaway && justFinished;
   usePolling(loadKept, runStatus === "completed" && (kept?.takeaway?.status === "pending" || expecting) ? 1500 : null, [loadKept]);
-  /** `#/runs/7/full?step=draft`: a takeaway's "from draft" opens that step. Done once, when the run has loaded. */
+  // `#/runs/7/full?step=draft` opens that step once the run has loaded.
   const wantStep = useRef<string | null>(hashQuery().get("step"));
   const openStepRef = useRef<((nodeId: string) => void) | null>(null);
   const loaded = !!d;
@@ -164,7 +116,6 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     openStepRef.current?.(step);
   }, [loaded]);
 
-  // Live updates: every event from the stream triggers a refetch of the run.
   useEffect(() => {
     const ctl = new AbortController();
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -177,15 +128,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     return () => { ctl.abort(); clearTimeout(pending); };
   }, [id, load, streamKey]);
 
-  // A stopped run has no events, but things around it still change: the workflow is edited in the
-  // designer, a gate is answered elsewhere, another process resumes it. So the page keeps asking:
-  // at once when the tab or window is looked at again, and every few seconds while the run is stopped.
-  //
-  // A running run is followed by the event stream, and this is the safety net under it: a stream can end
-  // (a proxy, a sleeping laptop, a server restart) and then the page would show "running" for ever — it
-  // looked exactly like a cancel that never arrived until the panel was closed and reopened (task 15.23).
-  // Slower than the stream, so the two do not fight, and it costs one small request (the record's inputs
-  // are read by `runInputs`, not the whole transcript).
+  // Also poll, and refetch on focus: a stopped run emits no events, and a live stream can silently end (15.23).
   const stopped = !!d && STOPPED.includes(d.run.status);
   const look = useCallback(() => { if (document.visibilityState === "visible") void load(); }, [load]);
   useEffect(() => {
@@ -195,12 +138,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   }, [look]);
   usePolling(look, stopped ? 3000 : 10_000);
 
-  /**
-   * Pause, resume, cancel. The button's spinner follows the request, not the page's reload: the
-   * reload of a big run's record can take seconds, and awaiting it made Cancel look stuck after the
-   * cancellation had already happened (task 15.23). The status above is what shows the run stopping; the
-   * button reads "Cancelling…" while the server reports that a cancel was requested.
-   */
+  // The reload is not awaited: a big run's record can take seconds and the button would look stuck (15.23).
   const act = async (action: string, body?: unknown) => {
     setError(null);
     try {
@@ -209,20 +147,11 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
       setError(e.message);
       return;
     }
-    // The record is fetched again in the background: one now, so the status is not stale, and the events
-    // that follow (a new stream) bring it up to date.
     void load();
     setStreamKey((k) => k + 1);
   };
 
-  /** Run again: a new run of the same workflow with this run's inputs; the page goes to it. */
-  /**
-   * Run again: a new run of the same workflow with this run's inputs.
-   *
-   * `from` starts it at that step, keeping this run's results for the steps before it instead of spending tokens and time on
-   * them again (asked 2026-11-23: *"a full rerun of a workflow run everytime is waste of token and time"*). The choice is a
-   * menu under the button rather than a second control: "run again" is one action, and where to start is how it is run.
-   */
+  // A new run with this run's inputs; `from` starts at that step and reuses this run's earlier results.
   const rerun = async (from?: string) => {
     setError(null);
     try { const r = await api("POST", `/api/runs/${id}/rerun`, from ? { from } : {}); go(`/runs/${r.run.id}`); }
@@ -234,25 +163,19 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   const { run } = d;
   const s: string = run.status;
   const waiting = d.gates.filter((g: any) => g.status === "waiting");
-  // A gate is answered where it is in the run: inside the row of the step that waits. Only a gate
-  // that belongs to no step (a budget stop) is shown above the steps.
+  // Gates render inside their step's row; only stepless ones (a budget stop) go above the steps.
   const stepIds = new Set(d.node_runs.map((n: any) => n.id));
   const gatesOf = (nodeRunId: number) => waiting.filter((g: any) => g.node_run_id === nodeRunId);
   const loose = waiting.filter((g: any) => g.node_run_id == null || !stepIds.has(g.node_run_id));
   const inSteps = waiting.filter((g: any) => !loose.includes(g));
-  // Two kinds of waiting that are not a question to the person (Phase 17): a wait step between two checks, and a step
-  // that is a run of its own and is waiting there. The page says which, so "waiting" never reads as "your move" when it is not.
+  // Waiting that needs no answer (Phase 17): a wait step, or a sub-workflow step waiting in its own run.
   const forYou = inSteps.filter((g: any) => g.reason !== "wait");
   const onClock = inSteps.filter((g: any) => g.reason === "wait");
   const onRuns = d.node_runs.filter((n: any) => n.node_type === "workflow" && n.status === "waiting_gate" && n.state?.run_id != null);
   const answered = () => { load(); setStreamKey((k) => k + 1); };
   const children = (parentId: number) => d.node_runs.filter((n: any) => n.parent_node_run_id === parentId);
   const roots = d.node_runs.filter((n: any) => n.parent_node_run_id == null);
-  /**
-   * The top-level step an attempt belongs to. A for-each's items and a loop's rounds are attempts *under* a step, and a
-   * question asked by one of them is a question in that step's tab: without this a gate inside a loop marked no tab as
-   * asking, and "Go to it" selected a tab that does not exist (16.8).
-   */
+  // The top-level attempt a nested one (for-each item, loop round) belongs to: its gates show in that tab (16.8).
   const byId = new Map<number, any>(d.node_runs.map((n: any) => [n.id, n]));
   const rootOf = (nodeRunId: number | null | undefined): any => {
     let n = nodeRunId == null ? undefined : byId.get(nodeRunId);
@@ -260,31 +183,25 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     return n;
   };
   const asks = (root: any) => waiting.some((g: any) => rootOf(g.node_run_id)?.id === root.id);
-  /** A round of a loop is named by its round, not by an index in brackets: `draft · round 2`, where an item reads `act[1]`. */
   const inLoop = (n: any) => n.parent_node_run_id != null && byId.get(n.parent_node_run_id)?.node_type === "loop";
   const inWait = (n: any) => n.parent_node_run_id != null && byId.get(n.parent_node_run_id)?.node_type === "wait";
   const place = (n: any) => (n.item_index == null ? "" : inLoop(n) ? ` · round ${n.item_index + 1}` : inWait(n) ? ` · check ${n.item_index + 1}` : `[${n.item_index}]`);
 
-  /** Top-level steps of the run's workflow that have no attempt yet. */
   const notStarted = (run.definition?.nodes ?? []).filter((d: any) => !roots.some((n: any) => n.node_id === d.id));
-  /** The same step in the workflow as it is now, when the workflow changed after the run started. */
+  // The step in the current workflow, when it changed after the run started.
   const currentStep = (nodeId: string) => {
     if (!d.current) return null;
     const c = (d.current.nodes ?? []).find((x: any) => x.id === nodeId);
     const step = c?.type === "for-each" ? c.node : c;
     return step?.type === "agent" ? { version: d.current.version, prompt: step.prompt ?? "", model: step.model ?? null } : null;
   };
-  /** The step's definition in this run (for a map, its inner agent step). */
+  // For a for-each, its inner step.
   const stepDef = (n: any) => {
     const def = (run.definition?.nodes ?? []).find((x: any) => x.id === n.node_id);
     return def?.type === "for-each" ? def.node : def;
   };
   const stepAdapter = (n: any) => stepDef(n)?.agent ?? run.definition?.agent ?? defaultAdapter;
-  /**
-   * Agent steps of this stopped run that have not completed and whose prompt or model differs in
-   * the workflow as it is now. A run keeps the workflow it started with, so a fix made in the
-   * designer does not reach it by itself: it is offered here, in one click.
-   */
+  // Unfinished agent steps whose prompt/model differ in the current workflow: a run keeps the version it started with.
   const outdated: { id: string; patch: { prompt?: string; model?: string | null } }[] = !STOPPED.includes(s) || !d.current ? [] : (run.definition?.nodes ?? []).flatMap((def: any) => {
     const mine = def.type === "for-each" ? def.node : def;
     const cur = currentStep(def.id);
@@ -295,11 +212,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     if ((cur.model ?? null) !== (mine.model ?? null)) patch.model = cur.model;
     return Object.keys(patch).length ? [{ id: def.id, patch }] : [];
   });
-  /**
-   * Resume. Steps that were fixed in the designer since the run started are brought up to the
-   * workflow's current version first (unless the user chose to keep the run's own), so "fix the
-   * prompt, press Resume" works. Each change is written to the run's record by the server.
-   */
+  // Unless `keepOwn`, unfinished steps are first brought up to the workflow's current version.
   const resume = async () => {
     setError(null);
     if (!keepOwn) {
@@ -308,79 +221,47 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     }
     await act("resume");
   };
-  /** Does this run's state offer this action? See `ACTIONS` for the model and the reason for each. */
   const shows = (name: keyof typeof ACTIONS) => (ACTIONS[name] as readonly string[]).includes(s);
-  /**
-   * The step a person is most likely to want: the one asking a question, then the one running, then one that failed,
-   * then the **last** one that finished — a finished run is read for what it produced, and that is at its end, not at
-   * its first step (task 16.2; it used to fall back to the first). A failed attempt that was tried again and replaced
-   * is history, not the step that matters, so only a step's latest attempt counts as failed here.
-   */
+  // Default tab (16.2): asking, then running, then latest failed (not superseded), then the LAST completed.
   const superseded = (n: any) => roots.some((m: any) => m.node_id === n.node_id && m.phase === n.phase && m.id > n.id);
   const needsYou = roots.find((n: any) => asks(n))
     ?? roots.find((n: any) => n.status === "running")
     ?? roots.findLast((n: any) => n.status === "failed" && !superseded(n))
     ?? roots.findLast((n: any) => n.status === "completed")
     ?? roots[roots.length - 1];
-  /** The tab in view, falling back to the one that needs attention — never to nothing while there are steps. */
-  // "Not started" is a tab of its own and must be openable like any other: the fallback below only applies when the chosen
-  // tab no longer names an attempt (a rerun replaced them), and it would otherwise have pulled the view back to the step that
-  // is asking every time this one was clicked (found by E15.93-1).
+  // Falls back only when the chosen tab no longer names an attempt; PENDING_TAB is always valid (E15.93-1).
   const shownTab = stepTab === PENDING_TAB ? PENDING_TAB : roots.some((n: any) => String(n.id) === stepTab) ? stepTab : needsYou ? String(needsYou.id) : "";
-  /** Waiting questions outside the step in view: they must never be reachable only by guessing which tab they are under. */
   const waitingElsewhere = roots.filter((n: any) => String(n.id) !== shownTab && asks(n));
   const selectStep = (nodeRunId: number | string) => setStepTab(String(nodeRunId));
-  /**
-   * The row whose details are open. Until the person opens or closes one, it is the step in view **when it has a
-   * result to read**: a finished run used to open with every row closed, so the first thing done on every run page was
-   * a click (task 16.2). A step with nothing to read yet — running, asking, failed — stays a row: its gate form or its
-   * error is already in front of the details. Choosing a tab is a choice, so it shows that step's row as before.
-   */
+  // Until the person chooses, the step in view opens when it has output to read (16.2).
   const inView = roots.find((n: any) => String(n.id) === shownTab);
   const openId: number | null = open !== undefined ? open : inView && inView.output != null ? inView.id : null;
-  /**
-   * What the run produced: the output of the workflow's final steps — the top-level steps nothing follows — as their
-   * latest completed attempt returned it. Only for a completed run: a run that stopped has no result yet.
-   */
+  // A completed run's result: the latest output of each top-level step with no outgoing edge.
   const results: any[] = s !== "completed" ? [] : (run.definition?.nodes ?? [])
     .filter((def: any) => !(run.definition?.edges ?? []).some((e: any) => e?.from === def.id))
     .map((def: any) => roots.findLast((n: any) => n.node_id === def.id && n.phase === "forward" && n.status === "completed" && n.output != null))
     .filter(Boolean);
 
-  /** The inputs the run ran with: its own values over the workflow's defaults. */
   const usedInputs = mergeInputs(run.definition?.inputs, run.inputs);
-  /** The same inputs as the form a person filled in: labelled and typed, so the record reads like what was asked (15.121). */
   const usedFields = describeInputsOf(run.definition);
-  /** Open a step's row from the diagram: its latest attempt, or its entry under "Not started yet". */
   const openStep = (nodeId: string) => {
     const latest = roots.filter((n: any) => n.node_id === nodeId && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
-    // A step inside a loop or a for-each (a takeaway's "from draft", a gate's own step): its newest attempt, in its step's tab.
+    // A nested step (loop/for-each): its newest attempt, in its top-level step's tab.
     const inner = latest ? null : (d.node_runs as any[]).filter((n: any) => n.node_id === nodeId && n.parent_node_run_id != null && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
     if (inner) { const top = rootOf(inner.id); if (top) selectStep(top.id); setOpen(inner.id); reveal(`node-run-${inner.id}`); return; }
     const target = latest ? `node-run-${latest.id}` : `pending-step-${nodeId}`;
-    // Into view first: the row only exists inside its own tab, so selecting it is what makes `reveal` find anything.
+    // Select the tab first: the row exists only inside it.
     if (latest) { selectStep(latest.id); setOpen(latest.id); } else { setStepTab(PENDING_TAB); setOpenPending(nodeId); }
-    reveal(target); // scrolls after the row is rendered, instead of racing it with a zero-delay timer
+    reveal(target);
   };
   openStepRef.current = openStep;
-  /** A top-level agent step that has not completed, in a run that is stopped: its model may be changed. */
-  /**
-   * The steps this run has results for, in the workflow's order: where a partial rerun can start. Starting at the first of
-   * them is a full rerun, so the menu offers the second onwards.
-   */
+  // Steps with results, in workflow order: where a partial rerun can start (the first one is a full rerun).
   const rerunFrom = ((): string[] => {
     const done = new Set((d.node_runs as any[]).filter((n: any) => n.status === "completed").map((n: any) => n.node_id));
     return (run.definition?.nodes ?? []).map((n: any) => String(n.id)).filter((id: string) => done.has(id));
   })();
   const changeable = (n: any) => n.parent_node_run_id == null && n.phase === "forward" && n.status !== "completed" && STOPPED.includes(s) && stepDef(n)?.type === "agent";
-  /**
-   * The other agent steps of this run that have no model of their own and have not finished.
-   *
-   * Those are the ones a model chosen here should reach: a step with no model inherits the CLI's own default, which
-   * is what was refused. Run #51 failed **one step at a time** — the first failure stopped the run, so the steps
-   * after it were still pending — and the same edit was made three times because fixing the step that failed left
-   * the ones after it unchanged (2026-11-22). A step that already names a model is left alone: that was a choice.
-   */
+  // Other unfinished agent steps with no model of their own: a model chosen for a refused step can go to them too.
   const unsetModelSteps = (n: any) => (run.definition?.nodes ?? [])
     .filter((def: any) => {
       const inner = def.type === "for-each" ? def.node : def;
@@ -393,11 +274,9 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     const u = n.usage;
     return (
       <div key={n.id}>
-        {/* The whole row opens the node's details. The arrow and the highlight show that, and whether it is open. */}
         <Button variant="ghost" data-testid={`node-run-${n.id}`} data-node-id={n.node_id} data-status={n.status} data-phase={n.phase} data-item={n.item_index ?? ""} aria-expanded={openId === n.id} data-open={openId === n.id} title={openId === n.id ? "Hide the details" : "Show the full input and output"} className={`flex w-full items-center gap-3 border-l-4 border-t border-t-slate-100 px-3 py-2 text-left text-sm ${openId === n.id ? "border-l-primary bg-accent" : "border-l-transparent hover:bg-slate-50"}`} style={{ paddingLeft: 8 + depth * 24 }} onClick={() => setOpen(openId === n.id ? null : n.id)}>
           <span data-testid={`node-arrow-${n.id}`} aria-hidden="true" className={`w-3 shrink-0 text-xs ${openId === n.id ? "text-primary" : "text-slate-400"}`}>{openId === n.id ? "▾" : "▸"}</span>
-          {/* The row is five columns wide; on a phone it kept the window at 432 px, so the name gives way first and the
-              three secondary ones go (the arrow, the status and the row itself still say everything a thumb needs). */}
+          {/* On narrow screens the name shrinks and secondary columns hide, so the row cannot widen the window. */}
           <span className="w-24 shrink-0 truncate font-medium sm:w-40 md:w-64">
             {n.node_id}{place(n)}
             {n.state?.skipped && <span className="ml-2 rounded bg-slate-200 px-1.5 text-xs text-slate-700" data-testid={`node-skipped-${n.id}`} title="Its `when` was not true, so it did not run">skipped</span>}
@@ -412,7 +291,6 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           </span>
           <span className="hidden w-16 shrink-0 text-right text-xs text-primary sm:block">{openId === n.id ? "Hide" : "Details"}</span>
         </Button>
-        {/* What went in and what came out, on the node itself. Click the node for the full text. */}
         {openId !== n.id && (n.io?.input != null || n.output != null || n.error) && (
           <div data-testid={`node-io-${n.id}`} className="grid cursor-pointer grid-cols-1 gap-2 px-3 pb-2 text-xs sm:grid-cols-2" style={{ paddingLeft: 12 + depth * 24 }} onClick={() => setOpen(n.id)} title="Click for the full input and output">
             <div className="min-w-0">
@@ -422,7 +300,6 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             <div className="min-w-0">
               <div className="text-2xs font-semibold uppercase tracking-wide text-slate-400">{n.error ? "Error" : n.node_type === "gate" ? "Answer → output" : "Output"}</div>
               {n.io?.reply && n.io.reply.length > 200 && <div data-testid={`node-reply-note-${n.id}`} className="mb-0.5 text-2xs text-amber-800">This step also wrote {n.io.reply.length} characters of text besides its result (click to read; later steps are given it too).</div>}
-              {/* A few readable lines — the first passage, the first facts — not the first 420 characters of JSON (16.2). */}
               <Preview testid={`node-out-${n.id}`} error={!!n.error} plain>{n.error ? preview(n.error) : n.output == null ? (n.status === "waiting_gate" ? (n.node_type === "wait" || n.node_type === "workflow" ? "(waiting)" : "(waiting for your answer)") : "(none yet)") : previewText(n.output)}</Preview>
             </div>
           </div>
@@ -456,18 +333,14 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               <StepEditor runId={id} nodeId={n.node_id} def={stepDef(n)} adapter={stepAdapter(n)} status={n.status} error={n.error} onSaved={load} current={currentStep(n.node_id)}
                 unsetModelSteps={unsetModelSteps(n)} />
             )}
-            {/* The result first: it is what the details are opened for. The JSON is one click away in the same block
-                (Parsed, JSON), and a result that is text is shown as the markdown it usually is (task 16.1). */}
             <TextSection label="Output (the result that is passed on)" text={n.output == null ? null : pretty(n.output)} testid="node-output" markdown={typeof n.output === "string"}
               download={`run-${id}-${n.node_id}${n.item_index != null ? `-${n.item_index}` : ""}.md`} />
             {n.io?.reply && <TextSection label="Text the step wrote besides its result" text={n.io.reply} testid="node-reply" markdown />}
             {n.io?.answer && <TextSection label="Your answer" text={n.io.answer} testid="node-answer" />}
-            {/* What went in, folded while there is a result to read: a prompt with chief's appended contract is long, and
-                it stood between the heading and the output (task 16.2). Open when the input is all there is. */}
+            {/* Input is folded while there is output to read (16.2). */}
             <details data-testid="node-input-fold" open={n.output == null ? true : undefined} className="mb-3">
               <summary data-testid="node-input-toggle" className="cursor-pointer select-none text-xs font-semibold text-slate-600">Input <span className="font-normal text-slate-500">— what this step was given</span></summary>
               <div className="mt-2">
-                {/* A prompt is usually markdown: shown formatted, with the raw text one click away. */}
                 <TextSection label={IN_LABEL[n.io?.input_kind] ?? "Input"} text={n.io?.input} testid="node-input" markdown={n.io?.input_kind === "prompt"} empty="(nothing recorded)"
                   appendedAt={n.io?.input_kind === "prompt" ? n.io.appended_at ?? rawPromptBoundary(n.io.input ?? "") : null} />
               </div>
@@ -476,8 +349,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           </div>
         )}
         {n.phase === "forward" && n.node_type !== "loop" && children(n.id).map((c: any) => row(c, depth + 1))}
-        {/* A loop's attempts are its rounds, in order, each with the steps that ran in it: the record of how the result
-            got to where it is, which is what a person looks for when round 3 reads differently from round 1 (16.8). */}
+        {/* A loop's attempts grouped by round (16.8). */}
         {n.phase === "forward" && n.node_type === "loop" && [...new Set<number>(children(n.id).map((c: any) => c.item_index ?? 0))].sort((a, b) => a - b).map((round) => (
           <div key={round} data-testid={`loop-round-${n.id}-${round + 1}`} className="border-t border-slate-200">
             <div className="px-3 pt-2 text-2xs font-semibold uppercase tracking-wide text-slate-500" style={{ paddingLeft: 12 + (depth + 1) * 24 }}>Round {round + 1}</div>
@@ -506,9 +378,6 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           {shows("rerun") && (
             <span className="relative">
               <AsyncButton data-testid="btn-rerun" variant="outline" title="Start a new run of this workflow with the inputs this run ran with. This run stays as it is" onClick={() => void rerun()}>Run again — new run</AsyncButton>
-              {/* A caret beside it, not a second action: the menu is where the run starts, and "from the beginning" is the
-                  button itself. Offered only when there is a later step to start at — one step is no choice.
-                  A kept result means the step is not run again, so the menu says what it saves. */}
               {rerunFrom.length > 1 && (
                 <>
                   <Button variant="outline" type="button" data-testid="btn-rerun-menu" aria-label="Run again from a step" aria-expanded={rerunMenu}
@@ -533,11 +402,8 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             </span>
           )}
           {shows("cancel") && <AsyncButton data-testid="btn-cancel" variant="destructive" disabled={run.requested_action === "cancel"} onClick={() => act("cancel")}>{run.requested_action === "cancel" ? "Cancelling…" : "Cancel"}</AsyncButton>}
-          {/* A bin, not a filled red bar: the header is navigation and state, and a destructive action should not be the
-              loudest thing in it. The confirmation names the run and says it cannot be undone, which is where the weight
-              belongs (asked 2026-11-22: "can we change this to a Bin icon button instead of a big fat delete button?"). */}
           {shows("delete") && <TrashButton testid="btn-delete-run" label="Delete this run" onClick={() => setConfirmDelete(true)} />}
-          {/* A revert in flight has no actions: the run is being undone and every button would either race it or lie. */}
+          {/* No actions while a revert is in flight. */}
           {s === "reverting" && <span className="self-center text-sm text-slate-500" data-testid="run-reverting">Undoing this run's side effects…</span>}
         </div>
         {confirmDelete && <ConfirmDeleteRuns ids={[run.id]} onClose={() => setConfirmDelete(false)} onDone={() => go("/runs?tab=runs")} />}
@@ -563,20 +429,15 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
       {forYou.length > 0 && (
         <div data-testid="gate-notice" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>This run is waiting for your answer at {forYou.length === 1 ? "step" : "steps"} <b>{forYou.map((g: any) => g.node_id ?? "?").join(", ")}</b>.</span>
-          {/* The gate's form lives in its own step's tab now, so "go to it" has to bring that step into view and then scroll —
-              scrolling alone would find nothing, because the form is not in the DOM until its step is selected (task 15.93). */}
+          {/* Select the step's tab before scrolling: the gate form is not in the DOM until then (15.93). */}
           <Button variant="outline" data-testid="gate-notice-go" onClick={() => { const g = forYou[0]; if (g?.node_run_id != null) selectStep(rootOf(g.node_run_id)?.id ?? g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>
         </div>
       )}
 
-      {/* What to keep from the run, before the run itself: the few lines a person takes away, each leading to the step
-          it came from (16.10). Only a completed run has one. */}
       {s === "completed" && kept?.takeaway && (
         <div className="mb-5" data-testid="run-takeaway"><TakeawayCard t={kept.takeaway} onChanged={loadKept} /></div>
       )}
       {s === "completed" && kept && !kept.takeaway && !expecting && (
-        // Not a grey line with a small button (it read as an error and nobody found the feature — said 2026-12-01): a
-        // card that says what you get, with the one action as the page's primary button.
         <Card className="mb-5 border-primary/40" data-testid="run-takeaway-none">
           <div className="flex flex-wrap items-start gap-4">
             <div className="min-w-0 flex-1">
@@ -594,9 +455,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         </Card>
       )}
 
-      {/* The result, before the machinery that produced it: a finished run is opened to read what it made, and that was
-          three clicks down, in the last step's tab (task 16.2). One block per final step, with the same views, Copy,
-          Find and Download as a step's own output. */}
+      {/* The run's result, one block per final step (16.2). */}
       {results.length > 0 && (
         <Card className="mb-5 [&>div:last-child]:mb-0" data-testid="run-result">
           {results.map((n: any) => (
@@ -610,12 +469,9 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         <Card asChild className="mb-5 py-2"><details data-testid="run-inputs" open={run.input_set_name ? true : undefined}>
           <summary className="cursor-pointer text-xs font-semibold uppercase text-slate-500">
             Inputs this run ran with
-            {/* Which input data set it was prepared as, if any: it can be renamed or deleted afterwards, so the name is the
-                one recorded at the start (15.122). */}
+            {/* The set name recorded at start; the set may since be renamed or deleted (15.122). */}
             {run.input_set_name && <span data-testid="run-input-set" className="ml-2 font-normal normal-case text-slate-500">— prepared as “{run.input_set_name}”</span>}
           </summary>
-          {/* Read as the form that asked for them — the label, the value, and the path in small mono — so the
-              record makes sense to the person who started the run; the JSON stays for the exact object. */}
           <ul data-testid="run-inputs-form" className="mt-2 space-y-1.5">
             {usedFields.map((f) => {
               const r = getPath(usedInputs, f.path);
@@ -645,11 +501,9 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             {roots.length} step{roots.length === 1 ? "" : "s"}{notStarted.length ? ` · ${notStarted.length} not started` : ""}
           </span>
         </div>
-        {/* A question in a step you are not looking at would otherwise be reachable only by guessing which tab it is under. */}
         {waitingElsewhere.length > 0 && (
           <div data-testid="waiting-elsewhere" role="status" className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-sm text-amber-900">
-            {/* The space is in the text, not in `gap`: `textContent` reads "in: ask" then, which is what a screen reader
-                and a copy of the line need (the strip's test case caught it as "in:ask"). */}
+            {/* The trailing space is in the text, not `gap`, so `textContent` reads "in: ask". */}
             <span>Waiting for your answer in: </span>
             {waitingElsewhere.map((n: any) => (
               <Button key={n.id} variant="link" size="sm" className="px-0 font-semibold" data-testid={`waiting-go-${n.node_id}`} onClick={() => { selectStep(n.id); setOpen(n.id); }}>{n.node_id}</Button>
@@ -663,11 +517,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           </div>
         ) : (
           <Tabs value={shownTab} onValueChange={(v) => { setStepTab(v); setOpen(null); }}>
-            {/*
-              * The strip is the index: every step, its status, and whether it is asking something — so the one-step-at-a-time
-              * panel below does not hide the fact that another step failed or is waiting. Wrapping `flex-wrap` rather than
-              * scrolling sideways: a ten-step workflow must not make the card scroll horizontally (AGENTS.md).
-              */}
+            {/* Wraps rather than scrolling sideways (AGENTS.md). */}
             <TabsList aria-label="Steps" data-testid="node-tabs" className="mx-3 mb-2 flex h-auto flex-wrap justify-start">
               {roots.map((n: any) => {
                 const asking = asks(n);
@@ -734,24 +584,14 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
 }
 
 
-/**
- * Change an agent step of a stopped run, for that run only: its model (saved when picked) and its
- * prompt (saved a moment after typing stops; kept as a draft until then, so a refresh loses
- * nothing). Each saved change is written to the run's record. See changeStep in ops.ts.
- */
+/** Changes an agent step's model and prompt for this stopped run only (changeStep in ops.ts). */
 function StepEditor({ runId, nodeId, def, adapter, status, error, onSaved, current, unsetModelSteps = [] }: {
   runId: number; nodeId: string; def: any; adapter: string; status: string; error?: string | null; onSaved: () => void;
   current?: { version: number; prompt: string; model: string | null } | null;
-  /**
-   * The other agent steps of this run that have no model of their own and have not finished. A step with no model
-   * runs on the CLI's default, which is what gets refused; so one model chosen here can be given to all of them
-   * (run #51 needed the same edit three times, once per step, because the first failure stopped the run and left
-   * the rest pending).
-   */
+  /** Other unfinished agent steps with no model of their own; a model chosen here can be applied to them too. */
   unsetModelSteps?: string[];
 }) {
   const saved = String(def?.prompt ?? "");
-  // What is typed is kept as a draft until it is saved, so a refresh loses nothing.
   const key = `run-step:${runId}:${nodeId}:prompt`;
   const [prompt, setPromptState] = useState<string>(() => readDraft<string>(key) ?? saved);
   const setPrompt = (v: string) => { setPromptState(v); writeDraft(key, v); };
@@ -769,7 +609,6 @@ function StepEditor({ runId, nodeId, def, adapter, status, error, onSaved, curre
     return () => clearTimeout(t);
   }, [prompt, saved]);
   const waitingForAnswer = status === "waiting_gate";
-  // The workflow was changed after the run started, and this step differs there.
   const newer = current && (current.prompt !== saved || (current.model ?? null) !== (def?.model ?? null)) ? current : null;
   const useNewer = async () => {
     if (!newer) return;
@@ -781,9 +620,6 @@ function StepEditor({ runId, nodeId, def, adapter, status, error, onSaved, curre
       {status === "failed" && CONTEXT_ERROR.test(error ?? "") && (
         <p data-testid="step-context-hint" className="mb-2 text-sm text-amber-900">This step ran out of room in the model's context window. Pick a model with a larger context window, then press Resume. Completed steps keep their results; only this step and the ones after it run again.</p>
       )}
-      {/* The other failure class that is about a setting rather than the work: the model, or the account behind it.
-          "CLI default" is the usual cause — chief passes no model at all, so the CLI uses whatever its own
-          configuration names, which can need a sign-in this machine does not have. */}
       {status === "failed" && MODEL_AUTH_ERROR.test(error ?? "") && (
         <p data-testid="step-model-hint" className="mb-2 text-sm text-amber-900">
           This step was refused by its model or account, not by the work. It ran on <b>{def?.model ?? "the CLI's default model"}</b>
@@ -799,8 +635,6 @@ function StepEditor({ runId, nodeId, def, adapter, status, error, onSaved, curre
         </div>
       )}
       <ModelSelect adapter={adapter} value={def?.model} testid="step-model-select" onChange={(v) => void send({ model: v || null })} />
-      {/* One model for the steps that failed the same way. Shown only for the class of failure that a model
-          setting actually fixes, and only while this step has one chosen to copy. */}
       {status === "failed" && MODEL_AUTH_ERROR.test(error ?? "") && unsetModelSteps.length > 0 && def?.model && (
         <div data-testid="step-model-others" className="mb-2 flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
           <span>

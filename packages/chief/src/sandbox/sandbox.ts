@@ -5,10 +5,7 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { chiefHome } from "../paths.ts";
 import type { SandboxSpec } from "../workflow/schema.ts";
 
-/**
- * OS sandbox for `script` nodes. There is deliberately no way to run a script without it:
- * when no backend is available the script node type is disabled.
- */
+/** OS sandbox for `script` nodes. Deliberately no way around it: with no backend, script nodes are disabled. */
 export interface SandboxStatus { available: boolean; backend: "sandbox-exec" | null; reason?: string }
 
 let cached: SandboxStatus | undefined;
@@ -57,7 +54,7 @@ export function hookPaths(): string[] {
 
 export interface ResolvedSandbox { cwd: string; write: string[]; network: boolean; env: string[] }
 
-/** Resolve and check a node's sandbox settings. Returns problems; empty means usable. */
+/** Returns problems; empty means usable. */
 export function resolveSandbox(spec: Partial<SandboxSpec> | undefined, cwd: string): { errors: string[]; resolved: ResolvedSandbox } {
   const errors: string[] = [];
   const h = home();
@@ -120,14 +117,13 @@ export function sandboxEnv(sb: ResolvedSandbox, scratch: string): Record<string,
   return env;
 }
 
-/** Wrap a command so it runs inside the sandbox. Throws when no backend is available. */
+/** Throws when no backend is available. */
 export function sandboxed(command: string[], sb: ResolvedSandbox, scratch: string): { argv: string[]; env: Record<string, string> } {
   const status = sandboxStatus();
   if (!status.available) throw new Error(`script nodes are disabled: ${status.reason}`);
   return { argv: ["/usr/bin/sandbox-exec", "-p", macosProfile(sb, scratch), ...command], env: sandboxEnv(sb, scratch) };
 }
 
-/** A hint for the user when a script fails on something the sandbox denied. */
 export function violationHint(stderr: string, sb: ResolvedSandbox): string | null {
   if (!sb.network && /Could not resolve host|getaddrinfo|ENOTFOUND|nodename nor servname|Network is unreachable|URLError|urlopen|socket|ConnectionRefused|ECONNREFUSED|fetch failed|Unable to connect|curl:/i.test(stderr)) {
     return "the sandbox blocks network access. Add `sandbox: { network: true }` to the node to allow it.";

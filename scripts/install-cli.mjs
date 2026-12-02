@@ -1,20 +1,9 @@
 #!/usr/bin/env node
 /**
- * Put a `chief` command on the PATH, from the bundle this checkout builds.
- *
- * Run it after `npm run build`:
+ * Puts a `chief` shell wrapper for `dist/chief.mjs` on the PATH (dev plan §11.5). Run after `npm run build`:
  *
  *     npm run install:cli            # ~/.local/bin/chief
  *     npm run install:cli -- --dir ~/bin
- *
- * Why a script and not a `bin` entry: `bin` publishes the *source*, which Node can run only because
- * this project's Node erases TypeScript in place — a dependency of the checkout, not of an install.
- * The bundle at `dist/chief.mjs` is one file that runs anywhere Node 22.18+ is, so the command people
- * get is the thing the repository actually ships (dev plan §11.5).
- *
- * The wrapper is a two-line shell script, not a symlink: a symlink to `dist/chief.mjs` breaks the
- * moment `dist/` is rebuilt into a new file, and one to `packages/chief/src/cli.ts` would run the
- * source. It points at the bundle's absolute path and re-resolves nothing.
  */
 import { existsSync, mkdirSync, writeFileSync, chmodSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -39,8 +28,6 @@ if (dirIndex >= 0 && !argv[dirIndex + 1]) {
   process.exit(1);
 }
 
-// The bundle has to be able to start before it is put on the PATH: installing something that throws is
-// worse than installing nothing.
 try {
   execFileSync(process.execPath, [bundle, "--help"], { stdio: "pipe" });
 } catch (e) {
@@ -56,7 +43,7 @@ exec "${process.execPath}" "${bundle}" "$@"
 `;
 
 mkdirSync(target, { recursive: true });
-// Only replace a file this script wrote: an unrelated `chief` in the target directory is left alone.
+// Only replace a wrapper this script wrote.
 if (existsSync(wrapper)) {
   const current = readFileSync(wrapper, "utf8");
   if (!current.includes("installed by `npm run install:cli`")) {
@@ -70,7 +57,6 @@ chmodSync(wrapper, 0o755);
 
 console.log(`installed ${wrapper}`);
 console.log(`  runs ${bundle}`);
-// The most common way for this to look broken: the directory is not on PATH.
 const path = (process.env.PATH ?? "").split(":").map((p) => resolve(p));
 if (!path.includes(target)) {
   console.log("");

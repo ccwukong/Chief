@@ -25,10 +25,7 @@ const compensate = z
   .strict()
   .refine((c) => !!c.prompt !== !!c.run, "compensate needs exactly one of `prompt` or `run`");
 
-/**
- * `when`: the step runs only if this value is true; otherwise it is skipped, and the steps after it go on (17.5). One
- * placeholder, like a loop's `until`, for the same reason: chief has no expression language.
- */
+/** One placeholder (no expression language); the step is skipped unless it is true, and later steps go on (17.5). */
 const when = z.string().min(1).optional();
 
 const common = {
@@ -37,9 +34,8 @@ const common = {
   when,
   cwd: z.string().optional(),
   timeout: duration.optional(),
-  /** The node performs writes that cannot be undone; chief asks before running it. */
+  /** chief asks before running the node unless `confirm: false`. */
   irreversible: z.boolean().optional(),
-  /** Set to false to skip the confirmation gate of an irreversible node. */
   confirm: z.boolean().optional(),
   compensate: compensate.optional(),
   position: z.object({ x: z.number(), y: z.number() }).optional(),
@@ -48,21 +44,14 @@ const common = {
 const agentFields = {
   type: z.literal("agent"),
   prompt: z.string().min(1),
-  /**
-   * Which MCP servers the node may use. Omitted: all the agent CLI is connected to (the agent
-   * decides). A list: only those. An empty list: none.
-   */
+  /** Omitted: every server the agent CLI is connected to. A list: only those. Empty: none. */
   mcp: z.array(z.string()).optional(),
   agent: z.string().optional(),
   model: z.string().optional(),
   "output-schema": z.any().optional(),
-  /**
-   * What the step is told about earlier steps without the prompt asking for it: the results of
-   * the steps directly before it (`previous`, the default), of every earlier step (`all`), or
-   * nothing (`none`). A result the prompt already refers to is never added twice.
-   */
+  /** Earlier results added to the prompt unasked (default `previous`); one the prompt already refers to is not added twice. */
   context: z.enum(["previous", "all", "none"]).optional(),
-  /** Built-in tool set: none (default), read-only, default, or an explicit list. */
+  /** Built-in tools; default `none`. */
   tools: z.union([z.enum(["none", "read-only", "default"]), z.array(z.string())]).optional(),
   "allowed-tools": z.array(z.string()).optional(),
   "disallowed-tools": z.array(z.string()).optional(),
@@ -89,31 +78,27 @@ const gateNode = z
     when,
     type: z.literal("gate"),
     kind: z.enum(["ask", "select", "approve", "input"]),
-    /** Text shown to the user above the form. Not an instruction (use `prompt` on an `ask` gate for that). */
+    /** Shown above the form; not an instruction (that is an ask gate's `prompt`). */
     message: z.string().optional(),
-    /** ask: what the human should be asked, in plain words. An agent turns it into a form when the run reaches the gate. */
+    /** ask: an agent turns this into a form when the run reaches the gate. */
     prompt: z.string().optional(),
-    /** ask: the model and agent CLI that work out the form. */
+    /** ask: used to work out the form. */
     model: z.string().optional(),
     agent: z.string().optional(),
-    /** select: the list to choose from. */
+    /** select only. */
     from: z.any().optional(),
     modes: z.array(z.enum(["all", "by-priority", "one-by-one"])).optional(),
-    /** approve: the value being approved (may be edited before approval). */
+    /** approve: may be edited before approval. */
     value: z.any().optional(),
-    /** input: context shown above the text box. */
+    /** input only. */
     summary: z.any().optional(),
     options: z.array(z.string()).optional(),
   })
   .strict();
 
 /**
- * Run another workflow as one step (17.2). The step's result is that run's result, so a long process is written as a
- * few small workflows instead of one large one — and a `for-each` over this step gives every item a run of its own,
- * with as many steps, loops and gates as that workflow has.
- *
- * `key` names the piece of work ("review-PROJ-12"): a run already started under that name is not started again.
- * `detach: true` starts the run and moves on without waiting for it.
+ * Run another workflow as one step (17.2); its result is that run's result. With `detach: true` it does not wait, and
+ * `key` stops a run already started under that name from being started again.
  */
 const workflowNode = z
   .object({
@@ -135,11 +120,7 @@ const innerNode = z.discriminatedUnion("type", [
   workflowNode.extend({ id: id.optional() }),
 ]);
 
-/**
- * Wait for something outside chief (17.1): run `check` every so often until `until` is true. Between checks the run
- * holds no process — it is parked like a run at a gate, and `chief serve` wakes it when the next check is due. After
- * `deadline` it stops checking and asks the person what to do. `until` reads the check as `{{check.output.<field>}}`.
- */
+/** Run `check` every `every` until `until` is true (17.1); parked between checks, no process held. Asks the person after `deadline`. */
 const waitNode = z
   .object({
     id,
@@ -169,11 +150,7 @@ const mapNode = z
   })
   .strict();
 
-/**
- * A step inside a `loop`. An agent step there may say whether each round continues its own conversation
- * (`session: continue`, the default: round 2 resumes round 1's session, so the reviser keeps what it already
- * read) or starts clean (`session: fresh`: a reviewer that should judge each round without its earlier opinion).
- */
+/** `session`: `continue` (default) resumes the agent's previous-round session; `fresh` starts clean each round. */
 const loopStep = z.discriminatedUnion("type", [
   agentNode.extend({ session: z.enum(["continue", "fresh"]).optional() }),
   scriptNode,
@@ -182,12 +159,7 @@ const loopStep = z.discriminatedUnion("type", [
   workflowNode,
 ]);
 
-/**
- * Repeat a short sequence of steps until a result is good enough (task 16.6). A container, like `for-each`,
- * so the graph itself stays acyclic: the steps in `nodes` run in the order written, then `until` is read.
- * `until` is a lookup, not an expression — one `{{round.<step>.output.<field>}}` whose value is true when
- * the loop is done — because chief has no expression language and should not grow one for this.
- */
+/** A container (16.6), so the graph stays acyclic: `nodes` run in order, then `until` (one lookup, not an expression) is read. */
 const loopNode = z
   .object({
     id,
@@ -203,12 +175,7 @@ const loopNode = z
 
 export const nodeSchema = z.discriminatedUnion("type", [agentNode, scriptNode, gateNode, mapNode, loopNode, waitNode, workflowNode]);
 
-/**
- * A run input, described so that a screen can ask for it in words (task 15.119). `path` is the
- * `{{inputs.<path>}}` dotted path; `type` is the ask gate's vocabulary, plus `number`, so chief keeps
- * one form language (`checkForm` / `AskGate`). Deliberately **no `default`**: the default is
- * `inputs[path]`, and one value with two sources is how they drift apart.
- */
+/** A declared run input (15.119). Deliberately no `default`: the default is `inputs[path]`, one source only. */
 const inputField = z
   .object({
     path: z.string().regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/, "a path is one or more segments of letters, digits, dashes and underscores, separated by dots"),
@@ -233,24 +200,21 @@ export const workflowSchema = z
     name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "workflow names are lower-case kebab-case"),
     description: z.string().optional(),
     agent: z.string().optional(),
-    /** `false`: no takeaway is written when a run of this workflow finishes (it can still be asked for on the run's page). */
+    /** `false`: no takeaway is written automatically when a run finishes. */
     takeaway: z.boolean().optional(),
-    /**
-     * The repository this workflow works on (17.4). Every run gets its own copy of it — a git worktree on its own
-     * branch — so two runs never write over each other, and the steps' folder is that copy.
-     */
+    /** Each run works in its own git worktree of this repository, on its own branch (17.4). */
     repo: z
       .object({
         path: z.string().min(1).refine((p) => !p.includes("{{"), "`repo.path` is a folder, written out; it cannot be a placeholder"),
-        /** The branch the run works on; made from `base` when it does not exist. Default `chief/run-<number>`. */
+        /** Made from `base` when it does not exist. Default `chief/run-<number>`. */
         branch: z.string().min(1).optional(),
         base: z.string().min(1).optional(),
-        /** `true`: the copy is left in place when the run ends. */
+        /** `true`: the worktree is left in place when the run ends. */
         keep: z.boolean().optional(),
       })
       .strict()
       .optional(),
-    /** Keep only this many finished runs of the workflow; older ones are deleted when a run completes (17.6). */
+    /** Older finished runs are deleted when a run completes (17.6). */
     "keep-runs": z.number().int().positive().optional(),
     budget: z.object({ "warn-usd": z.number().positive().optional(), "max-usd": z.number().positive().optional() }).strict().optional(),
     inputs: z.record(z.any()).default({}),
@@ -282,9 +246,7 @@ export function parseDuration(d: string | number | undefined, fallbackMs: number
   return Number(m[1]) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "ms" | "s" | "m" | "h" | "d"];
 }
 
-// ── output-schema shorthand ───────────────────────────────────────────────
-// `{ summary: string, items: [{ title, kind }] }`: a type name, null/"any" for anything,
-// an object of fields, or a one-element array describing the element.
+// output-schema shorthand: a type name, null/"any" for anything, an object of fields, or a one-element array.
 
 const TYPE_NAMES = ["string", "number", "boolean", "object", "array", "any"];
 
@@ -296,7 +258,7 @@ export function checkShorthand(schema: unknown, path = "output-schema"): string[
   return [`${path}: unsupported schema value`];
 }
 
-/** Validate a value against the shorthand. Returns a list of problems (empty when valid). */
+/** Problems found; empty when valid. */
 export function validateShorthand(schema: unknown, value: unknown, path = "$"): string[] {
   if (schema == null || schema === "any") return [];
   if (typeof schema === "string") {

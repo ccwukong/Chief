@@ -9,9 +9,8 @@ export const hermesHome = () => process.env.HERMES_HOME || join(homedir(), ".her
 export const hermesConfigPath = () => join(hermesHome(), "config.yaml");
 
 /**
- * NousResearch Hermes Agent (`hermes`) in one-shot machine mode
- * (`hermes chat -q "<prompt>" --format stream-json`).
- * Written from the published CLI reference; NOT verified against a real CLI (see docs/adapters/hermes.md).
+ * Hermes Agent one-shot (`hermes chat -q "<prompt>" --format stream-json`).
+ * Written from the docs; NOT verified against a real CLI (docs/adapters/hermes.md).
  */
 export class HermesAdapter implements AgentAdapter {
   readonly name = "hermes";
@@ -26,10 +25,7 @@ export class HermesAdapter implements AgentAdapter {
     return { name: this.name, found: true, path, version, ok: !!version, note: version ? "adapter not verified against a real Hermes CLI" : "could not read the version" };
   }
 
-  /**
-   * Hermes keeps its servers under `mcp_servers:` in `~/.hermes/config.yaml` (`$HERMES_HOME` when set)
-   * and manages them with `hermes mcp`. chief reads the file, never runs the CLI for the list.
-   */
+  /** `mcp_servers:` in `~/.hermes/config.yaml` (or `$HERMES_HOME`), read from the file. */
   async discoverMcp() {
     const file = hermesConfigPath();
     if (!existsSync(file)) return [];
@@ -46,10 +42,7 @@ export class HermesAdapter implements AgentAdapter {
     }));
   }
 
-  /**
-   * There is no documented model list: `hermes model` is an interactive provider/model wizard, and
-   * `hermes chat` takes a free `-m`. Return nothing with the reason rather than a list chief invented.
-   */
+  /** No documented model list (`hermes model` is an interactive wizard). */
   async listModels(): Promise<{ models: ModelChoice[]; note?: string }> {
     return { models: [], note: "Hermes has no model-list command (`hermes model` is interactive), so this step uses the CLI's own default model; leave the model empty or name one Hermes accepts" };
   }
@@ -66,11 +59,7 @@ export class HermesAdapter implements AgentAdapter {
     return ["chat", "-q", prompt, ...this.flags(req)];
   }
 
-  /**
-   * Hermes has no per-invocation switch to hide a configured server, and no documented flag that names
-   * the servers one run may use (`-t` enables toolsets, not servers). Scoping is by instruction, as for
-   * Grok Build and Antigravity.
-   */
+  /** No per-run way to scope servers (`-t` enables toolsets, not servers), so scoping is by instruction. */
   scopeNote(req: AgentRequest): string {
     if (req.resumeSessionId || req.unrestricted) return "";
     const names = req.servers.map((s) => s.config?.cli_name ?? s.name);
@@ -80,18 +69,12 @@ export class HermesAdapter implements AgentAdapter {
   }
 
   /**
-   * chief's default is `tools: none`, but Hermes has no documented per-run way to switch its toolsets
-   * off: `-t/--toolsets` only *enables* a comma-separated set, and which toolsets exist is a property
-   * of `~/.hermes/config.yaml` (`hermes tools`). There is no "enable none" and no read-only mode.
-   * Passing `-t` with the names chief uses for Claude Code would be a lie, so nothing is passed: a
-   * Hermes step runs with whatever toolsets that installation has enabled. This is a documented
-   * limitation (docs/adapters/hermes.md, README "Limits worth knowing"), not a silent grant by chief.
+   * Hermes cannot switch toolsets off per run (`-t` only enables), so `builtinTools` is not honoured: a step runs
+   * with the installation's enabled toolsets. Documented limitation (docs/adapters/hermes.md).
    */
   async run(req: AgentRequest): Promise<AgentResult> {
     const prompt = req.prompt + this.scopeNote(req);
     const argv = [this.bin, ...this.buildArgs(req, prompt)];
-    // The prompt is an argv entry (`-q <prompt>`) and is recorded in its own row, so the command line
-    // keeps the flags and not a second copy of it (the Grok Build adapter does the same).
     const logged = [this.bin, "chat", ...this.flags(req)];
     req.onEvent?.({ type: "sent", argv: logged, prompt });
 
@@ -114,7 +97,7 @@ export class HermesAdapter implements AgentAdapter {
           req.onEvent?.({ type: "init", session_id: String(d.session_id ?? sessionId ?? ""), model: d.model });
         } else if (d.type === "text") {
           if (typeof d.text === "string" && d.text) {
-            // A delta, not the reply: accumulated here and in the record, never counted twice.
+            // A delta, not the reply.
             streamed += d.text;
             req.onEvent?.({ type: "text", text: d.text });
           }
@@ -143,8 +126,7 @@ export class HermesAdapter implements AgentAdapter {
     if (r.stopped === "pause") return { ...base, text: "", error: null, interrupted: true, cancelled: false };
     if (r.stopped === "cancel") return { ...base, text: "", error: "cancelled", interrupted: false, cancelled: true };
 
-    // The documented contract: the terminal `result` record says the outcome and the process exit code
-    // matches its `exit_code`. The fallback covers a CLI that died before printing it.
+    // The terminal `result` record is authoritative; the exit code covers a CLI that died before printing it.
     const code = result ? Number(result.exit_code ?? r.code ?? -1) : (r.code ?? -1);
     const failure = String(result?.error ?? "").trim();
 
@@ -154,13 +136,11 @@ export class HermesAdapter implements AgentAdapter {
     let error: string | null = null;
     if (r.spawnError) error = `could not start ${this.bin}: ${r.spawnError}`;
     else if (r.timedOut) error = "agent timed out";
-    // 75 (EX_TEMPFAIL): a provider that was rate-limited, overloaded or out of quota. Said plainly, so
-    // a person knows it is worth retrying rather than a fault in the step.
+    // 75 (EX_TEMPFAIL): provider rate-limited, overloaded or out of quota.
     else if (code === 75) error = "Hermes could not complete the turn: the model provider was rate-limited, overloaded or out of quota (Hermes exit code 75). This is not the step's fault — retry this run.";
     else if (!result) error = `agent exited (code ${code}) without a result: ${r.stderr.trim().slice(0, 500) || "no output"}`;
     else if (code !== 0 || failure) error = `agent reported an error${code !== 0 ? ` (exit code ${code})` : ""}: ${(failure || r.stderr.trim() || "no error message given").slice(0, 500)}`;
 
-    // `result.text` is the whole reply; the deltas are the only fallback when it is absent.
     return { ...base, text: String(result?.text || streamed), error, interrupted: false, cancelled: false };
   }
 }

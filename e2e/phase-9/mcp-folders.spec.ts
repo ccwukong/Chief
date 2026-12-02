@@ -55,31 +55,27 @@ test("E9.34-1 servers are read for the folder a step runs in, and a folder-only 
 
   const s = await chief.serve();
   try {
-    // Each folder's own list.
     const inA = await s.api("GET", "/api/mcp?workflow=wa"), inB = await s.api("GET", "/api/mcp?workflow=wb");
     expect(names(inA.body)).toContain("localgit");
     expect(names(inB.body)).not.toContain("localgit");
     expect(names(inB.body)).toContain("github-custom");
     expect(inA.body.every((r: any) => r.folder === a)).toBe(true);
 
-    // A node may tick the folder-only server in A's folder, not in B's.
     const okA = (await s.api("POST", "/api/workflows/validate", { yaml: `name: wa2\nnodes:\n  - { id: u, type: agent, mcp: [localgit], prompt: hi }\n`, base_dir: a })).body;
     expect(okA.errors).toEqual([]);
     expect(okA.environment).toEqual([]);
     const inBad = (await s.api("POST", "/api/workflows/validate", { yaml: `name: wb2\nnodes:\n  - { id: u, type: agent, mcp: [localgit], prompt: hi }\n`, base_dir: b })).body;
     expect(inBad.environment.join(" ")).toMatch(/has no MCP server named "localgit"/);
 
-    // Running A: the step with no servers has the folder-only one blocked; the step that ticked it may use it;
-    // the step with its own cwd gets that folder's servers.
     const run = (await s.api("POST", "/api/runs", { workflow: "wa" })).body.run.id;
     await status(s, run, "completed");
     const call = (word: string) => chief.calls().find((x) => x.prompt.startsWith(word))!;
     const none = call("None"), conn = call("Conn"), uses = call("Uses"), away = call("Away");
-    // No servers: strict mode with an empty server list, so not even the folder's own server is there.
+    // Strict mode with an empty server list: not even the folder's own server.
     expect(none.cwd).toBe(a);
     expect(none.argv).toContain("--strict-mcp-config");
     expect(JSON.parse(none.argv[none.argv.indexOf("--mcp-config") + 1])).toEqual({ mcpServers: {} });
-    // A claude.ai connector ticked: every other server of the folder is blocked by name, the folder-only one included.
+    // A claude.ai connector ticked: every other server of the folder is blocked by name.
     expect(flagValues(conn.argv, "--allowedTools")).toContain("mcp__claude_ai_GitHub_Custom");
     expect(flagValues(conn.argv, "--disallowedTools")).toContain("mcp__localgit");
     expect(flagValues(uses.argv, "--allowedTools")).toContain("mcp__localgit");
@@ -103,14 +99,14 @@ test("E9.34-3 a resume reads the servers again, so a fixed connection is seen", 
   try {
     const run = (await s.api("POST", "/api/runs", { workflow: "wr" })).body.run.id;
     const waiting = await status(s, run, "waiting_gate");
-    // The connection breaks while the run waits; the agent reports it and the step fails with its error.
+    // The connection breaks while the run waits.
     folderServers(a, ["authgit: https://example.test/mcp (HTTP) - ! Needs authentication"]);
     await s.api("POST", `/api/gates/${waiting.gates[0].id}/answer`, { answer: { decision: "approve" } });
     let d = await status(s, run, "failed");
     expect(d.node_runs.find((n: any) => n.node_id === "pr").error).toContain("404 Not Found");
     const callsBefore = chief.calls().length;
 
-    // Resumed while it still needs authentication: the servers are read again and the step fails at once, without calling the CLI.
+    // Still needs authentication: the servers are read again and the step fails without calling the CLI.
     const reads0 = chief.mcpReads().control;
     await s.api("POST", `/api/runs/${run}/resume`);
     d = await status(s, run, "failed");
@@ -118,7 +114,6 @@ test("E9.34-3 a resume reads the servers again, so a fixed connection is seen", 
     expect(d.node_runs.filter((n: any) => n.node_id === "pr").at(-1).error).toMatch(/not connected to MCP server "authgit"/);
     expect(chief.calls().length).toBe(callsBefore);
 
-    // Fixed, then resumed: the step runs again and the run completes.
     folderServers(a, ["authgit: https://example.test/mcp (HTTP) - ✔ Connected"]);
     await s.api("POST", `/api/runs/${run}/resume`);
     d = await status(s, run, "completed");
@@ -170,12 +165,11 @@ test("E9.35-1 chief serve prints a log of what it does", async ({ chief }) => {
     line(new RegExp(`run #${run} \\(logged\\) completed`));
     line(/MCP servers of claude-code in \/.+: 5 \(1 not connected\) \(\d+ ms\)/);
     line(/DELETE \/api\/runs\/999 404 \d+ms: run 999 not found/);
-    // What the page asks all the time is not in it.
+    // Requests the page polls are not logged.
     expect(out).not.toMatch(/GET \/api\/runs /);
     expect(out).not.toMatch(/\/api\/drafts/);
   } finally { await s.stop(); }
 
-  // CHIEF_LOG=debug: every request too.
   const d = await chief.serve({ env: { CHIEF_LOG: "debug" } });
   try {
     await d.api("GET", "/api/runs");
@@ -183,7 +177,6 @@ test("E9.35-1 chief serve prints a log of what it does", async ({ chief }) => {
     expect(d.output()).toContain("every request (CHIEF_LOG=debug)");
   } finally { await d.stop(); }
 
-  // Other commands print no log lines: their output is their result.
   const listed = chief.run(["runs", "list", "--json"]);
   expect(() => JSON.parse(listed.stdout)).not.toThrow();
   expect(chief.run(["mcp", "list", "--json"]).stdout.trim().startsWith("[")).toBe(true);

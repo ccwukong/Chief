@@ -35,7 +35,7 @@ export function scriptHash(path: string, sb: any): string | null {
   return createHash("sha256").update(readFileSync(path)).update(JSON.stringify({ network: !!sb?.network, write: sb?.write ?? [], env: sb?.env ?? [] })).digest("hex");
 }
 
-/** Every script in a workflow that widens the sandbox, with the hash an approval must match. */
+/** Scripts that widen the sandbox, with the hash an approval must match. */
 export function widenedScripts(wf: Workflow, baseDir: string) {
   const out: { key: string; nodeId: string; path: string; sandbox: any; hash: string | null }[] = [];
   const add = (key: string, nodeId: string, run: string, sb: any) => {
@@ -65,10 +65,7 @@ function recordSideEffects(ctx: Ctx, nr: NodeRunRow, list: unknown) {
   }
 }
 
-/**
- * Confirmation before a node declared `irreversible`. Returns whether the node may run now.
- * A rejection cancels the node and the run.
- */
+/** Confirmation before an `irreversible` node; a rejection cancels the node and the run. */
 function irreversibleGate(ctx: Ctx, node: any, nr: NodeRunRow, preview: unknown): "proceed" | "wait" | "rejected" {
   if (!node.irreversible || node.confirm === false || nr.state?.confirmed) return "proceed";
   const gate = ctx.store.latestGateFor(nr.id);
@@ -91,7 +88,7 @@ function irreversibleGate(ctx: Ctx, node: any, nr: NodeRunRow, preview: unknown)
 // ── agent ─────────────────────────────────────────────────────────────────
 
 const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-/** Does the server an agent named refer to this server (by short name, CLI name or tool prefix)? */
+/** Matches by short name, CLI name or tool prefix. */
 const sameServer = (s: { name: string; config: any }, named: unknown) => {
   const n = norm(named);
   return !!n && [s.name, s.config?.cli_name, s.config?.tool_prefix, String(s.config?.cli_name ?? "").replace(/^claude\.ai\s+/i, "")].some((x) => norm(x) === n);
@@ -100,7 +97,7 @@ const sameServer = (s: { name: string; config: any }, named: unknown) => {
 const MAX_INFRA_RETRIES = 1;
 const MAX_REPAIRS = 1;
 
-/** Text a step wrote outside its JSON result, when it is more than a passing remark. */
+/** A step's prose outside its JSON result, when longer than a passing remark. */
 const substantial = (reply: unknown) => (typeof reply === "string" && reply.trim().length > 200 ? reply.trim() : "");
 
 function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
@@ -110,14 +107,9 @@ function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
   return text.slice(0, limit) + `\n…[truncated by Chief: ${text.length - limit} more characters]`;
 }
 
-/**
- * What an agent step is told about earlier steps without its prompt asking for it. Each agent
- * call is its own session; what the steps of a run share is the stored result of every step
- * (free-form JSON), and this hands the relevant ones to the next step.
- */
+/** Earlier results appended to an agent prompt unasked (`context`); steps share results, not sessions. */
 function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed = false): string {
-  // `resumed`: a loop step continuing its own conversation. It already holds what came before the loop and its own last
-  // answer, so it is given only what is new to it: this round so far, and what the *other* steps said last round.
+  // `resumed`: a loop step continuing its own session gets only what is new: this round so far, and the other steps' last round.
   const mode: string = resumed ? "resumed" : node.context ?? "previous";
   if (mode === "none") return "";
   const refs = collectRefs(node.prompt);
@@ -132,17 +124,12 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed
     parts.push(`### ${title}\n\`\`\`json\n${text}\n\`\`\``);
   };
   if (nr.parent_node_run_id != null && !scope.loop && !scope.wait) {
-    // Inside a for-each the step is about its item; the list it came from is not repeated for every item.
     if (scope.item !== undefined && !refs.some((r) => r.path[0] === "item")) block("The item this step is about", scope.item);
   } else {
-    // A step of a loop stands where its loop stands in the graph: what came before the loop came before it.
-    // A wait's check stands where its wait stands.
+    // A loop step or wait check stands where its container stands in the graph.
     const topId: string = scope.loop?.id ?? scope.wait?.id ?? node.id;
     const referred = new Set(refs.filter((r) => r.path[0] === "nodes").map((r) => r.path[1]));
-    // "previous": the steps directly before this one. A gate whose answer is only a decision or a
-    // comment (an input gate, an approve gate without a value) does not carry what it was asked
-    // about, so the steps before such a gate are given too. A gate that passes the data on itself
-    // (select, ask, approve with a value) stands for it: its answer says what to work on.
+    // A comment-only gate (input, approve without a value) does not carry what it was about, so look through it.
     const behind = new Map<string, string>();
     const previous = (id: string, seen = new Set<string>()): string[] => predecessors(ctx.def, id).flatMap((p) => {
       if (seen.has(p)) return [];
@@ -162,8 +149,6 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed
       if (reply) parts.push(`### What step "${id}" wrote besides its result\n${clip(ctx, nr, `text of step "${id}"`, reply)}`);
     }
     if (scope.loop) {
-      // And inside the loop: what this round has produced so far, then what the round before ended with — each only
-      // where the prompt does not already place it.
       const named = (root: string) => new Set(refs.filter((r) => r.path[0] === root).map((r) => r.path[1]));
       const thisRound = named("round"), lastRound = named("previous");
       for (const [id, r] of Object.entries<any>(scope.round ?? {})) if (!thisRound.has(id)) block(`Result of step "${id}" in this round (round ${scope.loop.round})`, r.output);
@@ -178,7 +163,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
   let nr = nr0;
   const reload = () => (nr = ctx.store.getNodeRun(nr.id)!);
   const adapterName = defaultAdapter(ctx, node);
-  // The servers of the folder the CLI runs in: they differ per folder (local scope, .mcp.json).
+  // MCP servers differ per folder (local scope, .mcp.json).
   const { servers, all, errors, unrestricted } = resolveServers(ctx.store, adapterName, node.mcp, agentFolder(node, ctx.mcpDir ?? ctx.baseDir));
   if (errors.length) return fail(ctx, nr, errors.join("; "));
   let adapter;
@@ -187,7 +172,6 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
   // Checked before any gate answer is consumed, so a blocked node keeps its answer.
   if (budgetBlocked(ctx)) return;
 
-  // Decide what to send first: a fresh prompt, an answer to a question, or a resume nudge.
   let prompt: string | undefined;
   let resume: string | null = null;
   const state = () => nr.state ?? {};
@@ -210,9 +194,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     const gateState = irreversibleGate(ctx, node, nr, rendered.slice(0, 2000));
     if (gateState !== "proceed") return;
     reload();
-    // In a loop, a step's next round continues its own conversation unless it says `session: fresh`: the reviser
-    // already holds what it read and wrote, and is sent only what is new. The session is the same step's, one round
-    // back — never another step's (steps share results, not a conversation).
+    // In a loop, resume this same step's session from the round before unless `session: fresh`.
     const before = scope.loop && scope.loop.round > 1 && node.session !== "fresh" && nr.parent_node_run_id != null
       ? ctx.store.latestNodeRun(ctx.runId, node.id, nr.parent_node_run_id, scope.loop.round - 2) : null;
     if (before?.status === "completed" && before.session_id) {
@@ -240,7 +222,6 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       onEvent: (e) => {
         if (e.type === "init") ctx.store.updateNodeRun(nr.id, { session_id: e.session_id });
         if (e.type === "sent") {
-          // The size shown for the node is that of the first prompt exactly as the CLI received it.
           if (!resume) { const cur = ctx.store.getNodeRun(nr.id)!; ctx.store.updateNodeRun(nr.id, { input: { ...(cur.input ?? {}), prompt_chars: e.prompt.length, est_tokens: estimateTokens(e.prompt) } }); }
           record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: adapterName, cwd, resume: resume ?? null });
           record(ctx, nr, "in", "prompt", e.prompt, { resume: resume ?? null });
@@ -267,7 +248,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     if (res.cancelled) return setStatus(ctx, nr, "cancelled");
 
     if (res.error) {
-      // Infrastructure failure. Never retried once the node has reported a write.
+      // Infrastructure failure: never retried once the node has reported a write.
       const retries = state().infra_retries ?? 0;
       const hasEffects = ctx.store.sideEffects({ nodeRunId: nr.id }).length > 0;
       if (retries < MAX_INFRA_RETRIES && !hasEffects) {
@@ -287,7 +268,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     else if (!parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) problem = "the JSON block must be an object";
     else {
       value = parsed.value;
-      // Only a server this node was given counts; a report about any other server is ordinary output.
+      // Only a server this node was given counts as unavailable.
       const lost = value.status === "mcp_unavailable" && servers.some((s) => sameServer(s, value.server));
       if (value.status === "mcp_unavailable" && !lost) delete value.status;
       if (mode === "forward" && value.status !== "needs_input" && !lost) {
@@ -310,7 +291,6 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     }
 
     if (mode === "forward") recordSideEffects(ctx, nr, value.side_effects);
-    // The agent CLI could not use a server this node depends on: report its error, do not retry.
     if (value.status === "mcp_unavailable") {
       return fail(ctx, nr, `MCP server "${String(value.server ?? "unknown")}" is not available in ${adapterName}: ${String(value.error ?? "no error message given")}`);
     }
@@ -318,7 +298,6 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       openGate(ctx, { nodeRun: nr, kind: "approve", reason: "needs_input", payload: { message: String(value.question ?? "The agent needs your input."), value: value.proposed ?? null } });
       return setStatus(ctx, nr, "waiting_gate");
     }
-    // What the agent wrote outside its JSON block is kept with the step (see `earlierResults`).
     return setStatus(ctx, nr, "completed", { output: value, state: { ...state(), reply: proseOf(res.text) } });
   }
 }
@@ -387,11 +366,11 @@ export async function runScript(ctx: Ctx, node: any, nr: NodeRunRow, scope: any,
 
 const byPriority = (a: any, b: any) => String(a?.priority ?? "~").localeCompare(String(b?.priority ?? "~"));
 
-// ── ask gate: the form is worked out by an agent from a plain-language instruction ──────────
+// ── ask gate: an agent works out the form ─────────────────────────────────
 
 const FIELD_TYPES = ["choose-many", "choose-one", "text", "long-text", "yes-no"];
 
-/** Check what the agent returned as a form. Returns a problem, or the cleaned form. */
+/** A problem string, or the cleaned form. */
 export function checkForm(v: any): string | { title: string; description: string; fields: any[]; submit_label?: string } {
   if (!v || typeof v !== "object" || Array.isArray(v)) return "the form must be a JSON object";
   if (!Array.isArray(v.fields) || v.fields.length === 0) return "`fields` must be a list with at least one question";
@@ -444,7 +423,7 @@ const formPrompt = (instruction: string, previous: string, prose: string) => [
   "- If the instruction names what the answers should be called, use those names as ids.",
 ].join("\n");
 
-/** Ask an agent to turn the gate's instruction into a form. Returns null when the node was stopped or failed. */
+/** Null when the node was stopped or failed. */
 async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: any): Promise<ReturnType<typeof checkForm> | null> {
   const adapterName = defaultAdapter(ctx, node);
   let adapter;
@@ -493,7 +472,6 @@ async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
   return null;
 }
 
-/** Turn the person's answer to a generated form into the gate's output. */
 function askOutput(fields: any[], values: Record<string, any>) {
   const out: Record<string, any> = {};
   const lines: string[] = [];
@@ -504,7 +482,7 @@ function askOutput(fields: any[], values: Record<string, any>) {
       const picked: number[] = Array.isArray(v) ? v : [];
       out[f.id] = picked.map((i) => f.options[i].value);
       lines.push(`${f.label}: ${picked.length ? picked.map((i) => f.options[i].label).join("; ") : "(none)"}`);
-      // The one list question also answers "what was left out", and is available as `selected` whatever it was called.
+      // A single choose-many also yields `unselected`, and `selected` whatever its id.
       if (many.length === 1) {
         out.unselected = f.options.filter((_: any, i: number) => !picked.includes(i)).map((o: any) => o.value);
         if (!("selected" in out)) out.selected = out[f.id];
@@ -536,7 +514,7 @@ export async function runGate(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
       payload = { message: node.message ?? "Choose the items to work on.", items, modes: node.modes ?? ["all", "by-priority", "one-by-one"] };
     } else if (node.kind === "approve") {
       payload = { message: node.message ?? "Approve to continue.", value: node.value === undefined ? null : renderAny(ctx, nr, node.value, scope) };
-      // Inside a loop there is a third answer: not this yet — here is what to change. It ends the round, not the run.
+      // In a loop, "revise" ends the round, not the run.
       if (scope.loop) payload = { ...payload, revise: true, round: scope.loop.round, "max-rounds": scope.loop["max-rounds"] };
     } else {
       payload = { message: node.message ?? "Your feedback?", summary: node.summary === undefined ? null : renderAny(ctx, nr, node.summary, scope), options: node.options ?? [] };
@@ -579,7 +557,7 @@ export async function runGate(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
   const output = { text: a.text ?? "", option: a.option ?? null };
   setStatus(ctx, nr, "completed", { output });
   if (a.option === "restart") {
-    // A new run of the same workflow; unfinished map items and the feedback are carried over.
+    // Unfinished for-each items and the feedback carry over to the new run.
     const run = getRun(ctx);
     const unfinished: any[] = [];
     for (const top of ctx.def.nodes) {
@@ -649,11 +627,7 @@ export async function runMap(ctx: Ctx, node: MapNode, nr0: NodeRunRow, scope: an
 
 const truthy = (v: unknown) => v === true || (typeof v === "string" && /^(true|yes|approved|done|pass(ed)?)$/i.test(v.trim()));
 
-/**
- * Read a yes/no value: a `when`, a loop's `until`, a wait's `until`. It is one placeholder. When the step it reads was
- * skipped (its own `when` was not true) the field it names is not there, and that reads as "no" — an optional step that
- * did not run has not said yes — instead of failing the run over a result nobody produced.
- */
+/** Reads a `when` / `until` placeholder. A field of a skipped step reads as false instead of failing. */
 function flag(ctx: Ctx, nr: NodeRunRow, expr: unknown, scope: any): boolean {
   try { return truthy(renderAny(ctx, nr, expr, scope)); }
   catch (e) {
@@ -667,14 +641,8 @@ function flag(ctx: Ctx, nr: NodeRunRow, expr: unknown, scope: any): boolean {
 }
 
 /**
- * Repeat the loop's steps until `until` is true (task 16.6).
- *
- * A round is the loop's steps run once, in the order written. Each step of a round is a child of the loop's node run
- * with `item_index` = the round (0-based) — the same two columns a for-each uses for its items, so a round needs no
- * column of its own and every round's prompt, reply and answer stays in the record beside the others.
- *
- * It is re-entered like any step: on every pass it walks from the round it was in, and a step that already finished is
- * returned as it is. So a round that stopped at a gate picks up exactly there.
+ * 16.6. Each round's steps are children of the loop's node run with `item_index` = round (0-based), as for-each items.
+ * Re-entered on every pass; finished steps are returned as they are, so a round stopped at a gate resumes there.
  */
 export async function runLoop(ctx: Ctx, node: LoopNode, nr0: NodeRunRow, scope: any, exec: ExecFn): Promise<void> {
   let nr = nr0;
@@ -689,8 +657,7 @@ export async function runLoop(ctx: Ctx, node: LoopNode, nr0: NodeRunRow, scope: 
     const out: Record<string, { output: any; reply: string }> = {};
     for (const s of steps) {
       const c = round >= 0 ? ctx.store.latestNodeRun(ctx.runId, s.id, nr.id, round) : null;
-      // Round 1 has no round before it: every step is there with an empty result, so `{{previous.x.output.text}}`
-      // reads as nothing instead of failing the first round.
+      // Before round 1, `{{previous.…}}` reads as empty instead of failing.
       out[s.id] = c?.status === "completed" ? { output: c.output, reply: typeof c.state?.reply === "string" ? c.state.reply : "" } : { output: EMPTY_RESULT, reply: "" };
     }
     return out;
@@ -706,7 +673,6 @@ export async function runLoop(ctx: Ctx, node: LoopNode, nr0: NodeRunRow, scope: 
     const round: number = nr.state!.round;
     const limit: number = node["max-rounds"] + (nr.state!.extra ?? 0);
 
-    // The limit was reached on an earlier pass and a person was asked what to do.
     const gate = ctx.store.latestGateFor(nr.id);
     if (gate?.reason === "loop_limit" && gate.status !== "consumed") {
       if (gate.status !== "answered") return;
@@ -758,16 +724,8 @@ export async function runLoop(ctx: Ctx, node: LoopNode, nr0: NodeRunRow, scope: 
 // ── wait ──────────────────────────────────────────────────────────────────
 
 /**
- * Wait for something outside chief (task 17.1): run the check, read `until`, and if it is not true yet, park the run
- * until the next check is due.
- *
- * "Parked" is a gate the *clock* answers. The run reaches it, becomes `waiting_gate` and its loop ends, exactly as at a
- * gate for a person — so a run that waits three days holds no process for three days — and `chief serve` answers the
- * gate when `next_at` has passed (server/scheduler.ts). A person can answer it too: check now, go on without waiting,
- * or stop. After `deadline` the gate is a real question, and nothing is checked until it is answered.
- *
- * Every check is a child of this step's node run with `item_index` = its number, the two columns a for-each uses for
- * its items and a loop for its rounds, so each check's prompt, reply and cost stay in the run's record.
+ * 17.1. Parked between checks on a gate the clock answers: `chief serve` answers it when `next_at` has passed
+ * (server/scheduler.ts). Checks are children of this node run with `item_index` = check number.
  */
 export async function runWait(ctx: Ctx, node: WaitNode, nr0: NodeRunRow, scope: any, exec: ExecFn): Promise<void> {
   let nr = nr0;
@@ -797,17 +755,16 @@ export async function runWait(ctx: Ctx, node: WaitNode, nr0: NodeRunRow, scope: 
     }
 
     const n: number = nr.state.checks;
-    // A check never continues an earlier check's conversation: each one looks at the world as it is now.
+    // Each check starts a fresh session.
     const c = await exec(ctx, { ...node.check, session: "fresh" }, { ...scope, wait: { id: node.id, checks: n + 1 } }, nr.id, n);
     if (c.status === "cancelled") return setStatus(ctx, reload(), "cancelled");
     if (c.status === "interrupted") return move("interrupted");
-    // The check asked a question of its own, or is itself waiting to be confirmed.
     if (c.status !== "completed" && c.status !== "failed") return move("waiting_gate");
 
     let done = false;
     let fails: number = nr.state.fails ?? 0;
     if (c.status === "failed") {
-      // One failed check is the weather (a service that did not answer); three in a row is a broken check.
+      // Tolerate transient failures; three in a row fails the step.
       fails++;
       event(ctx, "wait_check_failed", { node_id: nr.node_id, check: n + 1, error: c.error }, nr.id);
       if (fails >= 3) return fail(ctx, reload(), `the check failed ${fails} times in a row: ${c.error ?? "failed"}`.slice(0, 1000));
@@ -841,7 +798,7 @@ export async function runWait(ctx: Ctx, node: WaitNode, nr0: NodeRunRow, scope: 
 
 // ── workflow (run another workflow as a step) ─────────────────────────────
 
-/** What a called run hands back: every top-level step's result, and the last step's as `result`. */
+/** Every top-level step's result, and the last step's as `result`. */
 function runResult(ctx: Ctx, runId: number) {
   const run = ctx.store.getRun(runId)!;
   const def = run.definition as Workflow;
@@ -851,11 +808,7 @@ function runResult(ctx: Ctx, runId: number) {
   return { run_id: runId, workflow: ctx.store.getWorkflow(run.workflow_id)?.name ?? null, status: run.status, result: nodes[order[order.length - 1]] ?? null, nodes };
 }
 
-/**
- * Run another workflow as one step (task 17.2). The run it starts is an ordinary run — its own page, its own gates,
- * its own budget — driven here, inside the caller's loop, until it ends or blocks. When it blocks (a gate, a wait),
- * this step waits with it; the engine drives the caller again when the called run moves (`driveRun`).
- */
+/** 17.2. The called run is driven here until it ends or blocks; `driveRun` wakes the caller when it moves. */
 export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: any): Promise<void> {
   let nr = nr0;
   const reload = () => (nr = ctx.store.getNodeRun(nr.id)!);
@@ -877,7 +830,7 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
     childId = child.id;
     ctx.store.updateNodeRun(nr.id, { state: { ...(nr.state ?? {}), run_id: childId }, input: { ...(nr.input ?? {}), workflow: node.workflow, inputs, ...(key ? { key } : {}) } });
     event(ctx, "run_called", { node_id: nr.node_id, run_id: childId, workflow: node.workflow, detached: !!node.detach }, nr.id);
-    // Left to itself: `chief serve` starts it when it has room, and this step is done.
+    // Detached: `chief serve` starts it when it has room.
     if (node.detach) return setStatus(ctx, reload(), "completed", { output: { run_id: childId, workflow: node.workflow, started: true, status: "pending" } });
     setStatus(ctx, reload(), "running");
   }
@@ -886,7 +839,7 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
   if (!child) return fail(ctx, reload(), `run #${childId}, which this step started, no longer exists`);
   const elsewhere = !!child.owner_pid && child.owner_pid !== process.pid && isAlive(child.owner_pid);
   if (!elsewhere) {
-    // Reached again after the caller was resumed: the called run is resumed with it, where it stopped.
+    // After the caller is resumed, the called run is resumed with it.
     if (child.status === "failed" || child.status === "paused" || child.status === "interrupted") {
       const r = resumeRun(ctx.store, childId);
       await driveRun(ctx.store, childId, { retryFailed: r.retryFailed });
@@ -895,7 +848,7 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
     }
   }
   child = ctx.store.getRun(childId)!;
-  // What the called run spent is this step's spending, so the caller's totals and budget see it.
+  // Counted toward the caller's totals and budget.
   ctx.store.updateNodeRun(nr.id, { usage: sumUsage(null, { ...emptyUsage(), input_tokens: child.tokens_in, output_tokens: child.tokens_out, cost_usd: child.cost_usd }) });
   refreshTotals(ctx);
   reload();
@@ -910,12 +863,12 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
   move("waiting_gate");
 }
 
-/** What a step "produced" in the round before round 1: nothing, in a shape a prompt can still read fields of. */
+/** A loop step's result before round 1: any field reads as empty. */
 const EMPTY_RESULT = Object.freeze({ text: "", value: null, approved: false, feedback: "", [NOTHING_YET]: true });
 
 export type ExecFn = (ctx: Ctx, node: any, scope: any, parentId?: number | null, itemIndex?: number | null) => Promise<NodeRunRow>;
 
-/** Get or create the node run for a node (or one map child) and move it as far as it can go. */
+/** Get or create the node run for a node (or one child) and move it as far as it can go. */
 export const execNode: ExecFn = async (ctx, node, scope, parentId = null, itemIndex = null) => {
   let nr = ctx.store.latestNodeRun(ctx.runId, node.id, parentId, itemIndex);
   if (nr?.status === "failed" && ctx.retryFailed) {
@@ -925,8 +878,7 @@ export const execNode: ExecFn = async (ctx, node, scope, parentId = null, itemIn
   if (!nr) nr = ctx.store.createNodeRun({ run_id: ctx.runId, node_id: node.id, node_type: node.type, parent_node_run_id: parentId, item_index: itemIndex, input: scope.item !== undefined ? { item: scope.item } : undefined });
   if (TERMINAL_NODE.includes(nr.status) || shouldStop(ctx)) return nr;
   try {
-    // `when`: read once, before the step does anything. A step that is skipped is completed with nothing to show, so
-    // the steps after it go on (task 17.5).
+    // `when` is read once; a skipped step completes so later steps go on (17.5).
     if (node.when !== undefined && nr.status === "pending" && !nr.state?.when_passed) {
       if (!flag(ctx, nr, node.when, scope)) {
         event(ctx, "node_skipped", { node_id: nr.node_id, when: node.when }, nr.id);

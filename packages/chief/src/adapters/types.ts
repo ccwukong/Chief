@@ -17,7 +17,6 @@ export interface AgentRequest {
   /** Continue this CLI session instead of starting a new one. */
   resumeSessionId?: string | null;
   model?: string;
-  /** Servers this node may use. */
   servers: McpServerRow[];
   /** True when the node was not restricted: `servers` is simply everything the CLI can use. */
   unrestricted?: boolean;
@@ -35,7 +34,6 @@ export interface AgentRequest {
 }
 
 export interface AgentResult {
-  /** Final assistant text. */
   text: string;
   sessionId: string | null;
   usage: Usage;
@@ -47,7 +45,6 @@ export interface AgentResult {
   denials: string[];
   /** The exact command line, for the run log (the prompt is not part of it). */
   argv: string[];
-  /** What the CLI wrote to stderr, for the run record. */
   stderr?: string;
 }
 
@@ -55,22 +52,14 @@ export interface ModelChoice { value: string; label: string; description?: strin
 
 export interface AdapterInfo { name: string; found: boolean; path: string | null; version: string | null; minVersion?: string; ok: boolean; note?: string }
 
-/**
- * One change to a CLI's MCP list, expressed in chief's terms rather than that CLI's syntax.
- *
- * chief does not write MCP configuration. Where a CLI has a command for adding or removing a server,
- * chief **runs that command** — the CLI stays the owner of its own file, and the argv is shown to the
- * person before it is executed. A CLI with no such command gets no `mcpWrite` and no button.
- */
+/** One change to a CLI's MCP list. chief never writes MCP config itself: it runs the CLI's own add/remove command, shown to the person first. */
 export interface McpWriteRequest {
   action: "add" | "remove";
   /** The name the CLI knows the server by. */
   name: string;
   transport?: "stdio" | "http" | "sse";
-  /** stdio: the program to run, and its arguments. */
   command?: string;
   args?: string[];
-  /** http/sse: the endpoint. */
   url?: string;
   /** `KEY=value` entries, passed through and never stored. */
   env?: string[];
@@ -86,17 +75,10 @@ export interface McpWritePlan {
   argv: string[];
   /** The same command as one readable line, redacted where a value is a secret. */
   command: string;
-  /** Whether this CLI can do it at all, and what it cannot do, in a sentence. */
   note?: string;
 }
 
-/**
- * The argv with the *values* of env entries and headers masked, for display.
- *
- * `runProcess` passes argv to `spawn` directly, so a token here is never seen by a shell — but argv is
- * readable by any process via `ps`, which is why a secret is a thing to be careful with rather than a
- * thing to print: the page shows `SLACK_TOKEN=••••` and the real value is only in the process table.
- */
+/** The argv with env/header *values* masked, for display. */
 export function redact(argv: string[]): string[] {
   const out = [...argv];
   for (let i = 0; i < out.length - 1; i++) {
@@ -111,15 +93,12 @@ export function redact(argv: string[]): string[] {
 }
 
 /**
- * How a CLI authenticates to one of its MCP servers. Two shapes, because OAuth has two:
- * `url` means the CLI prints an authorization URL and takes the redirect back on stdin, so chief can
- * carry the whole flow in its own window; `browser` means the CLI opens the browser itself and chief can
- * only start it and report what happens.
+ * `url`: the CLI prints an auth URL and reads the redirect on stdin, so chief carries the whole flow;
+ * `browser`: the CLI opens the browser itself and chief can only start it and report the outcome.
  */
 export interface McpAuthPlan {
   argv: string[];
   mode: "url" | "browser";
-  /** The same command as one readable line. */
   command: string;
   note?: string;
 }
@@ -129,16 +108,9 @@ export interface AgentAdapter {
   info(): Promise<AdapterInfo>;
   /** Read the CLI's own MCP configuration. chief never connects to these servers itself. */
   discoverMcp(cwd?: string): Promise<{ name: string; config: any }[]>;
-  /**
-   * The CLI's own command for adding or removing a server, as argv. Absent when the CLI has no such
-   * command (its config file is the only way in), which is what tells the UI to show a snippet instead
-   * of a Run button. Building the argv is not running it: the server runs it, and the person sees it first.
-   */
+  /** The CLI's own add/remove command; absent when it has none (the UI then shows a config snippet). */
   mcpWrite?(req: McpWriteRequest): McpWritePlan;
-  /**
-   * The CLI's own command for signing in to a server, or out of it. Absent when the CLI has no such
-   * command — and, like `mcpWrite`, building the argv is not running it.
-   */
+  /** The CLI's own sign-in/out command for a server; absent when it has none. */
   mcpAuth?(req: { action: "login" | "logout"; name: string; cwd: string }): McpAuthPlan | null;
   run(req: AgentRequest): Promise<AgentResult>;
   /** The models this CLI offers, asked from the CLI itself. `note` explains an empty or partial list. */

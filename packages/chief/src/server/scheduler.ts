@@ -3,10 +3,7 @@ import { ensureMcp } from "../ops.ts";
 import type { Store } from "../store/store.ts";
 import { cronMatches, minuteKey } from "../util/cron.ts";
 
-/**
- * In-process scheduler. Runs only while `chief serve` runs. Each schedule fires at most once per
- * matching minute; the minute is recorded before the run starts, so a restart cannot fire it twice.
- */
+/** Runs only under `chief serve`. The minute is recorded before the run starts, so a restart cannot fire it twice. */
 export function startScheduler(store: Store, launch: (runId: number) => void, now: () => Date = () => new Date()) {
   const tick = () => {
     const d = now();
@@ -35,11 +32,7 @@ export function startScheduler(store: Store, launch: (runId: number) => void, no
   return () => clearInterval(timer);
 }
 
-/**
- * The clock's side of a `wait` step (task 17.1) and of the queue (17.6). A waiting step leaves a gate that says when
- * its next check is due; when that time has passed the gate is answered here, as a person pressing "check now" would,
- * and the run is driven again. Runs only while `chief serve` runs, like the schedules.
- */
+/** Wakes due `wait` gates by answering "check-now" (17.1) and starts queued runs (17.6). Runs only under `chief serve`. */
 export function startWaker(store: Store, launch: (runId: number) => void, startQueued: () => void) {
   const tick = () => {
     const at = Date.now();

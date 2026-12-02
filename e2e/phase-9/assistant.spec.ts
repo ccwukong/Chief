@@ -8,9 +8,7 @@ import { expect, fake, test as base, type Server, roomyLayout } from "../helpers
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string> }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
     const started: Server[] = [];
-    // `opts` is passed on, and the signature says so: it used to take none while cases called `boot({ env })`, which
-    // silently started the default server — so a case with its own fake CLI was answered by the harness's instead, and
-    // passed for the wrong reason or failed for no reason at all (found 2026-11-22 by E15.69-1).
+    // `opts` must be passed on, or a case's own fake CLI is answered by the default server instead.
     await use(async (opts) => { const s = await chief.serve(opts); started.push(s); await roomyLayout(s); return s; });
     for (const s of started) await s.stop();
   },
@@ -23,9 +21,7 @@ const GATED = "name: gated\nnodes:\n  - { id: g, type: gate, kind: approve, valu
 const status = async (s: Server, id: number, want: string) => expect.poll(async () => (await s.api("GET", `/api/runs/${id}`)).body.run?.status, { timeout: 20_000 }).toBe(want);
 
 test("E15.102-1 the boot fixture forwards its env, so a case's own scripted CLI answers", async ({ chief, boot }) => {
-  // Task 15.102. The fixture took no argument while cases called `boot({ env })`, so the default fake answered and a case
-  // that reads the argv chief built (E15.87-1) or the tool loop it ran (E15.69-1) was reading somebody else's process.
-  // One scripted CLI, one answer only it can give.
+  // One scripted CLI, with an answer only it can give.
   const script = join(chief.dir, "who-answered.sh");
   writeFileSync(script, [
     "#!/bin/sh",
@@ -56,12 +52,10 @@ test("E9.64-1 the assistant answers about chief as a whole, continues while noth
 
     const empty = await s.api("GET", "/api/assistant");
     expect(empty.status).toBe(200);
-    // The fields this case is about, not the whole object: the response has grown with the bot (tools, reach, actions,
-    // threads), and an exact match here would go red for every later task that adds one — which is what it did.
+    // Only the fields this case is about: the response grows with later tasks.
     expect(empty.body.adapter).toBe("claude-code");
     expect(empty.body.conversation).toEqual([]);
 
-    // A question with no run: the overview, no record, no tools.
     const q1 = `which runs failed? ${fake({ text: `Run #${broken} failed at step **big**: boom.`, cost: 0.02 }, { text: "Follow-up: the gate in the other run is waiting." })}`;
     const a1 = await s.api("POST", "/api/assistant", { question: q1 });
     expect(a1.status).toBe(200);
@@ -94,7 +88,6 @@ test("E9.64-1 the assistant answers about chief as a whole, continues while noth
     expect(fresh.prompt).toContain("Follow-up: the gate in the other run is waiting.");
     expect(fresh.prompt).toContain(`- run #${fine}: fine v1, completed`);
 
-    // A run as context: its record is given, and the answer says which run it was about.
     const a4 = await s.api("POST", "/api/assistant", { question: `what went wrong? ${fake({ text: "Step big: boom." })}`, run_id: broken, model: "haiku" });
     expect(a4.body).toMatchObject({ answer: "Step big: boom.", run_id: broken, model: "haiku", resumed: false });
     const withRun = chief.calls().at(-1)!;
@@ -105,14 +98,10 @@ test("E9.64-1 the assistant answers about chief as a whole, continues while noth
     expect(a4.body.conversation.at(-1).meta).toMatchObject({ run_id: broken, cost_usd: 0.01, adapter: "claude-code", model: "haiku" });
     expect(a4.body.conversation.at(-2).meta.run_id).toBe(broken);
 
-    // Everything is kept, in its own schema; the runs' own records and costs are untouched.
     const tables = Object.fromEntries((await s.api("GET", "/api/doctor")).body.db.schemas.assistant.map((t: any) => [t.table, t.rows]));
-    // A count, not the shape of the whole schema: `assistant__threads` joined it in 15.67, and the next table will join it
-    // some day. What this case is about is that the answers were written down, once each.
     expect(tables.messages, "every turn recorded, and nothing else").toBe(12);
     expect(((await s.api("GET", `/api/runs/${broken}/transcript`)).body as any[]).some((m) => m.kind.startsWith("ask_"))).toBe(false);
 
-    // New chat, and the errors.
     expect((await s.api("DELETE", "/api/assistant")).body).toEqual({ cleared: 12 });
     expect((await s.api("GET", "/api/assistant")).body.conversation).toEqual([]);
     const blank = await s.api("POST", "/api/assistant", { question: " " });
@@ -128,20 +117,15 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   const id = (await srv.api("POST", "/api/runs", { workflow: "fine" })).body.run.id as number;
   await status(srv, id, "completed");
 
-  // It was a floating bubble in the corner (reported 2026-11-21: on top of the pager) and then a draggable one
-  // (15.61, 15.62). Asked 2026-11-22 for what Figma does: a rail item that opens a static panel, "so it gives the
-  // impression the agent isn't an adhoc helper but more of a main feature". The bubble is gone.
   for (const path of ["/#/runs", "/#/designer", "/#/settings"]) {
     await page.goto(srv.url + path);
     const item = tid(page, "nav-assistant");
     await expect(item, path).toBeVisible();
-    // An item in the rail, not a bubble over the page: the old floating button is gone.
     await expect(tid(page, "assistant-button"), path).toHaveCount(0);
     await expect(tid(page, "assistant-panel"), path).toHaveCount(0);
     await expect(item).toHaveAttribute("aria-pressed", "false");
   }
 
-  // Open: the panel is beside the page, and about chief; it is still open after a reload.
   await page.setViewportSize({ width: 1280, height: 900 });
   await tid(page, "nav-assistant").click();
   const panel = tid(page, "assistant-panel");
@@ -149,17 +133,12 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   await expect(tid(page, "nav-assistant")).toHaveAttribute("aria-pressed", "true");
   await expect(tid(page, "assistant-context")).toHaveText("about Chief");
   await expect(tid(page, "assistant-suggestion-0")).toHaveText("Which runs failed, and why?");
-  // A column, not an overlay: the page keeps its layout beside it, and nothing is covered.
   const box = (await panel.boundingBox())!;
   expect(box.height, "it is the full height of the window").toBeGreaterThan(800);
   await page.waitForFunction(() => !(window as any).__chiefDraftWrites);
   await page.reload();
   await expect(tid(page, "assistant-panel")).toBeVisible();
 
-  // The header is three glyphs of one size: the past conversations, a new one, and closing the panel. Nothing in it is a
-  // box, and nothing in it is a word — "New" was the only one of each, which made starting a conversation look like the
-  // panel's primary action (asked 2026-11-22: "this can be just a text/icon button", then "can we change this to a plus
-  // icon button instead?").
   for (const [id, label] of [["assistant-history", "Past conversations"], ["assistant-new", "New conversation"], ["assistant-close", "Close Chief bot"]]) {
     const chrome = await tid(page, id).evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -176,7 +155,6 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
     expect(chrome.h).toBe(32);
   }
 
-  // Three ways to close it: the ×, the rail item again, Escape in the box.
   await tid(page, "assistant-close").click();
   await expect(tid(page, "assistant-panel")).toHaveCount(0);
   await tid(page, "nav-assistant").click();
@@ -187,7 +165,6 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   await tid(page, "assistant-question").press("Escape");
   await expect(tid(page, "assistant-panel")).toHaveCount(0);
 
-  // The context follows the page: a run's page, and back.
   await tid(page, "nav-assistant").click();
   await page.goto(`${srv.url}/#/runs/${id}`);
   await expect(tid(page, "assistant-context")).toHaveText(`about run #${id}`);
@@ -195,7 +172,6 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   await page.goto(srv.url + "/#/runs");
   await expect(tid(page, "assistant-context")).toHaveText("about Chief");
 
-  // A question on the Runs page, then New chat.
   await tid(page, "assistant-question").fill(`what is waiting? ${fake({ text: "Nothing is waiting for you." })}`);
   await tid(page, "assistant-send").click();
   await expect(tid(page, "assistant-turn-assistant")).toContainText("Nothing is waiting for you.");
@@ -206,7 +182,6 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   await expect(tid(page, "assistant-empty")).toBeVisible();
   expect((await srv.api("GET", "/api/assistant")).body.conversation).toEqual([]);
 
-  // A phone: the panel is the page (there is no room for two columns) and nothing scrolls sideways.
   await page.setViewportSize({ width: 375, height: 700 });
   const small = (await tid(page, "assistant-panel").boundingBox())!;
   expect(small.x).toBeGreaterThanOrEqual(0);
@@ -215,7 +190,7 @@ test("E9.64-2 chief bot is a place in the app: a rail item on every page, a pane
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
-// ── task 9.65: in the designer the assistant builds and changes the workflow on the canvas ──
+// ── task 9.65: in the designer the assistant builds and changes the workflow ──
 
 const block = (tag: string, v: unknown) => "```" + tag + "\n" + JSON.stringify(v, null, 2) + "\n```";
 const TWO = {
@@ -235,7 +210,7 @@ const steps = async (s: Server, name: string) => ((await s.api("GET", `/api/work
 test("E9.65-1 asked with the canvas, the assistant returns a checked workflow as a change, asks once for a correction, and never sets a model or a sandbox", async ({ chief }) => {
   const s = await chief.serve();
   try {
-    // An empty canvas: the agent is told so, is given the format, and its workflow comes back as a change. Nothing is stored here.
+    // An empty canvas: the workflow comes back as a change, and nothing is stored here.
     const q1 = `build a review workflow ${fake({ text: `I built two steps.\n\n${block("chief-workflow", TWO)}\n\n${block("chief-options", OPTIONS)}`, cost: 0.02 }, { text: `I added the gate.\n\n${block("chief-workflow", THREE)}` })}`;
     const a1 = await s.api("POST", "/api/assistant", { question: q1, workflow: { definition: { name: "", nodes: [], edges: [] } } });
     expect(a1.status).toBe(200);
@@ -249,8 +224,6 @@ test("E9.65-1 asked with the canvas, the assistant returns a checked workflow as
     expect(first.prompt).toContain("The canvas is empty and the workflow has no name yet");
     expect(first.prompt).toContain("```chief-workflow");
     expect(first.prompt).toContain("```chief-options");
-    // It is given the rest of chief too, so a question asked here ("which runs failed?") can be answered
-    // instead of refused — the panel follows the page, but people ask it whatever is on their mind.
     expect(first.prompt).toContain("## Runs");
     expect(first.argv).toContain("--disallowedTools");
 
@@ -289,12 +262,10 @@ test("E9.65-1 asked with the canvas, the assistant returns a checked workflow as
     const a6 = await s.api("POST", "/api/assistant", { question: `describe it ${fake({ text: `Described.\n${block("chief-workflow", { ...model, description: "z" })}` })}`, workflow: { definition: model } });
     expect(a6.body.change.summary).toEqual(["Workflow settings: description"]);
 
-    // A question: no block, no change. An invalid canvas is described with what the check says.
     const a7 = await s.api("POST", "/api/assistant", { question: `what is wrong? ${fake({ text: "The edge points to a step that does not exist." })}`, workflow: { definition: { ...TWO, edges: [{ from: "collector", to: "nobody" }] } } });
     expect(a7.body).toMatchObject({ answer: "The edge points to a step that does not exist.", change: null, change_error: null, options: null });
     expect(chief.calls().at(-1)!.prompt).toContain('unknown node "nobody"');
 
-    // Kept with the conversation: the workflow, the change (before and after), the refusal, the options; every prompt sent.
     const turns = (await s.api("GET", "/api/assistant")).body.conversation.filter((t: any) => t.role === "assistant");
     expect(turns.map((t: any) => [t.meta.workflow, !!t.meta.change, !!t.meta.change_error, !!t.meta.options])).toEqual([
       ["review", true, false, true], ["review", true, false, false], ["review", true, false, false], ["review", false, true, false], ["review", false, true, false], ["review", true, false, false], ["review", false, false, false],
@@ -315,7 +286,6 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
 
   await tid(page, "assistant-question").fill(`build a review workflow ${fake({ text: `I built two steps.\n\n${block("chief-workflow", TWO)}\n\n${block("chief-options", OPTIONS)}` }, { text: `I added the gate.\n\n${block("chief-workflow", THREE)}` })}`);
   await tid(page, "assistant-send").click();
-  // The steps are on the canvas, connected, and the designer's autosave made it a workflow.
   await expect(tid(page, "flow-node-collector")).toBeVisible();
   await expect(tid(page, "flow-node-analyst")).toBeVisible();
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
@@ -329,10 +299,8 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
   await expect(tid(page, "assistant-turn-assistant")).toContainText("I built two steps.");
   await expect(tid(page, "assistant-turn-assistant")).not.toContainText("chief-workflow");
   await expect(tid(page, "assistant-change")).toContainText("Added: collector, analyst");
-  // A new workflow has nothing to go back to.
   await expect(tid(page, "assistant-undo")).toHaveCount(0);
 
-  // The options the answer offers, with the person's own answer always among them.
   await expect(tid(page, "assistant-options")).toContainText("Should a person approve the report?");
   await expect(tid(page, "assistant-option-0")).toHaveText("Add an approval gate after analyst");
   await expect(tid(page, "assistant-option-1")).toHaveText("Leave it as it is");
@@ -340,7 +308,6 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
   await expect(tid(page, "assistant-question")).toBeFocused();
   await expect(tid(page, "assistant-question")).toHaveAttribute("placeholder", "Your own answer…");
 
-  // Picking one sends it; steps that stay keep their place.
   const before = await tid(page, "flow-node-collector").boundingBox();
   await tid(page, "assistant-option-0").click();
   await expect(tid(page, "flow-node-check")).toBeVisible();
@@ -363,7 +330,6 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
   expect(await steps(srv, "review")).toEqual(["collector", "analyst", "check"]);
   expect((await srv.api("GET", "/api/workflows/review")).body.version).toBe(1);
 
-  // The changes are kept with the conversation: still there after a reload, and only usable on their workflow.
   await page.waitForFunction(() => !(window as any).__chiefDraftWrites);
   await page.reload();
   await expect(tid(page, "assistant-change")).toHaveCount(2);
@@ -397,14 +363,12 @@ test("E9.65-3 a change that arrives after the canvas was edited by hand is not p
   await expect(page.locator('[data-testid^="flow-node-"]')).toHaveCount(3);
   expect((await srv.api("GET", "/api/workflows/review")).body.definition.nodes[1].prompt).toBe("Write the report.");
 
-  // Apply puts the assistant's version there.
   await tid(page, "assistant-apply").click();
   await expect(page.locator('[data-testid^="flow-node-"]')).toHaveCount(2);
   await saved(page);
   expect((await srv.api("GET", "/api/workflows/review")).body.definition.nodes[1].prompt).toBe("Write a fair, specific report.");
   await expect(tid(page, "assistant-change")).not.toHaveAttribute("data-held", "true");
 
-  // A change chief refuses (a model the person did not choose): the canvas stays, and the answer says so.
   await tid(page, "assistant-question").fill("use opus for the collector");
   await tid(page, "assistant-send").click();
   await expect(tid(page, "assistant-change-error")).toContainText("The canvas was not changed.");
@@ -413,7 +377,7 @@ test("E9.65-3 a change that arrives after the canvas was edited by hand is not p
   expect((await srv.api("GET", "/api/workflows/review")).body.definition.nodes[0].model).toBeUndefined();
 });
 
-// ── task 9.66: the format between steps is a contract, checked by chief and designed by the assistant ──
+// ── task 9.66: the format between steps is a contract ──
 
 test("E9.66-1 a placeholder that reads a field the producing step's output schema does not name is reported, and the assistant is sent back to fix it", async ({ chief }) => {
   const s = await chief.serve();
@@ -429,15 +393,12 @@ test("E9.66-1 a placeholder that reads a field the producing step's output schem
       edges: ["a -> m", "a -> b"],
     });
     const warnings = async (def: object) => ((await s.api("POST", "/api/workflows/validate", { definition: def })).body.warnings as string[]).filter((w) => w.includes("output schema"));
-    // Fields the schema names, at any depth, and what is inside a list: fine. The whole result and side_effects: always fine.
     for (const ok of ["summary", "people", "people.0.name", "meta.team"]) expect(await warnings(wf(ok)), ok).toEqual([]);
     expect(await warnings(wf("links"))).toEqual(['node "b": {{nodes.a.output.links}} reads "links", which the output schema of "a" does not name (it names: people, summary, meta); add the field to that schema or read one it names']);
     expect((await warnings(wf("meta.size")))[0]).toContain('reads "meta.size", which the output schema of "a" does not name (it names: team)');
-    // A warning, not an error: the workflow is still valid. A step without a schema promises nothing.
     expect((await s.api("POST", "/api/workflows/validate", { definition: wf("links") })).body.ok).toBe(true);
     expect(await warnings(wf("anything", false))).toEqual([]);
 
-    // The assistant is told that the format between steps is its job, and a mismatch in what it sends is refused once with the reason.
     const base = { name: "review", nodes: [{ id: "collector", type: "agent", prompt: "Collect my links." }, { id: "analyst", type: "agent", prompt: "Write the report." }], edges: [{ from: "collector", to: "analyst" }] };
     const wrong = { ...base, nodes: [{ ...base.nodes[0], "output-schema": { github: ["string"], jira: ["string"] } }, { ...base.nodes[1], prompt: "Write the report from {{nodes.collector.output.github}} and {{nodes.collector.output.slack}}." }] };
     const right = { ...wrong, nodes: [{ ...wrong.nodes[0], "output-schema": { github: ["string"], jira: ["string"], slack: ["string"] } }, wrong.nodes[1]] };
@@ -452,34 +413,20 @@ test("E9.66-1 a placeholder that reads a field the producing step's output schem
   } finally { await s.stop(); }
 });
 
-/**
- * Reported 2026-11-21, three things about the panel:
- *
- *  * it refused a general question asked while designing ("a random whether question using the AI model
- *    i selected on the designer page") — the designer prompt said it was there to build the workflow, and
- *    the panel was treated as a screen-local tool rather than chief bot;
- *  * it waited for the agent CLI's model list (Cursor's then, Grok Build's now), so a CLI that is installed but not signed in put
- *    its raw flags in the composer and left the model dropdown empty, with no way to retry;
- *  * it kept using the agent CLI it was opened with after the default changed in Settings, and would send
- *    that CLI's model id to the new one.
- */
 test("E15.38-1 in the designer chief bot answers what it is asked and does not touch the canvas unless asked", async ({ chief }) => {
   const s = await chief.serve();
   try {
     chief.importWorkflow(OK);
-    // A question with nothing to do with the workflow: the answer stands, and no workflow block is sent.
     const plain = await s.api("POST", "/api/assistant", {
       question: `what is 17 times 23? ${fake({ text: "391. (17 × 23 = 391.)" })}`,
       workflow: { definition: { name: "fine", nodes: [{ id: "a", type: "agent", prompt: "A" }], edges: [] } },
     });
     expect(plain.status).toBe(200);
     expect(plain.body).toMatchObject({ answer: "391. (17 × 23 = 391.)", change: null, change_error: null, schedule: null });
-    // And it is told it may answer: the instruction that used to make it refuse is gone.
     const prompt = chief.calls().at(-1)!.prompt;
     expect(prompt).toContain("You are Chief bot");
     expect(prompt).toContain("about anything else");
     expect(prompt).not.toMatch(/You answer questions about it and, when a change is wanted/);
-    // It still has the canvas, so a change asked for is still made in the same session.
     expect(prompt).toContain("The canvas right now");
     expect(prompt).toContain("## Runs");
   } finally {
@@ -501,7 +448,6 @@ esac
 `, 0o755);
     await srv.api("PUT", "/api/settings", { "grok-build.path": bin, "grok-build": { chosen: true, enabled: true }, "default-adapter": "grok-build" });
 
-    // The server says what to do, not what the CLI printed.
     const models = await srv.api("GET", "/api/models?adapter=grok-build&refresh=1");
     expect(models.body.models).toEqual([]);
     expect(models.body.signIn).toBe(true);
@@ -509,8 +455,7 @@ esac
     expect(models.body.note).toContain("grok login");
     expect(models.body.note).not.toContain("Authentication required");
 
-    // Not cached: a failure must not survive the sign-in. The same request answers from the CLI again, so
-    // the fixed CLI is picked up at once rather than after the ten-minute cache.
+    // Not cached while it fails, so the fixed CLI is picked up at once.
     const fixed = chief.file("grok-ok", `#!/bin/sh
 case "$1" in
   version) echo "grok 1.4.2" ;;
@@ -523,8 +468,6 @@ esac
     expect(again.body.models.map((m: any) => m.value)).toEqual(["grok-build", "grok-build-fast"]);
     expect(again.body.signIn).toBeUndefined();
 
-    // The panel follows the default CLI, and says so; the list itself is in Settings, and it is still Grok Build's — the CLI's
-    // own list, never one hard-coded here (task 15.87 moved the picker there).
     await page.goto(srv.url + "/#/designer");
     await tid(page, "nav-assistant").click();
     await expect(tid(page, "assistant-reach")).toContainText("grok-build");
@@ -533,7 +476,6 @@ esac
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
     await expect(tid(page, "setting-bot-model")).toContainText("grok-build-fast");
     await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
-    // And its title is chief bot, not "Assistant".
     await expect(tid(page, "assistant-panel").getByText("Chief bot", { exact: false }).first()).toBeVisible();
     await expect(tid(page, "assistant-panel")).toHaveAttribute("aria-label", "Chief bot");
   } finally {
@@ -542,25 +484,18 @@ esac
 });
 
 test("E15.67-1 a conversation is kept, and an old one can be picked up again", async ({ chief, boot, page }) => {
-  // Asked 2026-11-22: "the chief bot should allow user to view historical chats too, because the user may wanna
-  // continue the previous conversation". New used to delete the conversation; it now starts a new thread and keeps
-  // the old one, and only an explicit × deletes.
   chief.importWorkflow(OK);
   const srv = await boot();
   const ask = (q: string) => srv.api("POST", "/api/assistant", { question: q });
   const threads = async () => (await srv.api("GET", "/api/assistant/threads")).body as { id: number; title: string; current: number; turns: number }[];
 
-  // The first question names the conversation: the list reads as what each one was about, not as a timestamp.
   await ask(`what failed? ${fake({ text: "Nothing failed." })}`);
   let list = await threads();
   expect(list).toHaveLength(1);
-  // The title is the question **as it was sent**, so the fake marker this case had to type to get an answer rides along —
-  // chief does not know that syntax, and a real question has none. What is asserted is that the conversation is named after
-  // what was asked rather than after a timestamp.
+  // The title is the question as sent, so the case's fake marker rides along.
   expect(list[0].title.startsWith("what failed?")).toBe(true);
   expect(list[0].current).toBe(1);
 
-  // A new chat is a new thread; the first is still there with its messages.
   const created = await srv.api("POST", "/api/assistant/threads");
   expect(created.status).toBe(200);
   await ask(`and last week? ${fake({ text: "All green." })}`);
@@ -570,50 +505,38 @@ test("E15.67-1 a conversation is kept, and an old one can be picked up again", a
   expect(list.map(name).sort()).toEqual(["and last week?", "what failed?"]);
   expect(list.find((t) => t.title.startsWith("what failed?"))!.current, "a new chat becomes the current one").toBe(0);
 
-  // Reopening the first makes it current and brings its messages back, in order.
   const first = list.find((t) => t.title.startsWith("what failed?"))!;
   const reopened = await srv.api("POST", `/api/assistant/threads/${first.id}/use`);
   expect(reopened.body.thread).toBe(first.id);
-  // The question as recorded — the case's own fake marker included, since that is the text the panel sent.
   expect((reopened.body.conversation as any[]).filter((t) => t.role === "user").map((t) => t.text.slice(0, 12))).toEqual(["what failed?"]);
   expect((await threads()).find((t) => t.id === first.id)!.current, "it is current now").toBe(1);
 
-  // Deleting is a real delete, and only the one asked for goes. It was the **current** conversation, so a blank one takes
-  // its place: without that, the next question would fall back to the newest remaining thread and silently continue an
-  // older conversation rather than starting a new one.
+  // Deleting the current conversation puts a blank one in its place, so the next question does not continue an older thread.
   const del = await srv.api("DELETE", `/api/assistant/threads/${first.id}`);
   expect(del.body.deleted).toBe(1);
   const after = await threads();
-  // The blank replacement has no name yet, which is the list saying "nothing has been asked in this one".
   expect(after.map(name), "the deleted one is gone, the other is untouched").toEqual(["", "and last week?"]);
   const blank = after.find((t) => t.current === 1)!;
   expect(blank, "a new current conversation to type into").toBeTruthy();
   expect(blank.id).not.toBe(first.id);
   expect(blank.turns, "and it is empty").toBe(0);
 
-  // In the panel: History lists them, New starts one, and the exchange survives.
   await page.goto(srv.url + "/#/runs");
   await tid(page, "nav-assistant").click();
   await expect(tid(page, "assistant-panel")).toBeVisible();
-  // A clock, not the word: it is a header of glyphs (New, ×), and the name stays in its label for anything that
-  // cannot see the icon (asked 2026-11-22).
   await expect(tid(page, "assistant-history")).toHaveAttribute("aria-label", "Past conversations");
   await expect(tid(page, "assistant-history")).toHaveAttribute("title", /Past conversations/);
   await expect(tid(page, "assistant-history").locator("svg")).toHaveCount(1);
   await tid(page, "assistant-history").click();
   await expect(tid(page, "assistant-history-list")).toBeVisible();
   await expect(tid(page, "assistant-history-list")).toContainText("and last week?");
-  // A dropdown, not a strip that pushed the conversation down (asked 2026-11-22), and it closes on Escape: one press for
-  // the menu, and the panel stays.
+  // Escape closes the menu first; the panel stays.
   await page.keyboard.press("Escape");
   await expect(tid(page, "assistant-history-list")).toHaveCount(0);
   await expect(tid(page, "assistant-panel")).toBeVisible();
 });
 
 test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes is recorded", async ({ chief, boot, page }) => {
-  // It ran with `builtinTools: "none"` and no servers, so the bot that designs a step could not read the repository the
-  // step runs on, while the step could (found 2026-11-22). The loop stays the CLI's; chief decides what it may reach and
-  // writes down every call.
   const fake = join(chief.dir, "tool-cli.sh");
   writeFileSync(fake, [
     "#!/bin/sh",
@@ -626,7 +549,6 @@ test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes i
   ].join("\n"), { mode: 0o755 });
   const srv = await boot({ env: { CHIEF_CLAUDE_BIN: fake } });
 
-  // What it may reach is a setting the panel shows, not a hidden default.
   let info = (await srv.api("GET", "/api/assistant")).body;
   expect(info.tools, "default is read-only, because the bot can rewrite the canvas").toBe("read-only");
   expect(info.mcp, "and no MCP servers until asked").toBe("none");
@@ -635,19 +557,16 @@ test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes i
   info = (await srv.api("GET", "/api/assistant")).body;
   expect(info.reach).toMatch(/every MCP server/);
 
-  // The answer comes back, and the tool call is in the record between the prompt and the answer.
   const answer = await srv.api("POST", "/api/assistant", { question: "what is in a.ts?" });
   expect(answer.body.answer).toContain("It defines a.");
   const thread = (await srv.api("GET", "/api/assistant/threads")).body[0];
   const rows = (await srv.api("GET", `/api/drafts?prefix=`), null);
   void rows;
-  // Read the record straight from the store the same way the panel does: the thread's messages, in order.
   const whole = await srv.api("GET", "/api/assistant");
   const kinds = (whole.body.conversation as any[]).map((t) => t.role);
   expect(kinds, "user and assistant turns are what the chat shows").toEqual(["user", "assistant"]);
   expect(thread.turns, "the tool rows are kept too, they are just not chat turns").toBeGreaterThanOrEqual(2);
 
-  // The panel says what is in force in one line, and the folder it is reading; the controls are in Settings.
   await page.goto(srv.url + "/#/runs");
   await tid(page, "nav-assistant").click();
   await expect(tid(page, "assistant-reach")).toContainText("read-only tools");
@@ -659,8 +578,6 @@ test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes i
 });
 
 test("E15.74-1 the agent is told what it can reach, shows what it did, and can be stopped", async ({ chief, boot, page }) => {
-  // "implement a full agent … it should always use the underlying agent cli" (2026-11-22). The loop is the CLI's; what the
-  // panel owes the person is the truth about the reach, the record of the calls, and a way to stop it.
   const fake = join(chief.dir, "agent-cli.sh");
   writeFileSync(fake, [
     "#!/bin/sh",
@@ -672,13 +589,11 @@ test("E15.74-1 the agent is told what it can reach, shows what it did, and can b
   ].join("\n"), { mode: 0o755 });
   const srv = await boot({ env: { CHIEF_CLAUDE_BIN: fake } });
 
-  // The reach is a setting, and the panel says what it is.
   const info = (await srv.api("GET", "/api/assistant")).body;
   expect(info.tools).toBe("read-only");
   expect(info.mcp).toBe("none");
   expect(info.reach).toMatch(/read-only tools/);
 
-  // The answer, and the tool call it made, in the panel's payload.
   const answer = await srv.api("POST", "/api/assistant", { question: "what is in a.ts?" });
   expect(answer.body.answer).toContain("It defines a.");
   const after = (await srv.api("GET", "/api/assistant")).body;
@@ -686,11 +601,9 @@ test("E15.74-1 the agent is told what it can reach, shows what it did, and can b
     { tool: "Read", input: { file_path: "src/a.ts" }, result: "export const a = 1;", isError: false },
   ]);
 
-  // Stop exists and says plainly when there is nothing to stop.
   const cancelled = await srv.api("DELETE", "/api/assistant/pending");
   expect(cancelled.body).toEqual({ cancelled: false });
 
-  // In the panel: what it may reach, the actions list, and the Stop button only while pending.
   await page.goto(srv.url + "/#/runs");
   await tid(page, "nav-assistant").click();
   await expect(tid(page, "assistant-reach")).toContainText("read-only tools");
@@ -700,8 +613,6 @@ test("E15.74-1 the agent is told what it can reach, shows what it did, and can b
 });
 
 test("E15.78-1 a conversation reads as one asking and one answering: the turn that is yours is grey, the agent's has no background", async ({ chief, page }) => {
-  // Asked 2026-11-22: "the user's chat has a silver/gray background, and the chiefbot's chat records have no background color" — the
-  // way Cursor draws a conversation, so a reply reads as the answer rather than as another card beside yours.
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1200, height: 820 });
@@ -711,10 +622,8 @@ test("E15.78-1 a conversation reads as one asking and one answering: the turn th
     const mine = tid(page, "assistant-turn-user").first();
     const theirs = tid(page, "assistant-turn-assistant").first();
     await expect(mine).toBeVisible();
-    // A tinted block for the person…
     const mineBg = await mine.evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(mineBg, "the person's turn is a tinted block").not.toBe("rgba(0, 0, 0, 0)");
-    // …and no background for the agent, with the rule that still separates it.
     expect(await theirs.evaluate((el) => getComputedStyle(el).backgroundColor), "the agent's turn is on the panel").toBe("rgba(0, 0, 0, 0)");
     expect(await theirs.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe("2px");
   } finally {
@@ -723,12 +632,8 @@ test("E15.78-1 a conversation reads as one asking and one answering: the turn th
 });
 
 test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given with them", async ({ chief, boot, page }) => {
-  // Asked 2026-11-22: "we should add new configs for the agent cli and model used by chief bot in the settings page".
-  // The panel carried a model picker and two dropdowns for what it may reach, on every reply; those are settings, so
-  // they moved to Settings › chief bot and the panel keeps one line saying what is in force (task 15.87).
   const srv = await boot();
   try {
-    // The card exists, offers Auto plus the CLIs chief may use, and starts where chief starts: following the page.
     await page.goto(srv.url + "/#/settings");
     await expect(tid(page, "bot-settings")).toBeVisible();
     await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
@@ -736,10 +641,9 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     await expect(tid(page, "setting-bot-tools")).toHaveValue("read-only");
     await expect(tid(page, "setting-bot-mcp")).toHaveValue("none");
 
-    // Choosing a CLI is saved without a Save button, and clears the model: a model belongs to the CLI that offered it.
+    // Saved without a Save button; choosing a CLI clears the model, which belongs to the CLI that offered it.
     await tid(page, "setting-bot-adapter").selectOption("claude-code");
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["assistant-adapter"]).toBe("claude-code");
-    // The list is the CLI's own — the rule every model choice in chief follows, never a list written here.
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "claude-code");
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
     await expect(tid(page, "setting-bot-model")).toContainText("Sonnet");
@@ -748,7 +652,6 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     await tid(page, "setting-bot-mcp").selectOption("all");
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["assistant-mcp"]).toBe("all");
 
-    // The panel shows it as one line and carries no controls of its own.
     await page.goto(srv.url + "/#/runs");
     await tid(page, "nav-assistant").click();
     await expect(tid(page, "assistant-panel")).toBeVisible();
@@ -760,7 +663,6 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
       await expect(tid(page, gone), `the panel has no ${gone} control`).toHaveCount(0);
     }
 
-    // The answer really is given with it: the assistant's turn records the model the settings chose.
     const answer = await srv.api("POST", "/api/assistant", { question: `hello ${fake({ text: "ok" })}` });
     expect(answer.status).toBe(200);
     const conversation = (await srv.api("GET", "/api/assistant")).body.conversation as any[];
@@ -769,7 +671,7 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     await srv.stop();
   }
 
-  // And the CLI's own argv carries it, which is the part no page can show: a scripted CLI writes down what it was given.
+  // A scripted CLI writes down the argv it was given.
   const dir = join(chief.dir, "bot-settings");
   mkdirSync(dir, { recursive: true });
   const argvFile = join(dir, "argv.txt");
@@ -785,25 +687,17 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
   const second = await boot({ env: { CHIEF_CLAUDE_BIN: script } });
   try {
     await second.api("PUT", "/api/settings", { "assistant-adapter": "claude-code", "assistant-model": "sonnet", "assistant-tools": "read-only", "assistant-mcp": "all" });
-    // A fresh conversation: the first half of this case already answered a question in this chief home, so the next
-    // question would *resume* that session, and a resumed turn is a follow-up prompt rather than a full one. What is
-    // being read here is the argv of a call that is given everything, so it has to be one.
+    // A fresh conversation: a resumed turn gets a follow-up prompt, and this reads the argv of a full one.
     await second.api("DELETE", "/api/assistant");
     expect((await second.api("POST", "/api/assistant", { question: "hello" })).status).toBe(200);
     const argv = readFileSync(argvFile, "utf8").trim().split("\n");
     const at = (flag: string) => argv.indexOf(flag);
     expect(argv[at("--model") + 1], "--model is the one chosen in Settings").toBe("sonnet");
-    // Read-only is an allowlist passed to the CLI, not a hope: read tools in, the acting ones out. The `mcp__…` entries
-    // are the servers this case *also* allowed ("assistant-mcp": "all"), so they belong in the list; what must not appear
-    // is anything that writes or runs a command.
+    // The `mcp__…` entries are the servers this case also allowed; nothing that writes or runs a command may appear.
     const allowed = argv.slice(at("--allowedTools") + 1, at("--disallowedTools"));
     expect(allowed.filter((t) => !t.startsWith("mcp__")), "the read tools, in order").toEqual(["Read", "Grep", "Glob"]);
     expect(allowed.filter((t) => /^(Write|Edit|NotebookEdit|Bash)$/.test(t)), "nothing that acts").toEqual([]);
-    // "Every connected server" means none of them is excluded: chief passes `--mcp-config`/`--disallowedTools` only to
-    // *scope* a session, and there is nothing to scope out when all are allowed. (Which argv an actually restricted node
-    // gets is E15.74-1 and phase-2's claude-code cases: `--strict-mcp-config` with the chosen definitions. The connectors
-    // on a claude.ai account cannot be passed that way at all, which is why the adapter scopes by disallowing the rest —
-    // and with "all" there is no rest.)
+    // With "all" no server is excluded, so nothing is disallowed (scoped sessions are E15.74-1's).
     const disallowed = argv.slice(at("--disallowedTools") + 1).filter((t) => t.startsWith("mcp__"));
     expect(disallowed, "no server is excluded when every one is allowed").toEqual([]);
   } finally {
@@ -812,10 +706,6 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
 });
 
 test("E15.95-1 Stop interrupts the answer and the conversation carries on", async ({ chief, page }) => {
-  // Asked 2026-11-22: *"can we add a Cancel button to interrupt the ongoing agent's thinking process, in cases where a user
-  // wanted to cancel a chat and ask something else in the same session?"*. The panel had a small Stop beside a
-  // spinner-labelled Ask nobody could press; the primary slot **becomes** Stop while an answer is in flight, and stopping
-  // ends the answer without ending the conversation.
   const srv = await chief.serve();
   try {
     await page.goto(`${srv.url}/#/runs`);
@@ -823,11 +713,10 @@ test("E15.95-1 Stop interrupts the answer and the conversation carries on", asyn
     await tid(page, "nav-assistant").click();
     await expect(tid(page, "assistant-question")).toBeVisible();
 
-    // A slow answer, so there is something to interrupt (the fake waits, and ends the turn on a signal).
+    // The fake waits, and ends the turn on a signal.
     await tid(page, "assistant-question").fill(`a slow one ${fake({ text: "the slow answer", sleep_ms: 20_000 })}`);
     await tid(page, "assistant-question").press("Enter");
 
-    // The Stop is the primary control, in the place Ask was, and it says what it does.
     await expect(tid(page, "assistant-cancel")).toBeVisible();
     await expect(tid(page, "assistant-cancel")).toHaveText("Stop");
     await expect(tid(page, "assistant-cancel")).toHaveAttribute("title", /conversation stays/);
@@ -835,20 +724,17 @@ test("E15.95-1 Stop interrupts the answer and the conversation carries on", asyn
     await expect(tid(page, "assistant-turn-pending")).toBeVisible();
 
     await tid(page, "assistant-cancel").click();
-    // Stopped: said as a stop, not as a failure — the adapter's raw "cancelled" used to reach the page as a red error.
     await expect(tid(page, "assistant-stopped")).toContainText("Stopped");
     await expect(tid(page, "assistant-turn-pending")).toHaveCount(0);
     await expect(tid(page, "assistant-cancel")).toHaveCount(0);
     await expect(tid(page, "assistant-send")).toBeVisible();
     await expect(tid(page, "assistant-question"), "the box takes the next question").toBeEnabled();
 
-    // And the conversation is the same one: a new question goes through, and no second thread was created.
     await tid(page, "assistant-question").fill(`never mind ${fake({ text: "Here is the real answer." })}`);
     await tid(page, "assistant-question").press("Enter");
     await expect(tid(page, "assistant-turn-assistant").last()).toContainText("Here is the real answer.", { timeout: 30_000 });
     const threads = (await srv.api("GET", "/api/assistant/threads")).body as any[];
     expect(threads.length, "one conversation, not two").toBe(1);
-    // The interrupted turn is in that conversation's record, marked as stopped rather than failed.
     const turns = (await srv.api("GET", "/api/assistant")).body.conversation as any[];
     expect(turns.some((t) => t.meta?.error === "stopped"), "the stop is recorded").toBe(true);
   } finally {
@@ -857,20 +743,13 @@ test("E15.95-1 Stop interrupts the answer and the conversation carries on", asyn
 });
 
 test("E15.115-1 a workflow can be built from the panel when it is not in the designer, and a thin request is asked about", async ({ chief, page }) => {
-  // Reported 2026-11-23: *"The chief bot is unable to create a workflow just based on description initially … the first
-  // response should suggest me how to improve my description, or provide some recommendations rather than asking me to
-  // directly do it the manual way"*. Both halves were real. Outside the designer the agent was given no workflow format
-  // at all, so its answer was the true-but-useless *"chief hasn't given me a format for workflow changes in this
-  // conversation"* and a design to copy by hand; and a thin description got homework instead of a question.
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1400, height: 950 });
-    // The run list: no canvas, which is where the report came from.
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
     if (!(await tid(page, "assistant-panel").isVisible().catch(() => false))) await tid(page, "nav-assistant").click();
 
-    // 1. A description becomes a proposed workflow: offered, not created.
     const built = { name: "peer-feedback", nodes: [
       { id: "collect", type: "agent", prompt: "Collect the evidence." },
       { id: "review", type: "gate", kind: "approve", value: "{{nodes.collect.output}}" },
@@ -884,25 +763,20 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
     await expect(card).toContainText("New workflow");
     await expect(card).toContainText("peer-feedback");
     await expect(card).toContainText("collect (agent), review (gate), write (agent)");
-    // Nothing is written until the person presses it.
     expect((await srv.api("GET", "/api/workflows")).body, "offered, not created").toEqual([]);
 
-    // What the CLI was asked, which is the half that was missing: the format, and that a block here is a proposal.
     const prompt = chief.calls().at(-1)!.prompt;
     expect(prompt).toContain("## The workflow format");
     expect(prompt).toContain("## Proposing a workflow");
     expect(prompt).toContain("When the request is too thin to build, ask");
 
-    // One click creates it through the endpoint the designer uses, and the designer opens on it.
     await tid(page, "assistant-proposal-create").click();
     await expect(page).toHaveURL(/#\/designer\/peer-feedback$/);
     await expect.poll(async () => (await srv.api("GET", "/api/workflows")).body.map((w: any) => w.name)).toEqual(["peer-feedback"]);
-    // The stored workflow is the one it proposed, steps and arrows.
     const stored = (await srv.api("GET", "/api/workflows/peer-feedback")).body;
     expect(stored.definition.nodes.map((n: any) => n.id)).toEqual(["collect", "review", "write"]);
     expect(stored.definition.edges).toEqual([{ from: "collect", to: "review" }, { from: "review", to: "write" }]);
 
-    // 2. A description that is too thin gets questions with options, and no proposal: what the report asked for.
     await srv.api("DELETE", "/api/assistant");
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "assistant-panel")).toBeVisible();
@@ -912,7 +786,6 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
     await expect(tid(page, "assistant-option-0")).toContainText("From GitHub pull requests");
     await expect(tid(page, "assistant-proposal"), "no workflow on a guess").toHaveCount(0);
 
-    // 3. A proposal that sets the person's own choices is refused, with the reason — not silently accepted.
     await srv.api("DELETE", "/api/assistant");
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "assistant-panel")).toBeVisible();
@@ -928,9 +801,6 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
 });
 
 test("E15.114-1 the thinking hint is drawn like the answer, not as a card", async ({ chief, page }) => {
-  // Asked 2026-11-23: *"no white background needed for chief bot's thinking hints"*. It was a bordered white box with a
-  // spinner — filled, rounded, elevated — sitting where the answer would be, so it read as a third participant between the
-  // question and the reply. It now uses the answer's own shape: the 2 px left rule and nothing else.
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1400, height: 950 });
@@ -951,7 +821,6 @@ test("E15.114-1 the thinking hint is drawn like the answer, not as a card", asyn
     expect(look.left, "the answer's own left rule").toBe("2px");
     expect(look.radius, "not a bubble").toBe("0px");
     expect(look.shadow, "and not lifted off the page").toBe("none");
-    // And it says what it is doing, which is the only thing a state line must do.
     await expect(hint).toContainText(/Working on the workflow|Reading what Chief has recorded/);
   } finally {
     await srv.stop();
@@ -959,10 +828,6 @@ test("E15.114-1 the thinking hint is drawn like the answer, not as a card", asyn
 });
 
 test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI, and the words come back", async ({ chief, page }) => {
-  // Asked 2026-11-23: *"add refine prompt using agent for the prompt i typed in the chief bot chatbox, this is to ensure my
-  // random thoughts or words can be rephrased in a better agent-friendly prompt"*. It is the designer's Refine (9.37) with
-  // a **question** kind: a chat message is read once by an assistant that acts on it, so what the person left implicit is
-  // what goes wrong — and the rules therefore say not to invent a workflow, a run or a time they did not mention.
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1400, height: 950 });
@@ -972,7 +837,6 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
     const box = tid(page, "assistant-question");
     await expect(box).toBeVisible();
     const refine = tid(page, "assistant-refine");
-    // A ghost glyph and a word, like the panel's other chrome, and nothing to refine when nothing is typed.
     await expect(refine).toBeDisabled();
     await expect(refine.locator("svg")).toHaveCount(1);
     await expect(refine).not.toHaveClass(/border/);
@@ -981,14 +845,10 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
     await box.fill(rough);
     await expect(refine).toBeEnabled();
     await refine.click();
-    // In place, and the panel says who rewrote it and offers the way back.
     await expect(box).toHaveValue("Run the em-daily-operation workflow every weekday at 09:00 for the payments team.");
     await expect(tid(page, "assistant-refined")).toContainText("Rewritten by claude-code");
-    // The price is hidden with the other dollar figures (task 15.24).
     await expect(tid(page, "assistant-refined")).not.toContainText("$");
 
-    // What the CLI was asked is the point: the typed text, the rules for a message — not for a step prompt — and no
-    // tools or servers, because refining is not a run.
     const call = chief.calls().at(-1)!;
     expect(call.prompt).toContain(`<prompt>\n${rough}\n</prompt>`);
     expect(call.prompt).toContain("a message a person typed into Chief's assistant");
@@ -998,7 +858,6 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
     expect(call.argv.join(" ")).toContain("--disallowedTools");
     expect((await srv.api("GET", "/api/runs")).body, "refining starts no run").toEqual([]);
 
-    // The way back restores the words exactly, and survives a refresh: it is a draft like everything else typed.
     await expect.poll(() => page.evaluate(() => (window as any).__chiefDraftWrites)).toBe(0);
     await page.reload();
     // The panel's open state is kept across a reload, so clicking the rail item here would *close* it.
@@ -1008,7 +867,6 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
     await expect(tid(page, "assistant-question")).toHaveValue(rough);
     await expect(tid(page, "assistant-refined")).toHaveCount(0);
 
-    // Refined again and kept: the offer goes, the text stays.
     await tid(page, "assistant-refine").click();
     await expect(tid(page, "assistant-refined")).toBeVisible();
     await tid(page, "assistant-refine-keep").click();

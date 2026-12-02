@@ -1,8 +1,5 @@
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-/**
- * A page the app shows itself when there is no server to show: while it starts, when it did not
- * start (with what it printed last) and while it comes back. Never a blank window.
- */
+/** Shown while the server starts, fails or restarts, so the window is never blank. */
 export function statusPage(o: { title: string; message: string; lines?: string[]; logPath?: string; busy?: boolean }): string {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Chief</title>
 <style>

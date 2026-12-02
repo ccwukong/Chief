@@ -5,16 +5,12 @@ import { join } from "node:path";
 import { expect, ROOT_DIR, test } from "../helpers";
 
 /**
- * Task 14.2: the rules are usable without any particular editor or agent tool.
- *
- * `scripts/guardrails.mjs` is plain Node with no dependency, so the check below copies it into a
- * throw-away tree and breaks one rule at a time there. It never touches this checkout, which keeps it
- * safe beside cases that snapshot the working tree.
+ * Task 14.2: `scripts/guardrails.mjs` is copied into a throw-away tree and each rule broken there, never
+ * in this checkout (other cases snapshot the working tree).
  */
 
 const SCRIPT = join(ROOT_DIR, "scripts/guardrails.mjs");
 
-/** A throw-away tree the script sees as a repository, with the checker copied into it. */
 const scaffold = () => {
   const dir = mkdtempSync(join(tmpdir(), "chief-guardrails-"));
   mkdirSync(join(dir, "scripts"), { recursive: true });
@@ -23,7 +19,6 @@ const scaffold = () => {
   return dir;
 };
 
-/** Write `rel` under `dir`, creating its directories. */
 const put = (dir: string, rel: string, body: string) => {
   mkdirSync(join(dir, rel.split("/").slice(0, -1).join("/")), { recursive: true });
   writeFileSync(join(dir, rel), body);
@@ -39,14 +34,13 @@ test("E14.2-1 the guardrails run on Node alone, in any editor, and name the fix 
   // ── the artifact itself is editor-independent ────────────────────────────────────────────────
   const source = readFileSync(SCRIPT, "utf8");
   expect(source.startsWith("#!/usr/bin/env node")).toBe(true);
-  // No import of anything but Node built-ins: it must run before `npm install`, in any editor, in CI.
+  // Node built-ins only: it must run before `npm install`.
   for (const m of source.matchAll(/^import .* from "([^"]+)";$/gm)) expect(m[1], "only node: imports").toMatch(/^node:/);
   const pkg = JSON.parse(readFileSync(join(ROOT_DIR, "package.json"), "utf8"));
   expect(pkg.scripts.guardrails).toBe("node scripts/guardrails.mjs");
   expect(pkg.scripts.check, "check runs all three").toContain("npm run guardrails");
   const ci = readFileSync(join(ROOT_DIR, ".github/workflows/ci.yml"), "utf8");
   expect(ci).toContain("npm run check");
-  // The instruction files for agents point at the rules, whatever tool reads them.
   const claude = readFileSync(join(ROOT_DIR, "CLAUDE.md"), "utf8");
   expect(claude).toContain("AGENTS.md");
   expect(claude).toContain("docs/guardrails.md");
@@ -67,7 +61,6 @@ test("E14.2-1 the guardrails run on Node alone, in any editor, and name the fix 
     { rule: "state-home", expect: "~/.chief", files: { "packages/chief/src/paths.ts": 'export const h = () => "x";\n' } },
     { rule: "no-bun", expect: "Invokes Bun", files: { "e2e/global-setup.ts": 'export default () => require("node:child_process").execSync("bun run build:web");\n' } },
     { rule: "state-home (desktop)", expect: "~/.chief", files: { "packages/desktop/src/locations.ts": 'import { app } from "electron";\nexport const p = app.getPath("userData");\n' } },
-    // A tooltip that grew into prose: the exact mistake that made the building blocks unreadable.
     { rule: "help-short (too long)", expect: "characters in a 320 px bubble", files: { "packages/web/src/help.ts": 'const x = {\n  blocks: {\n    text: "Agent — runs your agent CLI once with the prompt you write, as its own session, and its result is the JSON it finishes with. Script — runs a local script in a sandbox: no network and no writes outside its folder unless you grant them, and the JSON it prints is its result. Gate — the run stops and waits for you: describe in plain words what to ask and a form is worked out from the earlier results. Map — repeats one inner step for every item of a list an earlier block produced, one after another or several at a time, and its result is the list of results.",\n  },\n};\n' } },
     { rule: "help-short (lines)", expect: "lines of tooltip text", files: { "packages/web/src/help.ts": 'const x = {\n  blocks: {\n    text: ["1", "2", "3", "4", "5", "6", "7"].join("\\n"),\n  },\n};\n' } },
     { rule: "help-short (semicolon)", expect: "chains two sentences with a semicolon", files: { "packages/web/src/help.ts": 'const x = {\n  blocks: {\n    text: ["Drag one on; the arrows are the order."].join("\\n"),\n  },\n};\n' } },

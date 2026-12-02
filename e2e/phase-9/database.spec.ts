@@ -10,7 +10,7 @@ const sqlite = (db: string, sql: string) => {
   return r.stdout.trim();
 };
 
-/** The newest migration on disk: a count typed here broke four cases the moment 010 was added. */
+/** The newest migration on disk, read rather than typed so adding one breaks nothing. */
 const MIGRATIONS = readdirSync(join(ROOT_DIR, "packages/chief/src/store/migrations")).filter((f) => f.endsWith(".sql")).sort();
 const LATEST = MIGRATIONS.at(-1)!.replace(/\.sql$/, "");
 
@@ -29,7 +29,7 @@ edges: [a -> s, s -> g]
   chief.run(["schedule", "add", "everything", "0 9 * * *"]);
   chief.run(["settings", "set", "notify", "false"]);
 
-  // Exactly one database in chief's home (plus SQLite's own journal files for it).
+  // Exactly one database in chief's home (plus SQLite's own journal files).
   const files = readdirSync(chief.home).filter((f) => !["runs"].includes(f));
   expect(files.filter((f) => !/^chief\.db(-wal|-shm)?$/.test(f))).toEqual([]);
   expect(files).toContain("chief.db");
@@ -45,7 +45,6 @@ edges: [a -> s, s -> g]
     "workflow__definitions", "workflow__schedules", "workflow__script_approvals",
   ]);
   for (const t of tables) expect(SCHEMAS, t).toContain(t.split("__")[0]);
-  // Indexes follow the same naming.
   const indexes = sqlite(db, "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'").split("\n");
   for (const i of indexes) expect(SCHEMAS, i).toContain(i.split("__")[0]);
 
@@ -53,14 +52,11 @@ edges: [a -> s, s -> g]
   expect(Object.keys(doc.db.schemas).sort()).toEqual(SCHEMAS);
   expect(doc.db.schemas.run.map((t: any) => t.table)).toEqual(["events", "gates", "messages", "node_runs", "runs", "side_effects"]);
   expect(doc.db.schemas.workflow).toEqual([{ table: "definitions", rows: 1 }, { table: "schedules", rows: 1 }, { table: "script_approvals", rows: 1 }]);
-  // A collection is a schema of its own (15.122): it outlives the draft that produced it and is not part of a run.
   expect(doc.db.schemas.collection).toEqual([{ table: "collections", rows: 0 }]);
   expect(doc.db.schemas.run.find((t: any) => t.table === "runs").rows).toBe(1);
   expect(chief.run(["doctor"]).stdout).toMatch(/schemas\s+agent \(2\), assistant \(2\), collection \(1\), draft \(1\), run \(6\), system \(2\), workflow \(3\)/);
 
-  // The store is the only code that imports SQLite, and it names every table with its schema. The rule is
-  // about importing, not about the words in a comment: `node-warnings.ts` mentions the module to filter
-  // Node's experimental warning about it, and `cli.ts` explains why (task 15.19).
+  // Only the store imports SQLite; the check is on imports, since other files mention the module in comments.
   const inside = (dir: string): string[] => {
     const out: string[] = [];
     for (const name of readdirSync(dir)) {
@@ -97,7 +93,6 @@ test("E9.6-4 a database from before the schemas is migrated in place with its da
   expect(doc.json().db).toMatchObject({ migrations: MIGRATIONS.length, latest: LATEST });
   expect(sqlite(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%\\_\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%'")).toBe("");
 
-  // The data is where it was, under the new names, and still usable.
   expect(chief.run(["workflow", "list", "--json"]).json()).toMatchObject([{ name: "old", version: 4 }]);
   expect(chief.run(["runs", "list", "--json"]).json()).toMatchObject([{ id: 1, workflow_name: "old", status: "completed" }]);
   expect(chief.run(["runs", "replay", "1", "--json"]).json()).toMatchObject([{ kind: "prompt", content: "an old prompt" }]);
@@ -105,17 +100,11 @@ test("E9.6-4 a database from before the schemas is migrated in place with its da
   const again = chief.run(["run", "old", "--json"]);
   expect(again.code, again.stdout + again.stderr).toBe(0);
   expect(again.json().run).toMatchObject({ id: 2, status: "completed", workflow_version: 4 });
-  // Relations between the renamed tables still hold.
   expect(sqlite(db, "PRAGMA foreign_key_check")).toBe("");
 });
 
 test("E15.125-1 a database left with a stray index still migrates, and the app starts", ({ chief }) => {
-  // Reported 2026-11-25, from the maintainer's own terminal: every start died with
-  // `index input_set__sets_workflow already exists`, so the app could not open at all. The index had the name the
-  // migration was about to create, and `CREATE INDEX` cannot tolerate that (SQLite has no `IF NOT EXISTS` for it).
-  //
-  // The state is built here exactly as it was found: a database with "collections" in the schema, and an index already
-  // called `input_set__sets_workflow`, on the old table.
+  // As found: migrations up to 012 applied, and an index already named `input_set__sets_workflow` on the old table.
   const dir = join(ROOT_DIR, "packages/chief/src/store/migrations");
   const db = join(chief.home, "chief.db");
   const t = "2026-11-24T00:00:00.000Z";
@@ -132,11 +121,9 @@ test("E15.125-1 a database left with a stray index still migrates, and the app s
     "CREATE INDEX input_set__sets_workflow ON collection__collections(workflow_id);",
   ].join("\n"));
 
-  // Starting chief migrates it instead of dying in the constructor.
   const doc = chief.run(["doctor", "--json"]);
   expect(doc.code, doc.stdout + doc.stderr).toBe(0);
   expect(doc.json().db).toMatchObject({ migrations: MIGRATIONS.length, latest: LATEST });
-  // The one set it held is still there under the new name, and the index sits on the table it names.
   expect(sqlite(db, "SELECT name FROM input_set__sets"), "the set it held survived").toBe("kept");
   expect(sqlite(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%input_set%'")).toBe("input_set__sets");
   expect(sqlite(db, "SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = 'input_set__sets_workflow'")).toBe("input_set__sets");
@@ -158,7 +145,7 @@ test("E9.6-2 drafts over the API: stored in the draft schema, removable, and saf
     expect((await s.api("PUT", "/api/drafts/" + encodeURIComponent("gate:7:text"), { value: "stale", seq: 20 })).body).toEqual({ stored: false });
     expect((await s.api("GET", "/api/drafts")).body["gate:7:text"]).toBe("newer");
 
-    // Removing one, and removing by prefix; a late write cannot bring a removed draft back.
+    // A late write cannot bring a removed draft back.
     await s.api("DELETE", "/api/drafts/" + encodeURIComponent("designer:my-flow") + "?seq=40");
     await s.api("PUT", "/api/drafts/" + encodeURIComponent("designer:my-flow"), { value: "late", seq: 35 });
     await s.api("DELETE", "/api/drafts?prefix=" + encodeURIComponent("gate:7:") + "&seq=50");
@@ -166,7 +153,6 @@ test("E9.6-2 drafts over the API: stored in the draft schema, removable, and saf
     expect((await s.api("PUT", "/api/drafts/x", {})).status).toBe(400);
     expect((await s.api("DELETE", "/api/drafts")).status).toBe(400);
   } finally { await s.stop(); }
-  // Drafts survive a restart of chief.
   const again = await chief.serve();
   try {
     await again.api("PUT", "/api/drafts/keep", { value: "kept", seq: 1 });
@@ -182,7 +168,6 @@ test("E9.9-3 starting a second server on a port that is taken explains what to d
     expect(second.code).toBe(1);
     expect(second.stderr.trim()).toBe(`chief: port ${first.port} is already in use by another Chief server. Stop that process first (Ctrl+C in its terminal, or find it with: lsof -nP -iTCP:${first.port} -sTCP:LISTEN), or start this one on another port: chief serve --port ${first.port + 1}`);
     expect(second.stderr).not.toContain("    at ");
-    // The first server is unaffected.
     expect((await first.api("GET", "/api/meta")).status).toBe(200);
   } finally { await first.stop(); }
 });
@@ -198,15 +183,13 @@ test("E9.10-3 autosave starts a new version only after the current one was run, 
   };
   try {
     expect(await put(def("one"))).toBe(1);
-    // Edits before anything ran stay version 1.
     expect(await put(def("two"))).toBe(1);
     expect(await put(def("three"))).toBe(1);
     expect(await run()).toBe(1);
-    // Version 1 has been run: the next change starts version 2, further edits stay there.
     expect(await put(def("four"))).toBe(2);
     expect(await put(def("five"))).toBe(2);
     expect(await run()).toBe(2);
-    // Moving a node changes nothing that runs: no new version, even though version 2 was run.
+    // Moving a node changes nothing that runs, so no new version.
     expect(await put(def("five", 480))).toBe(2);
     expect((await s.api("GET", "/api/workflows/v")).body.definition.nodes[0].position).toEqual({ x: 480, y: 50 });
     expect(await put(def("six", 480))).toBe(3);

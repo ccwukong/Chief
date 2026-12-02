@@ -39,37 +39,31 @@ test("E9.25-1 finished runs are deleted with their whole record; active runs are
     expect(before.runs).toBe(4);
     for (const t of ["node_runs", "messages", "events", "side_effects"]) expect(before[t], t).toBeGreaterThan(0);
 
-    // One run: it and everything recorded for it goes; the others stay.
     expect((await s.api("DELETE", `/api/runs/${done[0]}`)).body).toEqual({ deleted: [done[0]] });
     expect((await s.api("GET", `/api/runs/${done[0]}`)).status).toBe(404);
     expect((await s.api("GET", `/api/runs/${done[0]}/transcript`)).status).toBe(404);
     const afterOne = await runRows(s);
     expect(afterOne.runs).toBe(3);
 
-    // A batch with an active run deletes nothing.
     const refused = await s.api("POST", "/api/runs/delete", { ids: [done[1], gated] });
     expect(refused.status).toBe(409);
     expect(refused.body.error).toMatch(/cancel it before deleting it/);
     expect((await s.api("GET", `/api/runs/${done[1]}`)).status).toBe(200);
     expect(await runRows(s)).toEqual(afterOne);
 
-    // Several at once.
     expect((await s.api("POST", "/api/runs/delete", { ids: [done[1], done[2]] })).body).toEqual({ deleted: [done[1], done[2]] });
     const afterAll = await runRows(s);
     expect(afterAll.runs).toBe(1);
     // Every completed run of the same workflow recorded the same rows, and each delete removed exactly one run's worth.
     for (const t of ["node_runs", "messages", "events", "side_effects", "gates"]) expect(afterOne[t] - afterAll[t], t).toBe(2 * (before[t] - afterOne[t]));
     expect(afterAll.side_effects).toBe(0);
-    // What is left is the gated run, untouched.
     expect(afterAll.gates).toBeGreaterThan(0);
     expect((await s.api("GET", `/api/runs/${gated}`)).body.run.status).toBe("waiting_gate");
 
-    // Unknown runs and bad input.
     expect((await s.api("DELETE", "/api/runs/999")).status).toBe(404);
     expect((await s.api("POST", "/api/runs/delete", { ids: [] })).status).toBe(400);
     expect((await s.api("POST", "/api/runs/delete", { ids: ["x"] })).status).toBe(400);
 
-    // The CLI deletes the same way and refuses an active run.
     const cliRefused = chief.run(["runs", "rm", String(gated)]);
     expect(cliRefused.code).not.toBe(0);
     expect(cliRefused.stderr + cliRefused.stdout).toMatch(/cancel it before deleting it/);
@@ -87,7 +81,6 @@ test("E9.26-1 the run list is paged by the server, with the total in a header", 
   chief.importWorkflow(`name: other\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'Go ${fake({ output: { ok: 1 } })}' }\n`);
   const s = await chief.serve();
   try {
-    // 30 runs: every third one of "other".
     for (let i = 1; i <= 30; i++) await s.api("POST", "/api/runs", { workflow: i % 3 === 0 ? "other" : "done" });
     await until(async () => (await s.api("GET", "/api/runs?limit=100")).body.every((r: any) => r.status === "completed"));
 

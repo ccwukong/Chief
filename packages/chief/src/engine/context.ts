@@ -12,7 +12,7 @@ export interface Ctx {
   runId: number;
   def: Workflow;
   baseDir: string;
-  /** Where the MCP servers of the run's steps were read: the repository itself when the run works in a copy of it (17.4). */
+  /** Where the steps' MCP servers were read: the repository itself when the run works in a copy of it (17.4). */
   mcpDir?: string;
   /** Bumped on every node status change; a pass with no changes means the run is blocked or done. */
   changes: number;
@@ -66,15 +66,13 @@ export function buildScope(ctx: Ctx, extra: Record<string, unknown> = {}) {
   // `output` is the step's JSON result; `reply` is what an agent wrote besides it.
   const nodes: Record<string, { output: any; reply: string }> = {};
   for (const n of ctx.def.nodes) {
-    // A step of this run if it has run, otherwise — and only for a **partial rerun** — the result the earlier run recorded
-    // (see rerunRun). The value is the earlier run's: it is not copied in, not attributed to this run, and the step's own
-    // record here links to run #N, which is where the reader goes to see what it produced.
+    // On a partial rerun, a step not run here reads the parent run's result (see rerunRun); it is not copied in.
     const here = ctx.store.latestNodeRun(ctx.runId, n.id);
     const nr = here?.status === "completed" ? here : parentResult(ctx, n.id);
     if (nr?.status === "completed") nodes[n.id] = { output: nr.output, reply: typeof nr.state?.reply === "string" ? nr.state.reply : "" };
   }
   return {
-    // The run's values over the workflow's defaults, merged level by level (a nested default survives a run input beside it).
+    // Merged level by level: a nested default survives a run input beside it.
     inputs: mergeInputs(ctx.def.inputs, run.inputs),
     nodes,
     ...extra,
@@ -98,7 +96,6 @@ function renderOpts(ctx: Ctx, nr: NodeRunRow | null): RenderOptions {
 export const render = (ctx: Ctx, nr: NodeRunRow | null, text: string, scope: any) => renderString(text, scope, renderOpts(ctx, nr));
 export const renderAny = (ctx: Ctx, nr: NodeRunRow | null, value: unknown, scope: any) => renderValue(value, scope, renderOpts(ctx, nr));
 
-/** Recompute the run's token and cost totals from its node runs. */
 export function refreshTotals(ctx: Ctx) {
   let tin = 0, tout = 0, cost = 0;
   for (const nr of ctx.store.nodeRuns(ctx.runId)) {
@@ -116,10 +113,7 @@ export function effectiveBudget(store: Store, run: RunRow): { "warn-usd"?: numbe
   return { ...store.getSetting("default-budget", {}), ...(run.definition?.budget ?? {}), ...(run.budget ?? {}) };
 }
 
-/**
- * Budget check, called before any node starts work.
- * Returns true when the run must not spend more until the user answers the budget gate.
- */
+/** Called before any node starts work: true when the run must not spend more until the budget gate is answered. */
 export function budgetBlocked(ctx: Ctx): boolean {
   const run = getRun(ctx);
   const budget = effectiveBudget(ctx.store, run);
@@ -136,7 +130,7 @@ export function budgetBlocked(ctx: Ctx): boolean {
     ctx.changes++;
     if (gate.answer?.decision === "approve") {
       const step = ctx.def.budget?.["max-usd"] ?? ctx.store.getSetting<any>("default-budget", {})["max-usd"] ?? max;
-      // "Continue" must actually let the run continue: one more step above what is already spent.
+      // One more step above what is already spent, so "Continue" actually continues.
       const next = typeof gate.answer.value === "number" ? gate.answer.value : Math.max(max, run.cost_usd) + step;
       ctx.store.updateRun(ctx.runId, { budget: { ...(run.budget ?? {}), "max-usd": next } });
       event(ctx, "budget_raised", { "max-usd": next });

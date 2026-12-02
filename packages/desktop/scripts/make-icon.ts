@@ -1,8 +1,4 @@
-/**
- * Make `assets/icon.icns` from the web UI's logo (`packages/web/public/logo.svg`): the logo on a
- * rounded white square in the size macOS uses, rendered by Chromium and packed with `iconutil`.
- * Run it again only when the logo changes; the result is committed.
- */
+/** Renders `assets/icon.icns` (committed) from `packages/web/public/logo.svg`; rerun when the logo changes. */
 import { chromium } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";

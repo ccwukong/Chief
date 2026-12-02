@@ -8,7 +8,6 @@ const one = (chief: Chief, name: string, nodeFields: string, env?: Record<string
   expect(imp.code, imp.stderr).toBe(0);
   return chief.run(["run", name, "--json"], { env });
 };
-/** Value(s) following a flag in the recorded argv, up to the next flag. */
 const flagValues = (argv: string[], flag: string) => {
   const i = argv.indexOf(flag);
   if (i < 0) return null;
@@ -179,7 +178,6 @@ nodes:
 });
 
 test("E2.2-6 a server Claude Code is not connected to stops the run with that error", ({ chief }) => {
-  // Notion needs authentication in this Claude Code.
   const r = one(chief, "noauth", "prompt: read my notes\nmcp: [notion, slack]");
   expect(r.code).toBe(1);
   expect(r.json().error).toContain('claude-code is not connected to MCP server "claude.ai Notion": it needs authentication');
@@ -193,7 +191,6 @@ test("E2.2-6 a server Claude Code is not connected to stops the run with that er
   expect(lost.code).toBe(1);
   expect(lost.stderr).toContain('claude-code is not connected to MCP server "claude.ai Slack": the connection failed');
   expect(chief.calls()).toHaveLength(1);
-  // ... and works again once Claude Code is connected again.
   expect(chief.run(["run", "was-fine"]).code).toBe(0);
 });
 

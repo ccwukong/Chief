@@ -4,13 +4,7 @@ import { AsyncButton, ErrorBox, Spinner, TrashButton, go } from "./ui";
 import { Button } from "./components/ui/button";
 import { Textarea } from "./components/ui/textarea";
 
-/**
- * A run's takeaway (tasks 16.10–16.12): the part of a run a person carries away, with their own note beside it.
- *
- * It is drawn the same on the run's own page and in the Library, because it is the same thing in both places. Every
- * point links to the step it came from: the takeaway is a reading of the run's record, and the record is one click
- * away — or is said to be gone, when the run was deleted and only what the person kept is left.
- */
+/** A run's takeaway (16.10–16.12), drawn the same on the run page and in the Library; it can outlive its run. */
 export interface Takeaway {
   id: number; run_id: number; workflow_name: string; status: "pending" | "ready" | "failed";
   body: null | {
@@ -41,7 +35,6 @@ function Section({ title, testid, children }: { title: string; testid: string; c
   );
 }
 
-/** A question the person answers in their head before looking: recalling is what makes a thing stay. */
 function Check({ q, a, testid }: { q: string; a: string; testid: string }) {
   const [shown, setShown] = useState(false);
   return (
@@ -60,8 +53,7 @@ export function TakeawayCard({ t, onChanged, showRun = false, onRemoved }: { t: 
   const [applied, setApplied] = useState<Record<number, string>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typed = useRef(false);
-  // The note saves itself a moment after the typing stops (there are no Save buttons), and what is being typed is never
-  // replaced by an older copy arriving from the server.
+  // Debounced autosave; a server copy never overwrites what is being typed.
   useEffect(() => { if (!typed.current) setNote(t.note); }, [t.note]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const onNote = (v: string) => {
@@ -111,8 +103,7 @@ export function TakeawayCard({ t, onChanged, showRun = false, onRemoved }: { t: 
 
       {b && (
         <>
-          {/* First, what to learn (16.13): the run's findings turned into ideas that outlive it. What happened comes
-              after, because a person who has the idea can find the facts again and the reverse is not true. */}
+          {/* "What to learn" comes before "what happened" on purpose (16.13). */}
           {(b.learn?.length ?? 0) > 0 && (
             <Section title="What to take from this" testid={`takeaway-learn-${t.run_id}`}>
               <ol className="space-y-2">

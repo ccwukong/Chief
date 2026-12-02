@@ -206,7 +206,6 @@ nodes:
   expect(call.prompt).toContain("Output contract");
   expect(call.prompt).toContain("You may use only these MCP servers: linear.");
   expect(call.argv.join(" ")).not.toContain("Summarise");
-  // The models come from `agy models`.
   expect(chief.run(["models", "--adapter", "antigravity", "--json"], { env: BOTH }).json().models.map((m: any) => m.value)).toEqual(["gemini-3.8-flash-low", "gemini-4-neon-high"]);
 });
 
@@ -320,7 +319,6 @@ test("E7.5-3 @real OpenCode CLI", ({ chief }) => {
   expect(r.json().node_runs[0].output.greeting).toBe("hello");
 });
 
-/** The same workflow on every adapter must behave the same. */
 const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"];
 const conformance = (adapter: string) => `
 name: conf-${adapter}

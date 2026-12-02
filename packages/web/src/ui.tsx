@@ -10,14 +10,8 @@ import { cn } from "./lib/utils";
 import { Select } from "./components/ui/select";
 import { Badge } from "./components/ui/badge";
 
-/**
- * A run's or a step's status: shadcn's badge shape, with chief's own status colours.
- *
- * `STATUS_COLOR` is what the run record uses everywhere (and what E9.30-1 and the diagram check), so the badge takes its
- * palette from there rather than inventing a second one.
- */
+/** Colours come from `STATUS_COLOR` (checked by E9.30-1); do not add a second palette. */
 export function Status({ value, testid }: { value: string; testid?: string }) {
-  // A status is a badge; its colour is chief's own (`STATUS_COLOR`), which the badge takes through `className`.
   return (
     <Badge data-testid={testid} data-status={value} variant="outline"
       className={cn("border-transparent font-semibold", STATUS_COLOR[value] ?? "bg-slate-200")}>
@@ -26,16 +20,7 @@ export function Status({ value, testid }: { value: string; testid?: string }) {
   );
 }
 
-/**
- * A delete button: a drawn bin, no fill, no border, no shadow.
- *
- * Asked for three times on 2026-11-22, on three different screens — the run page's header, the runs list's toolbar and each
- * row of that list: *"can we change this to a Bin icon button instead of a big fat delete button?"*. A destructive action
- * inside a header or a list row should not be the loudest thing on the page; the weight belongs in the confirmation, which
- * names what goes and says it cannot be undone. One component, so the three bins cannot drift into three sizes.
- *
- * `label` is the accessible name and is required: a glyph has no text for a screen reader to read.
- */
+/** The one delete control (15.94–15.96). `label` is the required accessible name. */
 export function TrashButton({ testid, label, title, size = "md", disabled, onClick }: {
   testid: string; label: string; title?: string; size?: "sm" | "md"; disabled?: boolean; onClick: () => void;
 }) {
@@ -59,25 +44,17 @@ export function ErrorBox({ error, testid = "error" }: { error: string | null; te
   );
 }
 
-/**
- * The "?" next to a setting. Shows what the setting is for and an example, on hover, on keyboard
- * focus and on click. The text comes from help.ts. The bubble is positioned against the window,
- * not its panel, so that a scrolling side panel does not cut it off.
- */
+/** The "?" next to a setting (text in help.ts). Positioned against the window so a scrolling panel cannot clip it. */
 export function Help({ id }: { id: string }) {
   const entry = HELP[id];
-  // Shown while the pointer is over it, or while it is pinned (by a click, or by reaching it with the keyboard).
   const [hover, setHover] = useState(false);
   const [pinned, setPinned] = useState(false);
-  // The bubble's box on the page: where it starts, and how tall it may be. A zero height means "not placed
-  // yet", during the render that opens it.
+  // maxHeight 0 means "not placed yet".
   const [pos, setPos] = useState({ top: 0, left: 0, maxHeight: 0 });
   const btn = useRef<HTMLButtonElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const open = hover || pinned;
-  // Keep the whole bubble on the page without ever covering the "?" it belongs to: it goes below the "?"
-  // when there is more room there and above it otherwise, and its height is the room on that side (it
-  // scrolls past that). A bubble laid over its own button swallows the click that would close it.
+  // Never cover the "?": a bubble over its own button swallows the click that closes it.
   useLayoutEffect(() => {
     if (!open || !btn.current || !bubble.current) return;
     const r = btn.current.getBoundingClientRect(), edge = 8, gap = 6;
@@ -102,9 +79,6 @@ export function Help({ id }: { id: string }) {
         <span ref={bubble} role="tooltip" data-testid={`help-text-${id}`}
           style={{ position: "fixed", top: pos.top, left: pos.left, maxHeight: pos.maxHeight ? `${pos.maxHeight}px` : "calc(100vh - 16px)" }}
           className="z-50 block w-80 overflow-auto rounded border border-slate-300 bg-surface p-3 text-left text-xs font-normal normal-case leading-relaxed tracking-normal text-slate-700 shadow-xl">
-          {/* `pre-line`, so an entry written as one line per idea reads as lines instead of collapsing into
-              a single blob: the four building blocks are a list, not a paragraph (reported 2026-11-21: "too
-              clunky and poorly arranged, impossible to read"). */}
           <span className="block whitespace-pre-line">{entry.text}</span>
           {entry.use && <><span className="mt-2 block font-semibold text-slate-500">Use case</span><span data-testid={`help-use-${id}`} className="block">{entry.use}</span></>}
           {entry.example && <><span className="mt-2 block font-semibold text-slate-500">Example</span><code data-testid={`help-example-${id}`} className="mono mt-0.5 block whitespace-pre-wrap rounded bg-slate-100 p-1.5 text-slate-800">{entry.example}</code></>}
@@ -120,30 +94,19 @@ export function Field({ label, children, hint, help }: { label: string; children
     <label className="mb-3 block min-w-0">
       <Label asChild><span className="label">{label}{help && <Help id={help} />}</span></Label>
       {children}
-      {/* The explanation under a field is body text, not a footnote: at 12 px it was the smallest thing on the page a
-          person has to actually read (asked 2026-11-22). */}
-      {/* A hint may carry a path (a default workspace, the home folder): a long one must wrap, not widen the page
-          (found at 375 px in E9.28-2, 2026-11-23). */}
+      {/* `overflow-wrap:anywhere`: a long path must wrap, not widen the page (E9.28-2). */}
       {hint && <span className="mt-1 block text-sm text-slate-500 [overflow-wrap:anywhere]">{hint}</span>}
     </label>
   );
 }
 
-/**
- * A dialog: shadcn's, on Radix.
- *
- * chief's own version re-implemented the four hard parts by hand — the focus trap, the scroll lock, `aria-modal` and
- * Escape — and got three of them partly right. Radix does all four, which is the one place a shadcn component replaces
- * behaviour rather than styling. `testid` stays on the content, so every case that finds a dialog still finds it.
- */
+/** Radix dialog (focus trap, scroll lock, Escape). `testid` is on the content. */
 export function Modal({ title, children, onClose, testid }: { title: string; children: ReactNode; onClose: () => void; testid?: string }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent data-testid={testid} aria-describedby={undefined} className="max-h-[85vh] w-[640px] overflow-auto">
         <div className="mb-3 flex items-center justify-between gap-3">
           <DialogTitle className="text-lg">{title}</DialogTitle>
-          {/* A drawn cross, as on the New workflow panel (asked 2026-12-01: *"can we use the close icon button instead?"*).
-              Its name is still "Close", for a screen reader and for a hover. */}
           <Button variant="ghost" size="icon-sm" className="text-slate-500" type="button" data-testid="modal-close" aria-label="Close" title="Close (Escape)" onClick={onClose}>
             <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </Button>
@@ -154,16 +117,11 @@ export function Modal({ title, children, onClose, testid }: { title: string; chi
   );
 }
 
-/** A small turning circle, in the current text colour: one spinner for the whole app. */
 export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
   return <UiSpinner className={className} />;
 }
 
-/**
- * A button for an action that takes a moment (it calls the server). While its `onClick` is
- * running the label is replaced by a spinner, the button keeps its size, and it cannot be
- * clicked again. Every such button in the UI is one of these.
- */
+/** For any action that calls the server: spinner while `onClick` runs, same size, not re-clickable. */
 export function AsyncButton({ onClick, busy, disabled, className, variant = "outline", size = "default", children, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
   onClick: () => unknown; busy?: boolean; variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
   size?: "default" | "sm" | "xs" | "lg" | "icon" | "icon-sm";
@@ -179,19 +137,16 @@ export function AsyncButton({ onClick, busy, disabled, className, variant = "out
   };
   return (
     <Button variant={variant} size={size} {...rest} className={cn("relative", className)} disabled={disabled || spinning} aria-busy={spinning || undefined} onClick={click}>
-      {/* The button's own layout is inherited by this wrapper, so an icon and a label given to an
-          `inline-flex` button stay on one line: as a plain `<span>` it was a block-level-ish inline box
-          and the two stacked (reported 2026-11-21: "the icon and the text should be inline"). */}
+      {/* `contents` keeps the button's inline-flex layout for icon + label. */}
       <span className={`contents ${spinning ? "invisible" : ""}`}>{children}</span>
       {spinning && <span className="absolute inset-0 flex items-center justify-center"><Spinner /></span>}
     </Button>
   );
 }
 
-/** Runs that have stopped for good. Only these can be deleted. */
+/** Only these can be deleted. */
 export const FINISHED = ["completed", "failed", "reverted", "cancelled"];
 
-/** The confirmation before deleting runs: says what goes and that it cannot be undone. */
 export function ConfirmDeleteRuns({ ids, onDone, onClose }: { ids: number[]; onDone: () => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -215,10 +170,6 @@ export function ConfirmDeleteRuns({ ids, onDone, onClose }: { ids: number[]; onD
 
 export const PAGE_SIZES = [25, 50, 100];
 
-/**
- * Paging for a list page: the range shown and the total, the page size, previous and next.
- * Every list page uses it, so that no list grows without end.
- */
 export function Pager({ page, perPage, total, onPage, onPerPage, sizes = PAGE_SIZES, testid = "pager" }: { page: number; perPage: number; total: number; onPage: (p: number) => void; onPerPage: (n: number) => void; sizes?: number[]; testid?: string }) {
   const pages = Math.max(1, Math.ceil(total / perPage));
   const from = total ? (page - 1) * perPage + 1 : 0, to = Math.min(page * perPage, total);
@@ -259,8 +210,7 @@ export function JsonField({ value, onChange, testid, rows = 4, placeholder }: { 
 }
 
 export function useHashRoute(): string[] {
-  // A `?query` in the hash is the page's own business (`#/runs?tab=runs`), not part of its path: it is kept out of the
-  // parts so a page still matches on its name, and `hashQuery` reads it.
+  // A `?query` in the hash is excluded from the parts; `hashQuery` reads it.
   const read = () => window.location.hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean).map(decodeURIComponent);
   const [parts, setParts] = useState(read);
   useEffect(() => {
@@ -273,16 +223,13 @@ export function useHashRoute(): string[] {
 
 export const go = (path: string) => { window.location.hash = path; };
 
-/** The `?name=value` pairs in the hash, for a page whose view is part of its address (`#/runs?tab=runs`). */
+/** The `?name=value` pairs in the hash (`#/runs?tab=runs`). */
 export function hashQuery(): URLSearchParams {
   const q = window.location.hash.split("?")[1];
   return new URLSearchParams(q ?? "");
 }
 
-// ── drafts: everything typed is kept in chief's database until it is saved or sent ──────────
-// Drafts live in the `draft` schema of the one SQLite file (not in browser storage), so they
-// survive a refresh and are the same in every browser. They are loaded once at start-up and
-// every change is written through immediately.
+// Drafts: stored in chief's SQLite `draft` schema, never browser storage. Loaded once at start-up, written through.
 
 const cache = new Map<string, unknown>();
 let seq = Date.now() * 1000;
@@ -292,20 +239,20 @@ const track = (d: number) => { inFlight += d; (window as any).__chiefDraftWrites
 function send(method: string, url: string, body?: unknown) {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   track(1);
-  // keepalive lets the request finish even if the page is being refreshed right now (browsers cap it at 64 KB).
+  // keepalive survives a refresh; browsers cap it at 64 KB.
   fetch(url, { method, body: payload, headers: payload ? { "Content-Type": "application/json" } : undefined, keepalive: !payload || payload.length < 60_000 })
     .catch(() => { /* the draft stays in memory; the next change tries again */ })
     .finally(() => track(-1));
 }
 
-/** Load all drafts from the database. Called once before the app renders. */
+/** Called once before the app renders. */
 export async function loadDrafts(): Promise<void> {
   track(0);
   try {
     const res = await fetch("/api/drafts");
     if (res.ok) for (const [k, v] of Object.entries(await res.json())) cache.set(k, v);
   } catch { /* start without drafts */ }
-  // Drafts used to be kept in browser storage; nothing is stored there any more.
+  // Clean up legacy localStorage drafts.
   try { for (const k of Object.keys(localStorage)) if (k.startsWith("chief:draft:")) localStorage.removeItem(k); } catch { /* ignore */ }
 }
 
@@ -321,20 +268,14 @@ export function removeDraft(key: string) {
   cache.delete(key);
   send("DELETE", `/api/drafts/${encodeURIComponent(key)}?seq=${++seq}`);
 }
-/** Remove every draft whose key starts with `prefix` (for example all fields of one gate). */
 export function removeDrafts(prefix: string) {
   let any = false;
   for (const k of [...cache.keys()]) if (k.startsWith(prefix)) { cache.delete(k); any = true; }
   if (any) send("DELETE", `/api/drafts?prefix=${encodeURIComponent(prefix)}&seq=${++seq}`);
 }
 
-/**
- * State that survives a page refresh. It is written to the database on every change and removed
- * when it equals `initial` again or when `clear` is called (after a save or a submit).
- */
-/** Below this window width the designer gives its canvas the room: icon sidebar, slim block rail, panel on demand. A 14-inch laptop is about 1512 wide. */
+/** Below this window width the designer goes compact (a 14-inch laptop is about 1512 px). */
 export const COMPACT_BELOW = 1600;
-/** The window's width, kept up to date. */
 export function useWindowWidth(): number {
   const [w, setW] = useState(() => window.innerWidth);
   useEffect(() => {
@@ -345,6 +286,7 @@ export function useWindowWidth(): number {
   return w;
 }
 
+/** State persisted as a draft; removed when it equals `initial` again or on `clear`. */
 export function useDraft<T>(key: string, initial: T): [T, (v: T | ((prev: T) => T)) => void, () => void] {
   const [value, setValue] = useState<T>(() => readDraft<T>(key) ?? initial);
   useEffect(() => {
@@ -365,13 +307,7 @@ export interface RightPanelResize {
   reset: () => void;
 }
 
-/**
- * Horizontal resize for a right-hand side panel (task 15.126).
- *
- * The width is stored in `draft` under `draftKey` (written once when a drag ends, never on every move),
- * clamped to `[min, max]` and never wider than the viewport so 375 px never scrolls sideways.
- * Supports pointer drag, ArrowLeft / ArrowRight (Shift for 64 px), and double-click to reset.
- */
+/** Right-hand panel resize (15.126). Width is saved as a draft only when a drag ends; clamped to the viewport. */
 export function useRightPanelResize({
   draftKey,
   defaultWidth,
@@ -440,7 +376,6 @@ export function useRightPanelResize({
   return { width, min, max, dragging: dragWidth !== null, onPointerDown, onKeyDown, reset };
 }
 
-/** Left-edge resize handle for a right-hand slide-over panel (task 15.126). */
 export function PanelResizeHandle({ testid, label, resize }: { testid: string; label: string; resize: RightPanelResize }) {
   return (
     <div

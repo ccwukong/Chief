@@ -3,14 +3,7 @@ import { defaultWorkspace, expandDir } from "../paths.ts";
 import type { Store } from "../store/store.ts";
 import { validateWorkflow } from "./load.ts";
 
-/**
- * First-run sample workflow (task 15.127).
- *
- * Self-contained on purpose: `mcp: []` and `tools: "none"`, so it succeeds on a fresh install with
- * any agent CLI and zero MCP setup, while showcasing chief's core features in one short run:
- * declared `input-fields` + Form | JSON view, a multi-step DAG, an interactive `ask` human gate,
- * and formatted Markdown output in the run record.
- */
+/** First-run sample workflow (15.127). `mcp: []` and `tools: "none"` so it runs on a fresh install with no MCP setup. */
 export const STARTER_WORKFLOW_NAME = "trip-planner";
 
 export const STARTER_WORKFLOW = {
@@ -107,13 +100,7 @@ export const STARTER_INPUT_SET = {
   },
 } as const;
 
-/**
- * Seed the sample workflow and its ready-to-run input data set once on a fresh install.
- *
- * Skips when `CHIEF_NO_SEED=1`, when already seeded once (`starter-seeded`), or when the database
- * already holds any workflow — so existing users are never cluttered and a user who deletes the
- * sample never sees it reappear on restart.
- */
+/** Seeds once per database (`starter-seeded`), and only when it holds no workflow, so a deleted sample never returns. */
 export function seedStarterWorkflow(store: Store): boolean {
   if (process.env.CHIEF_NO_SEED === "1") return false;
   if (store.getSetting<boolean>("starter-seeded", false)) return false;

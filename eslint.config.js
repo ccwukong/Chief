@@ -9,35 +9,31 @@ export default tseslint.config(
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-      // A comment cannot enforce anything; the rule can. Every TODO must name the task that owns it.
+      // Every TODO must name the task that owns it.
       "local/task-id-in-todos": "error",
     },
   },
   {
-    // The web UI is a plain page in a browser and in the desktop window: it must not reach into the
-    // engine, the store, Node or Electron. This is the renderer/main boundary (dev plan §3): the page
-    // talks to the server over HTTP, and the desktop wrapper talks to the same server.
+    // The page reaches the server over HTTP only: no engine, store, Node or Electron (dev plan §3).
     files: ["packages/web/src/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": ["error", {
         patterns: [
           { group: ["**/packages/chief/**", "**/chief/src/**", "@chief/*"], message: "The web UI talks to the engine over HTTP only. Importing engine or store code would pull Node and the database into the page (see dev plan §3, \"Desktop application\")." },
           { group: ["node:*", "fs", "path", "os", "child_process", "crypto", "http", "https", "url"], message: "No Node built-ins in the page: it runs in the browser and in the desktop window, which has no Node." },
-          // `**/desktop/src/**` as well as the package path: an import written relatively
-          // (`../../desktop/src/main.ts`) does not contain "packages/desktop" and slipped through.
+          // `**/desktop/src/**` also catches relative imports that lack "packages/desktop".
           { group: ["electron", "electron/*", "**/packages/desktop/**", "**/desktop/src/**"], message: "The page is the same in a browser and in the desktop window: it never imports Electron. The wrapper reaches it over HTTP and through the window's own events." },
         ],
       }],
     },
   },
   {
-    // Timers are a design decision, so they live in one reviewed module (packages/web/src/polling.ts).
+    // Timers live in packages/web/src/polling.ts only.
     files: ["packages/web/src/**/*.{ts,tsx}"],
     ignores: ["packages/web/src/polling.ts"],
     rules: { "local/no-raw-timers": "error" },
   },
   {
-    // The mirror of the rule above: the engine never imports the UI.
     files: ["packages/chief/src/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", {
@@ -49,8 +45,6 @@ export default tseslint.config(
     },
   },
   {
-    // The desktop wrapper starts the server as a program and talks to it over HTTP. It never links the
-    // engine, the store or the page, so the two can be changed and shipped apart.
     files: ["packages/desktop/src/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", {

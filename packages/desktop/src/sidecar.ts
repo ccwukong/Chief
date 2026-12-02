@@ -13,15 +13,10 @@ export interface SidecarOptions {
   script: string;
   env: NodeJS.ProcessEnv;
   log: Log;
-  /** Called when the server ends without having been asked to. */
   onLost: (why: { code: number | null; signal: string | null; lines: string[] }) => void;
   startTimeoutMs?: number;
 }
-/**
- * `chief serve --port 0 --no-open` as a child process of the app. It is the same bundle the CLI runs,
- * so the engine, the database and the scheduler are the ones `chief serve` has; the app is a window
- * over it. The port is the one the server prints; the page is shown once `/api/meta` answers.
- */
+/** `chief serve --port 0 --no-open` as a child process; ready once the printed port answers `/api/meta`. */
 export class Sidecar {
   private opts: SidecarOptions;
   private child: ChildProcess | null = null;
@@ -31,7 +26,6 @@ export class Sidecar {
   constructor(opts: SidecarOptions) {
     this.opts = opts;
   }
-  /** The last lines the server printed, for a message that says why it did not start. */
   lastLines(): string[] { return [...this.tail]; }
   get url(): string { return `http://127.0.0.1:${this.port}`; }
   get pid(): number | undefined { return this.child?.pid; }
@@ -42,7 +36,7 @@ export class Sidecar {
     this.port = 0;
     log.note(`starting ${script} serve --port 0 --no-open`);
     const child = spawn(runtime, [script, "serve", "--port", "0", "--no-open"], {
-      // The pipe on stdin is how the server learns that the app is gone (CHIEF_EXIT_WITH_PARENT), even after a crash.
+      // The stdin pipe closing tells the server the app is gone (CHIEF_EXIT_WITH_PARENT), even after a crash.
       env: { ...env, ELECTRON_RUN_AS_NODE: "1", CHIEF_EXIT_WITH_PARENT: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -85,7 +79,6 @@ export class Sidecar {
     if ("ended" in first) throw failed(`The server stopped before it was ready (${first.ended.signal ?? `exit code ${first.ended.code}`}).`);
     if ("timeout" in first) { await this.stop(); throw failed("The server did not report a port in time."); }
     this.port = first.port;
-    // The port is printed once the socket is bound; /api/meta answering says the app is up.
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 30_000);
     for (;;) {
       try {
@@ -100,7 +93,7 @@ export class Sidecar {
     log.note(`server is up on ${this.url} (pid ${child.pid})`);
     return this.port;
   }
-  /** SIGTERM, then SIGKILL after a few seconds. The server's exit hook kills the agent CLIs it started. */
+  /** SIGTERM, then SIGKILL after `graceMs`. The server's exit hook kills the agent CLIs it started. */
   async stop(graceMs = 5000): Promise<void> {
     const child = this.child;
     this.stopping = true;

@@ -4,7 +4,7 @@ import { checkShorthand, workflowSchema, type Workflow, type WorkflowNode } from
 
 export interface ValidationResult { ok: boolean; errors: string[]; warnings: string[]; workflow?: Workflow }
 
-/** Parse YAML or JSON text into a plain object. */
+/** YAML or JSON. */
 export function parseText(text: string): unknown {
   return YAML.parse(text);
 }
@@ -15,7 +15,7 @@ export function toYaml(wf: Workflow): string {
   return YAML.stringify(out, { lineWidth: 0 });
 }
 
-/** Nodes in dependency order. Throws when the graph has a cycle. */
+/** Throws when the graph has a cycle. */
 export function topoOrder(wf: Workflow): string[] {
   const indeg = new Map(wf.nodes.map((n) => [n.id, 0]));
   for (const e of wf.edges) indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
@@ -47,7 +47,7 @@ export function ancestors(wf: Workflow, nodeId: string): Set<string> {
   return seen;
 }
 
-/** What a step inside a loop may read besides the usual roots: this round's earlier steps, and the round before. */
+/** A loop step may read this round's earlier steps (`before`) and any step of the round before. */
 interface LoopRefs { ids: string[]; before: string[] }
 
 function checkRefs(refs: TemplateRef[], where: string, wf: Workflow, nodeId: string, allowed: { item?: boolean; output?: boolean; loop?: LoopRefs; check?: boolean }, errors: string[]) {
@@ -82,7 +82,6 @@ function checkRefs(refs: TemplateRef[], where: string, wf: Workflow, nodeId: str
   }
 }
 
-/** Every string inside a JSON-like value. */
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value.flatMap(strings);
@@ -90,8 +89,7 @@ function strings(value: unknown): string[] {
   return [];
 }
 
-// `{input.prlink}`, `{inputs.x}`, `{nodes.a.output}`, `{item}`: a placeholder written with single braces.
-// It would reach the agent as plain text, so it is an error with the correction, not something to guess at.
+// A placeholder written with single braces would reach the agent as plain text, so it is an error.
 const SINGLE_BRACE = /(?<!\{)\{\s*(inputs?|nodes|item|round|previous)((?:\.[A-Za-z0-9_-]+)*)\s*\}(?!\})/g;
 
 function checkNearMisses(value: unknown, where: string, errors: string[]) {
@@ -120,7 +118,7 @@ function checkNodeTemplates(node: any, wf: Workflow, topId: string, inMap: boole
   } catch { /* reported above */ }
   if (inner) checkNodeTemplates(inner, wf, topId, true, errors);
   if (node.type === "wait" && check) {
-    // The check is a step like any other where it stands; `until` reads what it returned, and only that plus the usual.
+    // `until` may read the check's result plus the usual roots.
     checkNodeTemplates(check, wf, topId, inMap, errors, loop);
     try {
       const refs = oneValue(until);
@@ -133,7 +131,7 @@ function checkNodeTemplates(node: any, wf: Workflow, topId: string, inMap: boole
   if (node.type === "loop" && Array.isArray(steps)) {
     const ids = steps.map((s: any) => s.id);
     steps.forEach((s: any, i: number) => checkNodeTemplates(s, wf, topId, false, errors, { ids, before: ids.slice(0, i) }));
-    // `until` is read when the round is over, so it may read any step of it — and it has to be exactly one lookup.
+    // `until` is read when the round is over, so it may read any step of it; it must be exactly one lookup.
     try {
       const refs = collectRefs(until);
       if (refs.length !== 1 || !/^\s*\{\{[^{}]*\}\}\s*$/.test(String(until))) errors.push(`${where}: \`until\` is one value, written {{round.<step>.output.<field>}}; it is done when that value is true`);
@@ -144,12 +142,7 @@ function checkNodeTemplates(node: any, wf: Workflow, topId: string, inMap: boole
   }
 }
 
-/**
- * The format between steps (task 9.66): an agent step's output schema is what the steps after it
- * can rely on. A placeholder that reads a field that schema does not name is reported, the way a
- * consumer that reads a field its producer's schema lacks would be. A step without a schema
- * promises nothing, so nothing is checked for it.
- */
+/** Warns on a placeholder reading a field the producing agent step's output schema does not name (9.66). */
 function contractWarnings(wf: Workflow): string[] {
   const schemas = new Map<string, any>();
   for (const n of wf.nodes) {
@@ -166,7 +159,7 @@ function contractWarnings(wf: Workflow): string[] {
       let cur: any = schemas.get(id);
       const walked: string[] = [];
       for (const seg of rest) {
-        // A list, a plain type or "any": the schema says nothing more about what is inside.
+        // A list, a plain type or "any": nothing more to check.
         if (cur == null || typeof cur !== "object" || Array.isArray(cur)) break;
         walked.push(seg);
         if (!(seg in cur)) {
@@ -181,7 +174,7 @@ function contractWarnings(wf: Workflow): string[] {
   return [...out];
 }
 
-/** A declaration that contradicts itself (15.119): every rule here is one a person could not satisfy at run time. */
+/** Self-contradicting `input-fields` declarations (15.119). */
 function checkInputFields(wf: Workflow, errors: string[]) {
   const list = (wf as any)["input-fields"] as any[] | undefined;
   if (!list?.length) return;
@@ -191,7 +184,6 @@ function checkInputFields(wf: Workflow, errors: string[]) {
     if (seen.has(f.path)) errors.push(`${at}: declared twice`);
     seen.add(f.path);
     const r = lookup(wf.inputs ?? {}, String(f.path).split("."));
-    // A default is a value the run always has, so asking for a value and having one cannot both be true.
     if (f.required && r.found && r.value !== "") errors.push(`${at}: \`required\` with a default (inputs.${f.path}) says two things: it is given when the run starts, and it is not. Remove one`);
     const choice = f.type === "choose-one" || f.type === "choose-many";
     if (choice) {
@@ -200,12 +192,11 @@ function checkInputFields(wf: Workflow, errors: string[]) {
         if (!o || typeof o !== "object" || !("value" in o)) errors.push(`${at}: option ${i + 1} has no \`value\` (what the step receives when it is picked)`);
       }
     } else if (f.options) errors.push(`${at}: \`options\` only belongs on a choose-one or choose-many field`);
-    // A value that is not a text is not asked for in a text box: the type would be a lie.
     if (r.found && r.value !== "" && typeof r.value === "object" && r.value !== null) errors.push(`${at}: the default is an object or a list, which no ${f.type} field can hold; leave the field undeclared (it is then edited as JSON)`);
   }
 }
 
-/** Schema + graph + template validation. Environment-dependent checks (MCP servers, sandbox paths) live in the engine. */
+/** Schema + graph + template validation; environment-dependent checks (MCP servers, sandbox paths) live in the engine. */
 export function validateWorkflow(raw: unknown): ValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -227,7 +218,7 @@ export function validateWorkflow(raw: unknown): ValidationResult {
       }
     }
   }
-  // `map` is how a for-each step was written until 16.5. It still reads, and is written back as `for-each`.
+  // Legacy `map` (before 16.5) is read as `for-each`.
   if (raw && typeof raw === "object") {
     for (const n of (raw as any).nodes ?? []) if (n && typeof n === "object" && n.type === "map") n.type = "for-each";
   }
@@ -245,9 +236,8 @@ export function validateWorkflow(raw: unknown): ValidationResult {
       return { from, to };
     }),
   };
-  // The inner step's default id goes first, where a written one would be, so that an export is the same text before and after a round trip.
+  // Default id goes first so an export round-trips to the same text.
   for (const n of wf.nodes) if (n.type === "for-each" && !n.node.id) n.node = { id: `${n.id}-item`, ...n.node };
-  // A wait's check is named after its wait in the same way.
   for (const n of wf.nodes) for (const w of (n.type === "loop" ? n.nodes : [n]) as any[]) if (w.type === "wait" && !w.check.id) w.check = { id: `${w.id}-check`, ...w.check };
 
   const ids = new Set<string>();
@@ -255,7 +245,7 @@ export function validateWorkflow(raw: unknown): ValidationResult {
     if (ids.has(n.id)) errors.push(`duplicate node id "${n.id}"`);
     ids.add(n.id);
   }
-  // A loop's steps are named like any other: one name, one step, so a result is never ambiguous.
+  // Loop step ids share the top-level namespace.
   const inner = new Set<string>();
   for (const n of wf.nodes) {
     if (n.type !== "loop") continue;
@@ -305,10 +295,7 @@ export function validateWorkflow(raw: unknown): ValidationResult {
   return { ok: errors.length === 0, errors, warnings, workflow: errors.length ? undefined : wf };
 }
 
-/**
- * Every step that does something itself, wherever it is written: a top-level step, the step of a for-each, the steps of
- * a loop, and the check of a wait (at the top or inside a loop). Containers are not in the list; what they hold is.
- */
+/** Every non-container step, flattened out of for-each, loop and wait. */
 export function leafSteps(wf: Workflow): { top: WorkflowNode; node: any }[] {
   const out: { top: WorkflowNode; node: any }[] = [];
   const add = (top: WorkflowNode, n: any) => {
@@ -321,7 +308,6 @@ export function leafSteps(wf: Workflow): { top: WorkflowNode; node: any }[] {
   return out;
 }
 
-/** The steps that start a program — agent and script steps — with the inner steps of containers flattened in. */
 export function executableNodes(wf: Workflow): { top: WorkflowNode; node: any }[] {
   return leafSteps(wf).filter((l) => l.node.type === "agent" || l.node.type === "script");
 }

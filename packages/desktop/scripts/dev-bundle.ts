@@ -1,32 +1,20 @@
 /**
- * The app bundle a development run launches: Electron's own, renamed chief and carrying chief's icon,
- * so the menu bar and the Dock show chief rather than Electron. macOS takes the name at the top of the
- * menu bar from the bundle (`CFBundleName` and the executable it names), never from `app.setName`, so a
- * development run that starts `Electron.app` can only say "Electron".
- *
- * The copy lives in `dist/` (git-ignored), is made with `cp -cR` (an APFS clone: no second 250 MB is
- * written), and is reused until the Electron version or the icon changes. Changing the plist and the
- * executable breaks the signature Electron ships with, and an app on Apple silicon does not start
- * without one, so the bundle is signed ad hoc afterwards (`codesign --sign -`, which is no identity).
- *
- * Development only: the packaged app gets its name and icon from `scripts/build.ts` and the packager.
+ * Development only: a renamed copy of Electron.app with chief's icon. macOS takes the menu-bar name from
+ * the bundle (`CFBundleName`/executable), never from `app.setName`. Re-signed ad hoc after editing, since
+ * Apple silicon will not start an app with a broken signature. Reused until Electron or the icon changes.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The app's name as macOS shows it: the menu bar, the Dock, Finder (15.136). */
 const NAME = "Chief";
 
 export interface DevBundleOptions {
-  /** `node_modules/electron/dist/Electron.app` */
   electronApp: string;
-  /** Where the result goes, e.g. `dist/desktop-dev/Chief.app`. */
+  /** e.g. `dist/desktop-dev/Chief.app`. */
   out: string;
-  /** `packages/desktop/assets/icon.icns` */
   icon: string;
-  /** The Electron version, so a new Electron gets a new bundle. */
   electronVersion: string;
 }
 
@@ -38,11 +26,10 @@ function run(command: string, args: string[]): { ok: boolean; output: string } {
   return { ok: r.status === 0, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 
-/** Is the bundle there, and is it this Electron's and this icon's? */
 function fresh({ out, icon, electronVersion }: DevBundleOptions): boolean {
   try {
     const marker = JSON.parse(readFileSync(join(out, "Contents/Resources/chief-dev.json"), "utf8"));
-    // The name is in the marker because a disk that ignores case would find a pre-0.5.0 `MacOS/chief` for `MacOS/Chief`.
+    // Name is in the marker: on a case-insensitive disk a pre-0.5.0 `MacOS/chief` would match `MacOS/Chief`.
     return marker.electron === electronVersion && marker.icon === digest(icon) && marker.name === NAME && existsSync(join(out, `Contents/MacOS/${NAME}`));
   } catch { return false; }
 }
@@ -52,8 +39,7 @@ export function ensureDevBundle(opts: DevBundleOptions): string {
   if (fresh(opts)) return executable;
 
   rmSync(opts.out, { recursive: true, force: true });
-  // A clone keeps the framework symlinks right and costs no space on the same volume; `ditto` is the
-  // fallback for a dist folder on another one.
+  // APFS clone keeps framework symlinks intact; `ditto` when dist is on another volume.
   if (!run("cp", ["-cR", opts.electronApp, opts.out]).ok && !run("ditto", [opts.electronApp, opts.out]).ok) {
     throw new Error(`could not copy ${opts.electronApp} to ${opts.out}`);
   }

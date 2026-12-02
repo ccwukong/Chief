@@ -4,10 +4,7 @@ import { type AdapterInfo, type AgentAdapter, type AgentRequest, type AgentResul
 
 const ANSI = /\x1b\[[0-9;]*m/g;
 
-/**
- * OpenCode CLI in non-interactive mode (`opencode run --format json`, prompt on stdin).
- * Checked against opencode 1.18.31 (see docs/adapters/opencode.md).
- */
+/** OpenCode `opencode run --format json`, prompt on stdin; checked against 1.18.31 (docs/adapters/opencode.md). */
 export class OpenCodeAdapter implements AgentAdapter {
   readonly name = "opencode";
   private bin: string;
@@ -15,7 +12,7 @@ export class OpenCodeAdapter implements AgentAdapter {
 
   private env(extra: Record<string, string> = {}) { return { ...(process.env as Record<string, string>), ...extra }; }
 
-  /** `opencode mcp auth <name>` / `logout <name>`. No headless flag, so the CLI opens the browser. */
+  /** No headless flag, so the CLI opens the browser. */
   mcpAuth(req: { action: "login" | "logout"; name: string }): McpAuthPlan {
     const argv = req.action === "logout" ? [this.bin, "mcp", "logout", req.name] : [this.bin, "mcp", "auth", req.name];
     return { argv, mode: "browser", command: argv.join(" ") };
@@ -29,11 +26,7 @@ export class OpenCodeAdapter implements AgentAdapter {
     return { name: this.name, found: true, path, version, ok: !!version, note: version ? undefined : "could not read the version" };
   }
 
-  /**
-   * The servers come from OpenCode's resolved configuration for the folder (`opencode debug config`,
-   * which merges the global and the project config), and their connection status from
-   * `opencode mcp list`.
-   */
+  /** Definitions from `opencode debug config` (global + project merged), status from `opencode mcp list`. */
   async discoverMcp(cwd: string = process.cwd()) {
     const r = await runProcess({ argv: [this.bin, "debug", "config"], cwd, timeoutMs: 30_000, env: this.env() });
     if (r.spawnError) throw new Error(`could not start ${this.bin}: ${r.spawnError}`);
@@ -74,7 +67,6 @@ export class OpenCodeAdapter implements AgentAdapter {
     return out;
   }
 
-  /** `opencode models` prints one `provider/model` per line. */
   async listModels(): Promise<{ models: ModelChoice[]; note?: string }> {
     const r = await runProcess({ argv: [this.bin, "models"], timeoutMs: 60_000, env: this.env() });
     if (r.spawnError || r.code !== 0) return { models: [], note: `\`${this.bin} models\` failed: ${r.spawnError ?? (r.stderr.trim().slice(0, 200) || `exit code ${r.code}`)}` };
@@ -86,16 +78,12 @@ export class OpenCodeAdapter implements AgentAdapter {
     const args = ["run", "--format", "json"];
     if (req.model) args.push("-m", req.model);
     if (req.resumeSessionId) args.push("-s", req.resumeSessionId);
-    // OpenCode's `plan` agent cannot edit files; `--auto` approves what the config does not deny.
     if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--auto");
     else args.push("--agent", "plan");
     return args;
   }
 
-  /**
-   * Per-run scoping: every configured server the node did not ask for is switched off with an
-   * inline config override, which OpenCode merges over its own configuration for this run only.
-   */
+  /** Unrequested servers are switched off via an inline config override merged for this run only. */
   configOverride(req: AgentRequest): string | null {
     if (req.unrestricted) return null;
     const chosen = new Set(req.servers.map((s) => s.name));

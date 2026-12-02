@@ -22,27 +22,24 @@ export interface Usage {
 export interface WorkflowRow {
   id: number; name: string; version: number; definition: any; base_dir: string | null;
   created_at: string; updated_at: string;
-  /** When it was archived, or null while it is in service (task 15.2). */
+  /** Null while in service (15.2). */
   archived_at: string | null;
 }
 
-/** A run's takeaway (migration 015). `body` is null until the first reading is ready. */
+/** A run's takeaway (migration 015). */
 export interface TakeawayBody {
   outcome: string;
   points: { text: string; step?: string | null }[];
   decisions: { text: string; step?: string | null }[];
   remember: string[];
-  /**
-   * What the person can learn from the run (16.13): an idea that holds beyond it, why it holds, where this run showed
-   * it, and when it will matter again. And questions to check it has landed. Absent on takeaways written before 16.13.
-   */
+  /** 16.13; absent on older takeaways. */
   learn?: { idea: string; why: string; here: string; next: string; step?: string | null }[];
   check?: { q: string; a: string }[];
   open: string[];
   lessons: { text: string; step?: string | null }[];
   new_since_last: string[];
 }
-/** What several runs say together (16.14). Every item names the runs it rests on; one that names none is not kept. */
+/** Patterns across runs (16.14); every item names the runs it rests on. */
 export interface PatternsBody {
   ideas: { idea: string; why: string; next: string; runs: number[] }[];
   improve: { workflow: string; step: string | null; change: string; because: string; runs: number[] }[];
@@ -63,15 +60,15 @@ export interface RunRow {
   id: number; workflow_id: number; workflow_version: number; definition: any; base_dir: string | null;
   status: RunStatus; inputs: any; budget: { "warn-usd"?: number; "max-usd"?: number } | null;
   requested_action: "pause" | "cancel" | null; owner_pid: number | null; parent_run_id: number | null;
-  /** The step a partial rerun of another run starts at; null for an ordinary run (see 010-run-start-from). */
+  /** The step a partial rerun starts at; null for an ordinary run. */
   start_from: string | null;
-  /** The input data set this run was started from, and its name as it was then — it can be renamed or deleted later. */
+  /** The name is copied because the set can be renamed or deleted later. */
   input_set_id: number | null; input_set_name: string | null;
-  /** The `workflow` step that started this run (17.2), whether it waits for it, and the caller's name for the work. */
+  /** The `workflow` step that started this run (17.2). */
   caller_run_id: number | null; caller_node_run_id: number | null; detached: number; run_key: string | null;
-  /** Created and waiting for the server to have room for it (17.6). */
+  /** Waiting for the server to have room (17.6). */
   queued: number;
-  /** The run's own copy of a repository, when the workflow has `repo:` (17.4). */
+  /** The run's own worktree, when the workflow has `repo:` (17.4). */
   worktree: { repo: string; dir: string; branch: string } | null;
   tokens_in: number; tokens_out: number; cost_usd: number; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
@@ -113,22 +110,16 @@ export interface ScheduleRow {
   id: number; workflow_id: number; cron: string; enabled: number; inputs: any; last_run_at: string | null; created_at: string;
 }
 
-/** An input data set: one named set of input values for one workflow, prepared over days and used when a run starts (15.122). */
+/** A named set of input values for one workflow (15.122). */
 export interface InputSetRow { id: number; workflow_id: number; name: string; values: any; created_at: string; updated_at: string }
 
-/** One row of the assistant's conversation (task 9.64): a question, the exact prompt sent, or an answer. */
-/**
- * `tool` is a call the CLI's own loop made, and its result: recorded so a conversation is as replayable as a run
- * (AGENTS.md: every run is recorded in full). It is not a chat turn, so the panel's conversation leaves it out and
- * shows it under the answer instead.
- */
+/** A chief bot conversation row (9.64). `tool` rows record the CLI's own tool calls and are not chat turns. */
 export interface AssistantRow { id: number; ts: string; role: "user" | "prompt" | "assistant" | "tool"; content: string; meta: any; thread_id?: number | null }
-/** One past conversation with chief bot: what it was about, when, and how many exchanges it holds. */
 export interface AssistantThreadRow {
   id: number; title: string; created_at: string; updated_at: string; current: number; turns: number;
-  /** A short summary of everything before `compacted_through`, written when the session grew too large (task 15.98). */
+  /** Summary of everything before `compacted_through` (15.98). */
   memory: string | null;
-  /** The last message id that went into `memory`: a session at or before it is retired and not resumed. */
+  /** The last message id in `memory`; a session at or before it is not resumed. */
   compacted_through: number | null;
   compacted_at: string | null;
 }

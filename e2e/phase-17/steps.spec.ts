@@ -4,16 +4,7 @@ import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, fake, ROOT_DIR, test, type Chief, type Server } from "../helpers";
 
-/**
- * Phase 17: the steps a long process needs, whatever the process is.
- *
- * Asked 2026-12-01 with one example — a PRD reviewed with its author, broken into tickets a team discusses, built,
- * reviewed in rounds, merged — and one condition: *"i dont want you to refactor Chief just to fit in this particular
- * workflow … Chief should be able to support different kinds of workflows"*. So nothing here knows about tickets or
- * pull requests. The cases drive four general things: waiting for something outside chief (`wait`), running a workflow
- * as a step of another (`workflow`), an optional step (`when`), a run's own copy of a repository (`repo`) — and what
- * keeps many runs manageable (the queue, `keep-runs`).
- */
+/** Phase 17: general steps for a long process (`wait`, `workflow`, `when`, `repo`), the queue and `keep-runs`. */
 const tid = (page: Page, id: string) => page.getByTestId(id);
 const runs = async (srv: Server) => ((await srv.api("GET", "/api/runs")).body.runs ?? (await srv.api("GET", "/api/runs")).body) as any[];
 const detail = async (srv: Server, id: number) => (await srv.api("GET", `/api/runs/${id}`)).body;
@@ -47,18 +38,17 @@ edges: [merged -> report]
 test("E17.1-1 a wait step checks on a timer until its value is true, holding no process and asking nobody in between", async ({ chief }) => {
   expect(chief.importWorkflow(WAITER).code).toBe(0);
 
-  // Without a server there is no clock: the run stops after its first check, parked on a gate that says when the next is due.
+  // Without a server there is no clock: the run parks on a gate after its first check.
   const parked = chief.run(["run", "waiter", "--json"]).json();
   expect(parked.run.status).toBe("waiting_gate");
   const gate = parked.gates.find((g: any) => g.status === "waiting");
   expect([gate.reason, gate.kind, gate.node_id]).toEqual(["wait", "input", "merged"]);
   expect(Date.parse(gate.payload.next_at)).toBeGreaterThan(Date.now() - 5_000);
   expect(gate.payload.options).toEqual(["check-now", "go-on", "stop"]);
-  // It is not a question for a person, so no notification was shown for it.
   const notified = existsSync(join(dirname(chief.home), "notify.log")) ? readFileSync(join(dirname(chief.home), "notify.log"), "utf8") : "";
   expect(notified).not.toContain(`"gate":${gate.id}`);
 
-  // With a server the gate is answered by the clock, twice more, and the run goes on with what the last check found.
+  // With a server the clock answers the gate twice more.
   const srv = await serve(chief);
   try {
     await chief.until(async () => (await status(srv, 1)) === "completed", 20_000);
@@ -85,7 +75,7 @@ edges: [reply -> after]
   expect(chief.importWorkflow(wf("late")).code).toBe(0);
   const srv = await serve(chief);
   try {
-    // The deadline has passed by the end of the first check: the gate is a real question, and nothing checks again.
+    // The deadline passes during the first check, so the gate is a real question and nothing checks again.
     const a = await start(srv, "late");
     const g1 = await chief.until(async () => (await waitingGates(srv)).find((g) => g.run_id === a && g.reason === "wait_deadline"), 15_000);
     expect(g1.payload.options).toEqual(["keep-waiting", "go-on", "stop"]);
@@ -94,14 +84,12 @@ edges: [reply -> after]
     await new Promise((r) => setTimeout(r, 600));
     expect(chief.calls().length, "no check while the question is open").toBe(before);
 
-    // "Go on": the step is done without what it waited for, and says so.
     await answer(srv, g1.id, { option: "go-on" });
     await chief.until(async () => (await status(srv, a)) === "completed", 15_000);
     const d = await detail(srv, a);
     expect(d.node_runs.find((n: any) => n.node_id === "reply").output).toMatchObject({ passed: false, checks: 1 });
     expect(chief.calls().at(-1)!.prompt).toContain("after false");
 
-    // "Stop" ends the run.
     const b = await start(srv, "late");
     const g2 = await chief.until(async () => (await waitingGates(srv)).find((g) => g.run_id === b && g.reason === "wait_deadline"), 15_000);
     await answer(srv, g2.id, { option: "stop" });
@@ -141,7 +129,6 @@ test("E17.2-1 a workflow step runs another workflow as a run of its own, waits w
   const srv = await serve(chief);
   try {
     const p = await start(srv, "parent");
-    // One run per item, in order: the first stops at its own gate, and the caller waits with it.
     const g1 = await chief.until(async () => (await waitingGates(srv))[0], 15_000);
     let all = await runs(srv);
     const first = all.find((r) => r.workflow_name === "child");
@@ -149,7 +136,6 @@ test("E17.2-1 a workflow step runs another workflow as a run of its own, waits w
     expect(all.filter((r) => r.workflow_name === "child").length).toBe(1);
     await chief.until(async () => (await status(srv, p)) === "waiting_gate", 15_000);
 
-    // Answering the called run's gate is all it takes: it finishes, the caller is driven again and starts the next item.
     await answer(srv, g1.id, { decision: "approve" });
     const g2 = await chief.until(async () => (await waitingGates(srv)).find((g) => g.id !== g1.id), 15_000);
     await answer(srv, g2.id, { decision: "approve" });
@@ -159,12 +145,11 @@ test("E17.2-1 a workflow step runs another workflow as a run of its own, waits w
     const calls = d.node_runs.filter((n: any) => n.node_type === "workflow");
     expect(calls.map((n: any) => [n.item_index, n.status, n.output.workflow, n.output.status, n.output.result.approved, n.output.nodes.build.pr])).toEqual([[0, "completed", "child", "completed", true, "pr-1"], [1, "completed", "child", "completed", true, "pr-1"]]);
     expect(chief.calls().filter((c) => c.prompt.startsWith("build ")).map((c) => c.prompt.slice(0, 7))).toEqual(["build A", "build B"]);
-    // What the called runs spent is counted in the caller: two builds and its own report.
+    // The called runs' spend is counted in the caller: two builds and its own report.
     all = await runs(srv);
     expect(d.run.tokens_in).toBe(300);
     expect(all.filter((r) => r.workflow_name === "child").map((r) => r.status)).toEqual(["completed", "completed"]);
 
-    // Cancelling the caller ends the run it is waiting for.
     const q = await start(srv, "parent");
     const g3 = await chief.until(async () => (await waitingGates(srv))[0], 15_000);
     await srv.api("POST", `/api/runs/${q}/cancel`);
@@ -188,7 +173,6 @@ nodes:
   expect(chief.importWorkflow(finder).code).toBe(0);
   const srv = await serve(chief);
   try {
-    // Three looks at the same two tickets start two runs, not six.
     for (let i = 0; i < 3; i++) {
       const id = await start(srv, "finder");
       await chief.until(async () => (await status(srv, id)) === "completed", 15_000);
@@ -197,7 +181,6 @@ nodes:
     const all = await runs(srv);
     expect(all.filter((r) => r.workflow_name === "work").map((r) => r.run_key).sort()).toEqual(["work-T-1", "work-T-2"]);
     expect(chief.calls().map((c) => c.prompt.slice(0, 11)).sort()).toEqual(["work on T-1", "work on T-2"]);
-    // The step is done as soon as the run is started, and says whether it started one.
     const finders = all.filter((r) => r.workflow_name === "finder");
     const last = await detail(srv, finders[0].id);
     expect(last.node_runs.filter((n: any) => n.node_type === "workflow").map((n: any) => n.output.started)).toEqual([false, false]);
@@ -207,7 +190,6 @@ nodes:
 
   refused(chief, "name: selfish\nnodes:\n  - { id: a, type: workflow, workflow: selfish }\n", "a workflow cannot run itself");
   refused(chief, "name: keyed\nnodes:\n  - { id: a, type: workflow, workflow: work, key: k }\n", "`key` belongs with `detach: true`");
-  // A workflow that is not there is found when the run is asked for, not in the middle of it.
   expect(chief.importWorkflow("name: lost\nnodes:\n  - { id: a, type: workflow, workflow: nowhere }\n").code).toBe(0);
   const r = chief.run(["run", "lost", "--json"]);
   expect(r.code).not.toBe(0);
@@ -236,7 +218,6 @@ nodes:
     // Round 1 needed two checks, round 2 one; each wait is its round's own step.
     const waits = d.node_runs.filter((n: any) => n.node_id === "reply");
     expect(waits.map((n: any) => [n.item_index, n.output.checks])).toEqual([[0, 2], [1, 1]]);
-    // The second draft was given what the reply said, and continued the first draft's conversation.
     const drafts = chief.calls().filter((c) => c.prompt.includes("They said"));
     expect(drafts[1].prompt).toContain("They said: more detail");
     expect(drafts[1].resume).toBe(drafts[0].session);
@@ -261,24 +242,20 @@ nodes:
   expect(chief.importWorkflow(wf("coder", { output: { ok: true } })).code).toBe(0);
   const r = chief.run(["run", "coder", "--input", "ticket=T-7", "--json"]).json();
   expect(r.run.status).toBe("completed");
-  // The step ran in the copy, not in the repository, on the branch the workflow named.
   expect(r.run.worktree).toMatchObject({ repo, branch: "work/T-7" });
   const cwd = chief.calls()[0].cwd;
   expect(cwd).toBe(r.run.worktree.dir);
   expect(cwd).not.toBe(repo);
   expect(cwd).toContain(join("worktrees", "run-1"));
-  // Afterwards the copy is gone and the branch, with whatever was committed on it, stays.
   expect(git("branch", "--list", "work/T-7")).toContain("work/T-7");
   expect(existsSync(cwd)).toBe(false);
   expect(git("worktree", "list").trim().split("\n").length).toBe(1);
 
-  // A run that fails keeps its copy, so it can be resumed where it stopped.
   expect(chief.importWorkflow(wf("broken", { error: true })).code).toBe(0);
   const f = chief.run(["run", "broken", "--input", "ticket=T-8", "--json"]).json();
   expect(f.run.status).toBe("failed");
   expect(existsSync(f.run.worktree.dir)).toBe(true);
 
-  // Something that is not a repository is said before any step runs.
   expect(chief.importWorkflow(`name: nowhere\nrepo: { path: "${join(chief.dir, "missing")}" }\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: x }\n`).code).toBe(0);
   const n = chief.run(["run", "nowhere", "--json"]).json();
   expect(n.run.status).toBe("failed");
@@ -302,7 +279,6 @@ edges: [build -> deploy, deploy -> announce, announce -> close]
   const off = chief.run(["run", "optional", "--json"]).json();
   expect(off.run.status).toBe("completed");
   expect(off.node_runs.map((n: any) => [n.node_id, n.status, !!n.output.skipped])).toEqual([["build", "completed", false], ["deploy", "completed", true], ["announce", "completed", true], ["close", "completed", false]]);
-  // Nothing was started for a skipped step, and a `when` that reads a skipped step's field reads "no" rather than failing.
   expect(chief.calls().map((c) => c.prompt.split(" ")[0])).toEqual(["build", "close"]);
 
   const on = chief.run(["run", "optional", "--input", "deploy=true", "--json"]).json();
@@ -338,16 +314,13 @@ test("E17.7-1 the designer offers Wait and Workflow, any step can be made option
     await expect(tid(page, "palette-wait")).toContainText("Wait");
     await expect(tid(page, "palette-workflow")).toContainText("Workflow");
 
-    // A wait's panel: how often, for how long, what "it happened" means, and the check itself.
     await tid(page, "flow-node-reply").click();
     await expect(tid(page, "node-every")).toHaveValue("15m");
     await expect(tid(page, "node-deadline")).toHaveValue("3d");
     await expect(tid(page, "node-until")).toHaveValue("{{check.output.done}}");
     await expect(tid(page, "node-check-type")).toHaveValue("agent");
     await tid(page, "node-every").fill("30m");
-    // Every kind of step has "only run when".
     await tid(page, "node-when").fill("{{inputs.wait}}");
-    // A workflow step picks from the workflows that exist.
     await tid(page, "flow-node-sub").click();
     await expect(tid(page, "node-workflow")).toHaveValue("child");
     await expect(tid(page, "node-workflow").locator("option")).toContainText(["child"]);
@@ -361,7 +334,6 @@ test("E17.7-1 the designer offers Wait and Workflow, any step can be made option
     await tid(page, "node-when").fill("");
     await expect.poll(() => chief.run(["workflow", "export", "holder"]).stdout, { timeout: 15_000 }).not.toMatch(/detach|when:/);
 
-    // A run parked between two checks is not waiting for the person, and says so.
     const id = await start(srv, "holder");
     await chief.until(async () => (await waitingGates(srv)).some((g) => g.run_id === id && g.reason === "wait"), 15_000);
     await page.goto(`${srv.url}/#/runs/${id}/full`);
@@ -371,7 +343,6 @@ test("E17.7-1 the designer offers Wait and Workflow, any step can be made option
     await tid(page, "wait-notice-go").click();
     await expect(tid(page, "wait-times")).toContainText("Next check");
     await expect(tid(page, "wait-last")).toContainText("2");
-    // "Go on without it" is one of its three buttons; the next step is a run of its own, which the page links to.
     await tid(page, "gate-option-go-on").click();
     await expect(tid(page, "wait-notice")).toContainText("which this run started");
     const called = (await runs(srv)).find((r) => r.workflow_name === "child");
@@ -386,14 +357,12 @@ test("E17.8-1 Workflows is one place in the rail, with Design, Runs and Schedule
   try {
     await page.setViewportSize({ width: 1300, height: 900 });
     await page.goto(srv.url);
-    // The rail: one item for the three, then Library.
     await expect(tid(page, "nav-workflows")).toContainText("Workflows");
     for (const gone of ["nav-runs", "nav-designer", "nav-schedules"]) await expect(tid(page, gone)).toHaveCount(0);
     await expect(tid(page, "nav-workflows")).toHaveAttribute("aria-current", "page");
     await expect(tid(page, "workflows-tabs").locator("a")).toHaveText(["Design", "Runs", "Schedules"]);
     await expect(tid(page, "workflows-tab-runs")).toHaveAttribute("aria-current", "page");
 
-    // Each view keeps its own address, so links written before still open the same thing.
     await tid(page, "workflows-tab-designer").click();
     await expect(page).toHaveURL(/#\/designer/);
     await expect(tid(page, "page-designer")).toBeVisible();
@@ -402,7 +371,6 @@ test("E17.8-1 Workflows is one place in the rail, with Design, Runs and Schedule
     await expect(tid(page, "page-schedules")).toBeVisible();
     await expect(tid(page, "workflows-tab-schedules")).toHaveAttribute("aria-current", "page");
 
-    // Elsewhere there are no tabs, and Workflows brings you back to the view you left.
     await tid(page, "nav-library").click();
     await expect(tid(page, "workflows-tabs")).toHaveCount(0);
     await expect(tid(page, "nav-workflows")).not.toHaveAttribute("aria-current", "page");
@@ -417,7 +385,6 @@ test("E17.9-1 Chief bot is told what the new steps are for, and a step it writes
   const { WORKFLOW_FORMAT } = await import("../../packages/chief/src/assistant-design.ts");
   const text = WORKFLOW_FORMAT.join("\n");
   for (const word of ["`wait`", "{{check.output.done}}", "`deadline`", "`workflow`", "`detach: true`", "`when`", "`repo:"]) expect(text, word).toContain(word);
-  // What it writes with those words is a workflow chief accepts.
   expect(chief.importWorkflow(WAITER).code).toBe(0);
 });
 
@@ -436,7 +403,7 @@ test("E15.7-1 a failed or completed run notifies when nothing is watching, unles
   const log = () => { const f = join(dirname(chief.home), "notify.log"); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []; };
   expect(chief.importWorkflow(`name: bad\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'x ${fake({ error: "boom" })}' }\n`).code).toBe(0);
   expect(chief.importWorkflow(`name: good\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'y ${fake({ output: { ok: true } })}' }\n`).code).toBe(0);
-  // A completed run notifies only when it ran long enough that nobody is likely to be watching; here that is 1 ms.
+  // A completed run notifies only after a minimum duration; here 1 ms.
   const srv = await chief.serve({ env: { CHIEF_NOTIFY_DONE_MS: "1" } });
   try {
     const bad = await start(srv, "bad");
@@ -447,7 +414,6 @@ test("E15.7-1 a failed or completed run notifies when nothing is watching, unles
     expect(log().map((l) => [l.run, l.ended])).toEqual([[bad, "failed"], [good, "completed"]]);
     expect(log()[0].message).toContain("bad run");
 
-    // With notify off, nothing more is said.
     expect(chief.run(["settings", "set", "notify", "false"]).code).toBe(0);
     const again = await start(srv, "bad");
     await chief.until(async () => (await status(srv, again)) === "failed", 15_000);
@@ -464,7 +430,6 @@ test("E17.11-1 the Runs view opens on the runs; Input data is its second tab, wi
     await expect(tid(page, "runs-tabs")).toHaveAttribute("data-tab", "runs");
     await tid(page, "runs-tab-input-sets").click();
     await expect(page).toHaveURL(/#\/runs\?tab=input-data$/);
-    // The address is the view: opened afresh it shows the input data, and a link written before still means the runs.
     await page.reload();
     await expect(tid(page, "runs-tabs")).toHaveAttribute("data-tab", "input-sets");
     await page.goto(`${srv.url}/#/settings`);
@@ -481,7 +446,6 @@ test("E17.12-1 the Workflows tabs are in the top bar on a wide window and in a r
     await expect(tid(page, "app-header").getByTestId("workflows-tabs")).toBeVisible();
     const header = (await tid(page, "app-header").boundingBox())!, main = (await tid(page, "page-schedules").boundingBox())!;
     expect(Math.abs(main.y - (header.y + header.height)), "the page starts directly under the header").toBeLessThan(2);
-    // One set of tabs, wherever it is drawn.
     await expect(tid(page, "workflows-tabs")).toHaveCount(1);
     await page.setViewportSize({ width: 600, height: 800 });
     await expect(tid(page, "workflows-tabs")).toHaveCount(1);
