@@ -7,7 +7,8 @@ import type { GateRow, RunRow } from "../store/types.ts";
 import { TERMINAL_NODE, TERMINAL_RUN } from "../store/types.ts";
 import { isAlive, killOrphan } from "../util/proc.ts";
 import { executableNodes, leafSteps, predecessors, topoOrder } from "../workflow/load.ts";
-import { createWorktree, removeWorktree } from "../worktree.ts";
+import { changesBetween, createWorktree, folderTree, removeWorktree } from "../worktree.ts";
+import { renderString } from "../workflow/template.ts";
 import { expandDir } from "../paths.ts";
 import { render } from "./context.ts";
 import type { Workflow } from "../workflow/schema.ts";
@@ -21,7 +22,15 @@ import { isAbsolute, join, resolve } from "node:path";
 export class EngineError extends Error {}
 
 /** The repository the workflow names, else its own folder; its MCP servers are read there. */
-export const workFolder = (wf: Workflow, baseDir: string) => (wf.repo ? expandDir(wf.repo.path, baseDir) : baseDir);
+export const workFolder = (wf: Workflow, baseDir: string, inputs?: Record<string, unknown>) => {
+  if (!wf.repo) return baseDir;
+  if (!wf.repo.path.includes("{{")) return expandDir(wf.repo.path, baseDir);
+  // 19.1: a repository given by an input is known only when the run's inputs are; until then, the workflow's folder.
+  try {
+    const path = String(renderString(wf.repo.path, { inputs: mergeInputs(wf.inputs, inputs ?? {}) })).trim();
+    return path && !path.includes("{{") ? expandDir(path, baseDir) : baseDir;
+  } catch { return baseDir; }
+};
 
 const makeCtx = (store: Store, run: RunRow): Ctx => ({
   store, runId: run.id, def: run.definition as Workflow,
@@ -37,6 +46,7 @@ export function preflight(store: Store, wf: Workflow, ownDir: string, workflowId
   const baseDir = workFolder(wf, ownDir);
   for (const { top, node } of leafSteps(wf)) {
     if (node.type !== "workflow") continue;
+    if (node.workflow.includes("{{")) continue; // 19.2: chosen when the step runs, and checked then
     const target = store.getWorkflow(node.workflow);
     if (!target) errors.push(`node "${top.id}": workflow "${node.workflow}" not found`);
     else if (target.archived_at) errors.push(`node "${top.id}": workflow "${node.workflow}" is archived`);
@@ -53,7 +63,7 @@ export function preflight(store: Store, wf: Workflow, ownDir: string, workflowId
         if (providerChosenOff(store, adapter)) { errors.push(`node "${top.id}": the agent CLI "${adapter}" is turned off in Settings (Providers)`); continue; }
         errors.push(...resolveServers(store, adapter, spec.mcp, agentFolder(spec, baseDir)).errors.map((e) => `node "${top.id}": ${e}`));
       } else {
-        if (!sb.available) errors.push(`node "${top.id}": script nodes are disabled: ${sb.reason}`);
+        if (!sb.available) errors.push(`node "${top.id}": ${spec.type} steps are disabled: ${sb.reason}`);
         errors.push(...resolveSandbox(spec.sandbox, spec.cwd ? expand(spec.cwd) : baseDir).errors.map((e) => `node "${top.id}": sandbox: ${e}`));
       }
     }
@@ -61,7 +71,7 @@ export function preflight(store: Store, wf: Workflow, ownDir: string, workflowId
   for (const w of widenedScripts(wf, baseDir)) {
     if (!w.hash) { errors.push(`node "${w.nodeId}": script not found: ${w.path}`); continue; }
     const approved = workflowId == null ? null : store.getApproval(workflowId, w.key);
-    if (approved !== w.hash) errors.push(`node "${w.nodeId}": widens the sandbox (${describeWidening(w.sandbox)}) and is not approved for the current script; run \`chief workflow approve ${wf.name}\``);
+    if (approved !== w.hash) errors.push(`node "${w.nodeId}": widens the sandbox (${describeWidening(w.sandbox)}) and is not approved for ${w.path.includes(": ") ? "its current command, the files it runs and" : "the current script and"} its sandbox settings; run \`chief workflow approve ${wf.name}\``);
   }
   return { errors: [...new Set(errors)], warnings };
 }
@@ -129,6 +139,26 @@ export function rerunRun(store: Store, runId: number, from?: string | null): Run
     meta: { of: old.id, from: startedAt || null },
   });
   return run;
+}
+
+/** 20.6: the run's copy of the repository as the failure left it, so a retry can be told what a person changed since. */
+async function keepFolderAtFailure(ctx: Ctx) {
+  const wt = getRun(ctx).worktree;
+  if (!wt) return;
+  const tree = await folderTree(wt.dir);
+  if (tree) ctx.store.updateRun(ctx.runId, { worktree: { ...wt, at_failure: tree } });
+}
+
+/** Read once when a failed run is resumed; recorded as an event, and the mark is cleared so it is told only once. */
+async function changesSinceFailure(ctx: Ctx) {
+  const wt = getRun(ctx).worktree;
+  if (!wt?.at_failure) return null;
+  const tree = await folderTree(wt.dir);
+  const changes = tree ? await changesBetween(wt.dir, wt.at_failure, tree) : null;
+  const { at_failure: _, ...rest } = wt;
+  ctx.store.updateRun(ctx.runId, { worktree: rest });
+  if (changes) event(ctx, "person_changes", { files: changes.files });
+  return changes;
 }
 
 /** Worktree removals in flight; `driveRun` awaits them so `chief run` does not exit with one half done. */
@@ -249,7 +279,11 @@ export async function driveRun(store: Store, runId: number, opts: { retryFailed?
       try {
         const scope = { inputs: mergeInputs((run.definition as Workflow).inputs, run.inputs) };
         const branch = repo.branch === undefined ? undefined : String(render({ store, runId } as Ctx, null, repo.branch, scope)).trim();
-        const wt = await createWorktree({ ...repo, branch }, run.base_dir ?? process.cwd(), runId);
+        // 19.1: the repository itself may come from an input.
+        const path = String(render({ store, runId } as Ctx, null, repo.path, scope)).trim();
+        if (!path) throw new Error("repo: the repository's path is empty; give the input it is read from");
+        const base = repo.base === undefined ? undefined : String(render({ store, runId } as Ctx, null, repo.base, scope)).trim();
+        const wt = await createWorktree({ ...repo, path, branch, base }, run.base_dir ?? process.cwd(), runId);
         store.updateRun(runId, { worktree: wt });
         store.addEvent(runId, "worktree_created", wt);
         run = store.getRun(runId)!;
@@ -261,6 +295,7 @@ export async function driveRun(store: Store, runId: number, opts: { retryFailed?
     }
     const ctx = makeCtx(store, run);
     ctx.retryFailed = !!opts.retryFailed;
+    if (ctx.retryFailed) ctx.personChanges = await changesSinceFailure(ctx);
     if (run.status === "pending") event(ctx, "run_started", {});
     store.updateRun(runId, { status: "running", started_at: run.started_at ?? now() });
     for (;;) {
@@ -274,7 +309,11 @@ export async function driveRun(store: Store, runId: number, opts: { retryFailed?
       ctx.changes = 0;
       await pass(ctx);
       ctx.retryFailed = false;
-      if (ctx.changes === 0 && !getRun(ctx).requested_action) { finalize(ctx); break; }
+      if (ctx.changes === 0 && !getRun(ctx).requested_action) {
+        finalize(ctx);
+        if (getRun(ctx).status === "failed") await keepFolderAtFailure(ctx);
+        break;
+      }
     }
   } finally {
     driving.delete(runId);

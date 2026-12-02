@@ -153,6 +153,20 @@ function SelectGate({ gate, busy, answer }: Props) {
   );
 }
 
+/** 19.4: what the run changed in its copy of the repository, for the person deciding. */
+function GateChanges({ changes }: { changes: { base: string; stat: string; files: string[]; diff: string; truncated: boolean } }) {
+  return (
+    <details data-testid="gate-changes" className="mb-2 rounded border border-slate-200 bg-surface" open>
+      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
+        Changes in the repository: {changes.files.length} {changes.files.length === 1 ? "file" : "files"} since {changes.base}
+      </summary>
+      <pre data-testid="gate-changes-stat" className="mono overflow-auto border-t border-slate-200 px-3 py-2 text-xs">{changes.stat || changes.files.join("\n")}</pre>
+      <pre data-testid="gate-changes-diff" className="mono max-h-[28rem] overflow-auto border-t border-slate-200 px-3 py-2 text-xs">{changes.diff}</pre>
+      {changes.truncated && <p data-testid="gate-changes-truncated" className="px-3 pb-2 text-xs text-slate-500">The change is longer than shown; the whole of it is in the run's copy of the repository.</p>}
+    </details>
+  );
+}
+
 function ApproveGate({ gate, busy, answer }: Props) {
   const original = gate.payload?.value;
   const hasValue = original !== undefined && original !== null;
@@ -198,6 +212,14 @@ function ApproveGate({ gate, busy, answer }: Props) {
           <Button variant="outline" size="sm" type="button" data-testid="gate-edit" className="mt-2" onClick={() => setEditing(true)}>Edit before approving</Button>
         </div>
       ))}
+      {gate.payload?.changes && <GateChanges changes={gate.payload.changes} />}
+      {gate.payload?.routed && (
+        <p data-testid="gate-routed" className="mb-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+          Waiting for {gate.payload.routed.approvers.join(" and ")} {gate.payload.routed.via === "github-review" ? <>to review <a className="text-primary underline" href={gate.payload.routed.pr} target="_blank" rel="noreferrer">the pull request</a> on GitHub</> : "(checked by its command)"}
+          {gate.payload.routed.approved?.length ? `; approved so far: ${gate.payload.routed.approved.join(", ")}` : ""}. Chief checks every {gate.payload.routed.every}; you can also answer here.
+          {gate.payload.routed.error && <span className="block text-xs text-amber-800" data-testid="gate-routed-error">{gate.payload.routed.error}</span>}
+        </p>
+      )}
       {/* In a loop (16.8) the text is what the next round is given. */}
       {revisable && (
         <p className="mb-2 text-xs text-amber-900" data-testid="gate-round">

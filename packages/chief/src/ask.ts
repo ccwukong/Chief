@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { enabledProviders } from "./providers.ts";
@@ -6,7 +7,7 @@ import { getAdapter } from "./adapters/index.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
 import { defaultWorkspace } from "./paths.ts";
-import { secretPaths } from "./sandbox/sandbox.ts";
+import { hookPaths, secretPaths } from "./sandbox/sandbox.ts";
 import type { Store } from "./store/store.ts";
 import type { BuiltinTools } from "./adapters/types.ts";
 import type { McpServerRow, MessageRow, NodeRunRow, RunRow } from "./store/types.ts";
@@ -319,7 +320,7 @@ export function assistantActions(store: Store, thread?: number): { tool: string;
 
 export function assistantConversation(store: Store, thread?: number): AssistantTurn[] {
   return store.assistantMessages({ roles: ["user", "assistant"], thread: thread ?? store.currentAssistantThread() }).map((m) => m.role === "user"
-    ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null } }
+    ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null, files: m.meta?.files ?? null } }
     : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
 }
 
@@ -370,20 +371,67 @@ export function cancelAssistantAnswer(): boolean {
 }
 
 /** The folder the bot works in, both as given and resolved (macOS `/var` is `/private/var`), and the protected paths inside it. */
-export function botReadScope(folder: string): { allow: string[]; deny: string[] } {
+export function botReadScope(folder: string, files: string[] = []): { allow: string[]; deny: string[]; files?: string[] } {
   const given = resolve(folder);
   let real = given;
   try { real = realpathSync(given); } catch { /* not there yet: the given path is all there is */ }
   const allow = [...new Set([given, real])];
   const deny = secretPaths().filter((p) => allow.some((a) => p === a || p.startsWith(a + sep)));
-  return { allow, deny };
+  return { allow, deny, ...(files.length ? { files } : {}) };
+}
+
+/** 20.7: a file the person linked in a question, as it is now. */
+export interface LinkedFile { path: string; size: number; sha256: string }
+
+const MAX_LINKED = 10;
+const MAX_LINKED_BYTES = 5 * 1024 * 1024;
+
+/** The person's paths, checked: files that exist, not in a protected place (keys, tokens, Chief's own home). */
+export function linkFiles(paths: unknown): LinkedFile[] {
+  if (paths == null) return [];
+  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) throw new EngineError("`files` must be a list of paths");
+  if (paths.length > MAX_LINKED) throw new EngineError(`link at most ${MAX_LINKED} files to one question`);
+  const protectedPaths = [...secretPaths(), ...hookPaths()];
+  const out: LinkedFile[] = [];
+  for (const raw of paths as string[]) {
+    const given = raw.trim().replace(/^~(?=$|\/)/, homedir());
+    if (!given) continue;
+    let real: string;
+    try { real = realpathSync(resolve(given)); } catch { throw new EngineError(`${raw}: no such file`); }
+    const st = statSync(real);
+    if (!st.isFile()) throw new EngineError(`${raw}: not a file (link files, not folders)`);
+    if (protectedPaths.some((p) => real === p || real.startsWith(p + sep))) throw new EngineError(`${raw}: Chief bot is never given files in this place (keys, tokens, shell start-up files, Chief's own data)`);
+    if (st.size > MAX_LINKED_BYTES) throw new EngineError(`${raw}: larger than 5 MB`);
+    if (!out.some((f) => f.path === real)) out.push({ path: real, size: st.size, sha256: createHash("sha256").update(readFileSync(real)).digest("hex") });
+  }
+  return out;
+}
+
+/** The files linked anywhere in this conversation, read again now: a file that is gone is left out. */
+function conversationFiles(store: Store, thread: number, added: LinkedFile[]): LinkedFile[] {
+  const earlier = store.assistantMessages({ roles: ["user"], thread }).flatMap((m) => (m.meta?.files ?? []) as LinkedFile[]).map((f) => f.path);
+  const out = [...added];
+  for (const p of earlier) {
+    if (out.some((f) => f.path === p)) continue;
+    try { out.push(...linkFiles([p])); } catch { /* gone or moved: not linked any more */ }
+  }
+  return out;
+}
+
+function filesBlock(files: LinkedFile[]): string {
+  if (!files.length) return "";
+  return [
+    "", "## Files the person linked", "",
+    "The person linked these files to this conversation. Read them with your tools when the question needs them; they are not copied here.",
+    ...files.map((f) => `- ${f.path} (${f.size} bytes)`),
+  ].join("\n");
 }
 
 /**
  * The bot's tools and MCP servers, from settings. Defaults are read-only tools and no MCP servers: the bot can rewrite
  * the canvas, so a write-capable bot reading an untrusted file is a prompt-injection path.
  */
-export function assistantTooling(store: Store, folder: string): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[] } } {
+export function assistantTooling(store: Store, folder: string, files: string[] = []): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[]; files?: string[] } } {
   const tools = store.getSetting<string>("assistant-tools", "read-only");
   const mcp = store.getSetting<string>("assistant-mcp", "none");
   const allServers = store.mcpServers(undefined, resolve(folder));
@@ -395,7 +443,7 @@ export function assistantTooling(store: Store, folder: string): { builtin: Built
     allServers,
     unrestricted: unstructured,
     // 18.9: read-only means read-only *here*. Without a scope it was every file on the machine, `~/.ssh` included.
-    ...(builtin === "read-only" ? { readScope: botReadScope(folder) } : {}),
+    ...(builtin === "read-only" ? { readScope: botReadScope(folder, files) } : {}),
     label: `${builtin === "read-only" ? "read-only tools in its folder" : builtin === "default" ? "all its own tools" : "no tools"}${unstructured ? ", every MCP server" : ", no MCP servers"}`,
   };
 }
@@ -429,7 +477,7 @@ export function explainAgentError(text: string): string | null {
   return null;
 }
 
-export async function assistantAnswer(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null }): Promise<AssistantResult> {
+export async function assistantAnswer(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown }): Promise<AssistantResult> {
   cancelling = false;
   answering = true;
   try {
@@ -440,9 +488,11 @@ export async function assistantAnswer(store: Store, v: { question: string; model
   }
 }
 
-async function answerNow(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null }): Promise<AssistantResult> {
-  const question = String(v.question ?? "").trim();
-  if (!question) throw new EngineError("there is no question yet: type what you want to know");
+async function answerNow(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown }): Promise<AssistantResult> {
+  const typed = String(v.question ?? "").trim();
+  if (!typed) throw new EngineError("there is no question yet: type what you want to know");
+  const added = linkFiles(v.files);
+  if (added.length && store.getSetting<string>("assistant-tools", "read-only") === "none") throw new EngineError("Chief bot has no tools (Settings › Chief bot), so it could not read a linked file");
   const canvas = v.workflow ? canvasOf(v.workflow) : null;
   const run = !canvas && v.runId != null ? store.getRun(v.runId) : null;
   if (!canvas && v.runId != null && !run) throw new EngineError(`run ${v.runId} not found`);
@@ -453,11 +503,16 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const model = v.model || store.getSetting<string>("assistant-model", "") || null;
   const workflowName = canvas ? String(canvas.definition.name ?? "") : null;
 
-  const fingerprint = canvas
-    ? JSON.stringify({ design: canonical(canvas.definition) })
-    : JSON.stringify({ run: runId, record: run ? store.messageCount(run.id, { excludeKindPrefix: ASK_PREFIX }) : null, event: store.lastEventId(), runs: store.countRuns() });
-  const last = store.assistantMessages({ roles: ["assistant"], limit: 1 })[0];
   const thread = store.currentAssistantThread();
+  // 20.7: the conversation's linked files, as they are now; one that changed since the last answer starts a fresh session.
+  const files = conversationFiles(store, thread, added);
+  const linked = files.map((f) => `${f.path}:${f.sha256}`);
+  const fingerprint = canvas
+    ? JSON.stringify({ design: canonical(canvas.definition), files: linked })
+    : JSON.stringify({ run: runId, record: run ? store.messageCount(run.id, { excludeKindPrefix: ASK_PREFIX }) : null, event: store.lastEventId(), runs: store.countRuns(), files: linked });
+  const question = typed + filesBlock(files);
+  // This conversation's last answer: a new chat must not continue the previous chat's session.
+  const last = store.assistantMessages({ roles: ["assistant"], limit: 1, thread })[0];
   const memory = store.assistantThreadMemory(thread);
   // Not resumed after writing a schedule (the prompt must list its new id) or once compacted. `compactedThrough` is an
   // id, not a flag, so a session begun after a compaction still resumes.
@@ -466,14 +521,14 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const history = assistantConversation(store).slice(-HISTORY * 2);
   const remembered = canResume ? null : memory.memory;
 
-  store.addAssistantMessage({ role: "user", content: question, meta: { run_id: runId, model, workflow: workflowName } });
+  store.addAssistantMessage({ role: "user", content: typed, meta: { run_id: runId, model, workflow: workflowName, ...(added.length ? { files: added } : {}) } });
 
   const folder = canvas?.baseDir ?? run?.base_dir ?? null;
   const cwd = folder && existsSync(folder) ? folder : defaultWorkspace();
   mkdirSync(cwd, { recursive: true });
   const call = (prompt: string, resume: string | null) => adapter.run({
     prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
-    ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
+    ...(() => { const t = assistantTooling(store, cwd, files.map((f) => f.path)); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
     shouldStop: () => (cancelling ? "cancel" : null),
     onEvent: (e) => {
       if (e.type === "sent") store.addAssistantMessage({ role: "prompt", content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume, run_id: runId, workflow: workflowName } });
@@ -591,7 +646,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       // Tokens before compaction; set only on the answer that followed one.
       ...(compacted ? { compacted_from: compacted } : {}),
       // The canvas expected after this answer; the session resumes while it still matches.
-      fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition) }) : fingerprint,
+      fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition), files: linked }) : fingerprint,
       ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, options, replies }),
     },
   });

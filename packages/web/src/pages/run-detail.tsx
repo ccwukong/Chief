@@ -78,6 +78,7 @@ async function streamEvents(runId: number, after: number, onEvent: (e: any) => v
 export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }) {
   const [d, setD] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   // `undefined` until the person chooses; the page decides until then (`openId`, 16.2).
   const [open, setOpen] = useState<number | null | undefined>(undefined);
   const [defaultAdapter, setDefaultAdapter] = useState("claude-code");
@@ -221,6 +222,12 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     }
     await act("resume");
   };
+  // 20.6: the run's copy of the repository in the person's editor; what they change is told to the step on Resume.
+  const openFolder = async () => {
+    setError(null);
+    try { setOpened((await api("POST", `/api/runs/${id}/open-folder`)).with); }
+    catch (e: any) { setError(e.message); }
+  };
   const shows = (name: keyof typeof ACTIONS) => (ACTIONS[name] as readonly string[]).includes(s);
   // Default tab (16.2): asking, then running, then latest failed (not superseded), then the LAST completed.
   const superseded = (n: any) => roots.some((m: any) => m.node_id === n.node_id && m.phase === n.phase && m.id > n.id);
@@ -335,6 +342,20 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             )}
             <TextSection label="Output (the result that is passed on)" text={n.output == null ? null : pretty(n.output)} testid="node-output" markdown={typeof n.output === "string"}
               download={`run-${id}-${n.node_id}${n.item_index != null ? `-${n.item_index}` : ""}.md`} />
+            {Array.isArray(n.state?.files) && n.state.files.length > 0 && (
+              <div className="mb-3" data-testid="node-files">
+                <div className="label">Files this step made <span className="font-normal normal-case text-slate-500">— kept by Chief, also after the run's folder is gone</span></div>
+                <ul className="text-sm">
+                  {n.state.files.map((f: any) => (
+                    <li key={f.path} className="flex items-baseline gap-2">
+                      <a className="mono text-primary underline" data-testid={`node-file-${f.path}`} href={`/api/runs/${id}/files/${n.id}?path=${encodeURIComponent(f.path)}`} download>{f.path}</a>
+                      <span className="text-xs text-slate-500">{f.size < 1024 ? `${f.size} B` : `${Math.round(f.size / 1024)} KB`}</span>
+                    </li>
+                  ))}
+                </ul>
+                {Array.isArray(n.state.files_skipped) && n.state.files_skipped.length > 0 && <p className="text-xs text-slate-500" data-testid="node-files-skipped">Not kept (too large, or past 50 files): {n.state.files_skipped.join(", ")}</p>}
+              </div>
+            )}
             {n.io?.reply && <TextSection label="Text the step wrote besides its result" text={n.io.reply} testid="node-reply" markdown />}
             {n.io?.answer && <TextSection label="Your answer" text={n.io.answer} testid="node-answer" />}
             {/* Input is folded while there is output to read (16.2). */}
@@ -375,6 +396,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         <div className="flex flex-wrap gap-2 sm:ml-auto" data-testid="run-actions" data-state={s}>
           {shows("pause") && <AsyncButton data-testid="btn-pause" variant="outline" disabled={run.requested_action === "pause"} onClick={() => act("pause")}>{run.requested_action === "pause" ? "Pausing…" : "Pause"}</AsyncButton>}
           {shows("resume") && <AsyncButton data-testid="btn-resume" variant="outline" onClick={resume}>Resume</AsyncButton>}
+          {s === "failed" && run.worktree?.dir && <AsyncButton data-testid="btn-open-folder" variant="outline" title={`Open this run's copy of the repository (${run.worktree.dir}) in your editor`} onClick={openFolder}>Open the folder</AsyncButton>}
           {shows("rerun") && (
             <span className="relative">
               <AsyncButton data-testid="btn-rerun" variant="outline" title="Start a new run of this workflow with the inputs this run ran with. This run stays as it is" onClick={() => void rerun()}>Run again — new run</AsyncButton>
@@ -409,6 +431,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         {confirmDelete && <ConfirmDeleteRuns ids={[run.id]} onClose={() => setConfirmDelete(false)} onDone={() => go("/runs?tab=runs")} />}
       </div>
       <ErrorBox error={error ?? (run.error && s === "failed" ? run.error : null)} testid="run-error" />
+      {opened && s === "failed" && <p className="mb-3 text-sm text-slate-700" data-testid="folder-opened">Opened with <span className="mono">{opened}</span>. Change what the step needs there, then press Resume: the step that runs again is told what you changed.</p>}
 
       {outdated.length > 0 && (
         <div data-testid="run-outdated" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-border bg-accent px-3 py-2 text-sm text-primary">

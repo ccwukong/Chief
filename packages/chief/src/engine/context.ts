@@ -1,9 +1,10 @@
+import type { FolderChanges } from "../worktree.ts";
 import { notifyGate } from "../notify.ts";
 import type { Store } from "../store/store.ts";
 import type { GateRow, MessageDirection, NodeRunRow, NodeRunStatus, RunRow, Usage } from "../store/types.ts";
 import type { StopReason } from "../util/proc.ts";
 import type { Workflow } from "../workflow/schema.ts";
-import { renderString, renderValue, type RenderOptions } from "../workflow/template.ts";
+import { NOTHING_YET, renderString, renderValue, type RenderOptions } from "../workflow/template.ts";
 import { mergeInputs } from "../workflow/inputs.ts";
 
 /** Everything a runner needs for one run. Run state itself always lives in the database. */
@@ -18,6 +19,8 @@ export interface Ctx {
   changes: number;
   /** Set for the first pass after `resume` of a failed run: failed nodes get a new attempt. */
   retryFailed: boolean;
+  /** 20.6: on that pass, what a person changed in the run's folder since it failed; given to each step tried again. */
+  personChanges?: FolderChanges | null;
 }
 
 export const now = () => new Date().toISOString();
@@ -64,19 +67,36 @@ export function openGate(ctx: Ctx, v: { nodeRun?: NodeRunRow | null; kind: GateR
 export function buildScope(ctx: Ctx, extra: Record<string, unknown> = {}) {
   const run = getRun(ctx);
   // `output` is the step's JSON result; `reply` is what an agent wrote besides it.
-  const nodes: Record<string, { output: any; reply: string }> = {};
+  const nodes: Record<string, { output: any; reply: string; files?: any[]; node_run_id?: number }> = {};
   for (const n of ctx.def.nodes) {
     // On a partial rerun, a step not run here reads the parent run's result (see rerunRun); it is not copied in.
     const here = ctx.store.latestNodeRun(ctx.runId, n.id);
     const nr = here?.status === "completed" ? here : parentResult(ctx, n.id);
-    if (nr?.status === "completed") nodes[n.id] = { output: nr.output, reply: typeof nr.state?.reply === "string" ? nr.state.reply : "" };
+    if (nr?.status === "completed") nodes[n.id] = { output: nr.output, reply: typeof nr.state?.reply === "string" ? nr.state.reply : "", ...(Array.isArray(nr.state?.files) ? { files: nr.state.files, node_run_id: nr.id } : {}) };
   }
   return {
     // Merged level by level: a nested default survives a run input beside it.
     inputs: mergeInputs(ctx.def.inputs, run.inputs),
     nodes,
+    "last-run": lastRun(ctx, run),
     ...extra,
   };
+}
+
+/**
+ * 19.6: the latest completed run of this workflow before this one, as `{{last-run.nodes.<step>.output…}}` and
+ * `{{last-run.inputs…}}`. In a first run every field reads as empty text, so a prompt can always mention it.
+ */
+function lastRun(ctx: Ctx, run: RunRow): Record<string | symbol, unknown> {
+  const prev = ctx.store.previousCompletedRun(run.workflow_id, run.id);
+  if (!prev) return { [NOTHING_YET]: true };
+  // A step that did not complete in that run reads as empty too.
+  const nodes: Record<string | symbol, unknown> = { [NOTHING_YET]: true };
+  for (const n of (prev.definition as any)?.nodes ?? []) {
+    const nr = ctx.store.latestNodeRun(prev.id, n.id);
+    if (nr?.status === "completed") nodes[n.id] = { output: nr.output, reply: typeof nr.state?.reply === "string" ? nr.state.reply : "" };
+  }
+  return { id: prev.id, finished_at: prev.finished_at, inputs: mergeInputs((prev.definition as any)?.inputs, prev.inputs), nodes };
 }
 
 /** The attempt of the run this one continues (`parent_run_id`) for a step, when it completed there. */

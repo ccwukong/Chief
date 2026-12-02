@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "private": true,
-  "version": "0.5.2",
+  "version": "0.6.0",
   "license": "Apache-2.0",
   "type": "module",
   "description": "chief for macOS: an Electron window over the same server that `chief serve` runs",

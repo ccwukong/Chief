@@ -82,6 +82,13 @@ function Irreversible({ node, change, p }: { node: any; change: Change; p: strin
     <div className="mb-3 text-sm">
       <label className="flex items-center gap-2"><Checkbox data-testid={`${p}irreversible`} checked={!!node.irreversible} onCheckedChange={(v) => change({ irreversible: v || undefined, confirm: undefined })} /> Performs something that cannot be undone<Help id="irreversible" /></label>
       {node.irreversible && <label className="ml-6 mt-1 flex items-center gap-2"><Checkbox data-testid={`${p}confirm`} checked={node.confirm !== false} onCheckedChange={(v) => change({ confirm: v ? undefined : false })} /> Ask me before it runs</label>}
+      {/* 20.3: run only within these days and hours; outside them the run waits. */}
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <label><span className="label">Only on these days<Help id="window" /></span><Input className="mono" data-testid={`${p}window-days`} placeholder="mon-fri" value={node.window?.days ?? ""}
+          onChange={(e) => { const w = { ...(node.window ?? {}), days: e.target.value || undefined }; change({ window: w.days || w.hours ? w : undefined }); }} /></label>
+        <label><span className="label">Between these hours</span><Input className="mono" data-testid={`${p}window-hours`} placeholder="09:00-17:00" value={node.window?.hours ?? ""}
+          onChange={(e) => { const w = { ...(node.window ?? {}), hours: e.target.value || undefined }; change({ window: w.days || w.hours ? w : undefined }); }} /></label>
+      </div>
     </div>
   );
 }
@@ -89,7 +96,6 @@ function Irreversible({ node, change, p }: { node: any; change: Change; p: strin
 interface ModelChoice { value: string; label: string; description?: string }
 const modelCache = new Map<string, Promise<{ models: ModelChoice[]; note?: string }>>();
 
-/** Models offered by the node's agent CLI, via /api/models. */
 /** 18.12: what "tools off" comes to on each agent CLI: the strictest each one offers. */
 const TOOLS_OFF: Record<string, string> = {
   "claude-code": "Claude Code: off. Every built-in tool is denied; only the MCP servers above are left.",
@@ -101,6 +107,7 @@ const TOOLS_OFF: Record<string, string> = {
   default: "The strictest mode this agent CLI offers.",
 };
 
+/** Models offered by the node's agent CLI, via /api/models. */
 export function ModelSelect({ adapter, value, onChange, testid, saySource = true }: {
   adapter: string; value: string | undefined; onChange: (v: string) => void; testid: string;
   /** Off where the caller already names the CLI. */
@@ -241,6 +248,30 @@ function ScriptFields({ node, change, p }: { node: any; change: Change; p: strin
   );
 }
 
+/** 19.3, 20.10: a command in the sandbox; its exit code is the result, and JSON it prints is `value`. */
+function CheckFields({ node, change, p }: { node: any; change: Change; p: string }) {
+  const sb = node.sandbox ?? {};
+  const setSb = (patch: Record<string, any>) => change({ sandbox: { network: !!sb.network, write: sb.write ?? [], env: sb.env ?? [], ...patch } });
+  return (
+    <>
+      <Txt label="Command" help="check-command" testid={`${p}command`} value={node.command} onChange={(v) => change({ command: v })} placeholder="npm test"
+        hint="Runs in the step's folder. Its exit code is the result: {{…output.passed}} is true for 0, and JSON it prints is {{…output.value}}. The command is fixed text; data arrives on stdin, as JSON." />
+      <div className="grid grid-cols-2 gap-2">
+        <Txt label="Timeout" help="timeout" testid={`${p}timeout`} value={node.timeout} onChange={(v) => change({ timeout: v })} placeholder="10m" />
+      </div>
+      <Field label="Input (JSON on stdin, templates allowed in strings)" help="input"><JsonField testid={`${p}input`} value={node.input} onChange={(v) => change({ input: v })} /></Field>
+      <div data-testid={`${p}sandbox`} className="mb-3 rounded border border-slate-300 bg-slate-50 p-3">
+        <div className="mb-1 text-sm font-semibold">Sandbox</div>
+        <p className="mb-2 text-xs text-slate-600">A check always runs sandboxed: no network, files writable only in its folder and a scratch directory, secrets unreadable. You can widen it below; widening needs your approval when you save, and again whenever the command or a file it runs changes.</p>
+        <label className="mb-2 flex items-center gap-2 text-sm"><Checkbox data-testid={`${p}sandbox-network`} checked={!!sb.network} onCheckedChange={(v) => setSb({ network: !!v })} /> Allow network access<Help id="sandbox-network" /></label>
+        <Txt label="Extra writable paths (one per line)" help="sandbox-write" testid={`${p}sandbox-write`} area={2} value={(sb.write ?? []).join("\n")} onChange={(v) => setSb({ write: lines(v) })} hint="Protected paths can never be granted." />
+        <Txt label="Environment variables to pass through" help="sandbox-env" testid={`${p}sandbox-env`} value={(sb.env ?? []).join(", ")} onChange={(v) => setSb({ env: lines(v) })} placeholder="GITHUB_TOKEN" />
+      </div>
+      <Irreversible node={node} change={change} p={p} />
+    </>
+  );
+}
+
 const GATE_OUTPUT: Record<string, { shape: string; fields: [string, string][]; note?: string }> = {
   input: { shape: '{ "text": "…", "option": "…" }', fields: [["option", "the option you picked (one of the Options below; empty when there are none)"], ["text", "what you typed"]] },
   approve: { shape: '{ "approved": true, "value": …, "text": "…" }', fields: [["value", "the value shown, as you left it (edited or not)"], ["text", "your note"], ["approved", "always true: a rejection cancels the run"]] },
@@ -324,12 +355,13 @@ function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, 
       <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">The check (it runs each time, and starts clean each time)</div>
       <Field label="Checked by" help="check">
         <Select data-testid={`${p}check-type`} value={check.type ?? "agent"}
-          onChange={(e) => change({ check: e.target.value === "script" ? { type: "script", run: "" } : { type: "agent", prompt: "" } })}>
+          onChange={(e) => change({ check: e.target.value === "script" ? { type: "script", run: "" } : e.target.value === "check" ? { type: "check", command: "" } : { type: "agent", prompt: "" } })}>
           <option value="agent">an agent</option>
-          <option value="script" disabled={!scriptsEnabled}>a script{scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
+          {check.type === "script" && <option value="script">a script (the older form of a command)</option>}
+          <option value="check" disabled={!scriptsEnabled}>a command{scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
         </Select>
       </Field>
-      {check.type === "script" ? <ScriptFields node={check} change={changeCheck} p={`${p}check-`} /> : <AgentFields node={check} change={changeCheck} servers={servers} p={`${p}check-`} adapter={adapter} adapters={adapters} />}
+      {check.type === "check" ? <CheckFields node={check} change={changeCheck} p={`${p}check-`} /> : check.type === "script" ? <ScriptFields node={check} change={changeCheck} p={`${p}check-`} /> : <AgentFields node={check} change={changeCheck} servers={servers} p={`${p}check-`} adapter={adapter} adapters={adapters} />}
     </>
   );
 }
@@ -366,10 +398,10 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
   const setSteps = (next: any[]) => change({ nodes: next });
   const patch = (i: number): Change => (p) => setSteps(steps.map((s, k) => (k === i ? { ...s, ...p } : s)));
   const taken = new Set(steps.map((s) => s.id));
-  const add = (type: "agent" | "gate" | "script" | "wait" | "workflow") => {
+  const add = (type: "agent" | "gate" | "script" | "check" | "wait" | "workflow") => {
     let id: string = type === "gate" ? "verdict" : type === "agent" ? "step" : type === "wait" ? "wait" : type === "workflow" ? "run" : "check", k = 2;
     while (taken.has(id)) id = `${id.replace(/-\d+$/, "")}-${k++}`;
-    const made = type === "agent" ? { id, type, prompt: "" } : type === "script" ? { id, type, run: "" }
+    const made = type === "agent" ? { id, type, prompt: "" } : type === "script" ? { id, type, run: "" } : type === "check" ? { id, type, command: "" }
       : type === "wait" ? { id, type, every: "15m", deadline: "3d", until: "{{check.output.done}}", check: { type: "agent", prompt: "" } }
       : type === "workflow" ? { id, type, workflow: "", inputs: {} } : { id, type, kind: "approve", value: steps.length ? `{{round.${steps[steps.length - 1].id}.output}}` : "" };
     setSteps([...steps, made]);
@@ -423,6 +455,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
                   </>
                 )}
                 {s.type === "script" && <ScriptFields node={s} change={patch(i)} p="loop-step-" />}
+                {s.type === "check" && <CheckFields node={s} change={patch(i)} p="loop-step-" />}
                 {s.type === "wait" && <WaitFields node={s} change={patch(i)} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} p="loop-step-" />}
                 {s.type === "workflow" && <CallFields node={s} change={patch(i)} p="loop-step-" />}
                 {s.type === "gate" && (
@@ -439,7 +472,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
       <div className="mt-2 flex flex-wrap gap-2">
         <Button variant="outline" size="sm" data-testid="loop-add-agent" onClick={() => add("agent")}>Add an agent step</Button>
         <Button variant="outline" size="sm" data-testid="loop-add-gate" onClick={() => add("gate")}>Add a gate</Button>
-        {scriptsEnabled && <Button variant="outline" size="sm" data-testid="loop-add-script" onClick={() => add("script")}>Add a script</Button>}
+        {scriptsEnabled && <Button variant="outline" size="sm" data-testid="loop-add-check" onClick={() => add("check")}>Add a check</Button>}
         <Button variant="outline" size="sm" data-testid="loop-add-wait" onClick={() => add("wait")}>Add a wait</Button>
         <Button variant="outline" size="sm" data-testid="loop-add-workflow" onClick={() => add("workflow")}>Run a workflow</Button>
       </div>
@@ -460,6 +493,7 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
         hint={`Lower-case letters, digits and dashes. Other steps read its result as {{nodes.${node.id || "<id>"}.output}}, or one field as {{nodes.${node.id || "<id>"}.output.<field>}}.`} />
       {node.type === "agent" && <AgentFields node={node} change={change} servers={servers} p="node-" adapter={adapter} adapters={adapters} />}
       {node.type === "script" && <ScriptFields node={node} change={change} p="node-" />}
+      {node.type === "check" && <CheckFields node={node} change={change} p="node-" />}
       {node.type === "gate" && <GateFields node={node} change={change} adapter={adapter} />}
       {node.type === "wait" && <WaitFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} p="node-" />}
       {node.type === "workflow" && <CallFields node={node} change={change} p="node-" />}
@@ -477,13 +511,14 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
           <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">The step that runs once per item (it reads the item as {"{{item}}"})</div>
           <Field label="Inner node type" help="inner-type">
             <Select data-testid="inner-type"  value={inner.type ?? "agent"}
-              onChange={(e) => change({ node: e.target.value === "script" ? { type: "script", run: "" } : e.target.value === "workflow" ? { type: "workflow", workflow: "", inputs: {} } : { type: "agent", prompt: "", mcp: [] } })}>
+              onChange={(e) => change({ node: e.target.value === "script" ? { type: "script", run: "" } : e.target.value === "check" ? { type: "check", command: "" } : e.target.value === "workflow" ? { type: "workflow", workflow: "", inputs: {} } : { type: "agent", prompt: "", mcp: [] } })}>
               <option value="agent">agent</option>
-              <option value="script" disabled={!scriptsEnabled}>script{scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
+              {inner.type === "script" && <option value="script">script (the older form of a check)</option>}
+              <option value="check" disabled={!scriptsEnabled}>check (a command){scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
               <option value="workflow">run a workflow</option>
             </Select>
           </Field>
-          {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
+          {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "check" ? <CheckFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
         </>
       )}
       {/* Any step can be optional (17.5). */}

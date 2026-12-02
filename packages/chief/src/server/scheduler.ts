@@ -1,5 +1,10 @@
 import { answerGate, startRun } from "../engine/engine.ts";
 import { ensureMcp } from "../ops.ts";
+import { checkRouted } from "../routed.ts";
+import { windowNow } from "../util/window.ts";
+
+/** The clock windows are read by; for a wait, the real one (`CHIEF_WINDOW_NOW` only pins windows, in tests). */
+const windowClock = () => windowNow().getTime();
 import type { Store } from "../store/store.ts";
 import { cronMatches, minuteKey } from "../util/cron.ts";
 
@@ -34,10 +39,18 @@ export function startScheduler(store: Store, launch: (runId: number) => void, no
 
 /** Wakes due `wait` gates by answering "check-now" (17.1) and starts queued runs (17.6). Runs only under `chief serve`. */
 export function startWaker(store: Store, launch: (runId: number) => void, startQueued: () => void) {
+  const checking = new Set<number>();
   const tick = () => {
     const at = Date.now();
     for (const g of store.gates({ status: "waiting" })) {
-      if (g.reason !== "wait" || !(Date.parse(g.payload?.next_at ?? "") <= at)) continue;
+      // 20.2: a gate answered elsewhere is looked at when its next look is due.
+      if (g.payload?.routed && Date.parse(g.payload.routed.next_at ?? "") <= at && !checking.has(g.id)) {
+        checking.add(g.id);
+        void checkRouted(store, g.id).then((r) => { if (r.drive) launch(g.run_id); }).catch((e) => console.error(`gate ${g.id} could not be checked: ${e.message}`)).finally(() => checking.delete(g.id));
+        continue;
+      }
+      // 20.3: a step waiting for its window is woken the same way when the window opens.
+      if ((g.reason !== "wait" && g.reason !== "window") || !(Date.parse(g.payload?.next_at ?? "") <= windowClock())) continue;
       try { if (answerGate(store, g.id, { option: "check-now" }).drive) launch(g.run_id); }
       catch (e: any) { console.error(`wait gate ${g.id} could not be woken: ${e.message}`); }
     }

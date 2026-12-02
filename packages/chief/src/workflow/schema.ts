@@ -37,6 +37,8 @@ const common = {
   /** chief asks before running the node unless `confirm: false`. */
   irreversible: z.boolean().optional(),
   confirm: z.boolean().optional(),
+  /** 20.3: run only within these days and hours (local time); outside them the run parks until they come. */
+  window: z.object({ days: z.string().optional(), hours: z.string().optional() }).strict().optional(),
   compensate: compensate.optional(),
   position: z.object({ x: z.number(), y: z.number() }).optional(),
 };
@@ -70,8 +72,20 @@ const scriptFields = {
   sandbox: sandbox.optional(),
 };
 
+/**
+ * 19.3: a command whose exit code is the result, run in the script sandbox like a script. The command is fixed text:
+ * data reaches it on stdin (`input`, as for a script), never on the command line.
+ */
+const checkFields = {
+  type: z.literal("check"),
+  command: z.string().min(1).refine((c) => !c.includes("{{"), "`command` is fixed text; a check is given data on stdin (`input`), never in the command line"),
+  input: z.any().optional(),
+  sandbox: sandbox.optional(),
+};
+
 const agentNode = z.object({ ...common, ...agentFields }).strict();
 const scriptNode = z.object({ ...common, ...scriptFields }).strict();
+const checkNode = z.object({ ...common, ...checkFields }).strict();
 
 const gateNode = z
   .object({
@@ -93,6 +107,13 @@ const gateNode = z
     modes: z.array(z.enum(["all", "by-priority", "one-by-one"])).optional(),
     /** approve: may be edited before approval. */
     value: z.any().optional(),
+    /** 20.2, approve only: who must approve, and where their answer is checked. */
+    approver: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+    via: z.enum(["github-review", "command"]).optional(),
+    pr: z.string().optional(),
+    command: z.string().min(1).refine((c) => !c.includes("{{"), "an approver `command` is fixed text; it is given the gate on stdin").optional(),
+    sandbox: sandbox.optional(),
+    every: duration.optional(),
     /** input only. */
     summary: z.any().optional(),
     options: z.array(z.string()).optional(),
@@ -110,7 +131,8 @@ const workflowNode = z
     position: common.position,
     when,
     type: z.literal("workflow"),
-    workflow: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "`workflow` is the name of the workflow to run"),
+    /** A workflow's name, or one placeholder that gives it when the step runs (19.2). */
+    workflow: z.string().refine((w) => /^[a-z0-9][a-z0-9-]*$/.test(w) || /^\s*\{\{[^{}]+\}\}\s*$/.test(w), "`workflow` is the name of the workflow to run, or one placeholder that gives it, such as {{item.workflow}}"),
     inputs: z.record(z.any()).optional(),
     key: z.string().min(1).optional(),
     detach: z.boolean().optional(),
@@ -120,6 +142,7 @@ const workflowNode = z
 const innerNode = z.discriminatedUnion("type", [
   agentNode.extend({ id: id.optional() }),
   scriptNode.extend({ id: id.optional() }),
+  checkNode.extend({ id: id.optional() }),
   workflowNode.extend({ id: id.optional() }),
 ]);
 
@@ -131,7 +154,7 @@ const waitNode = z
     position: common.position,
     when,
     type: z.literal("wait"),
-    check: z.discriminatedUnion("type", [agentNode.extend({ id: id.optional() }), scriptNode.extend({ id: id.optional() })]),
+    check: z.discriminatedUnion("type", [agentNode.extend({ id: id.optional() }), scriptNode.extend({ id: id.optional() }), checkNode.extend({ id: id.optional() })]),
     until: z.string().min(1, "a wait needs `until`: the value that says the waiting is over"),
     every: duration.default("15m"),
     deadline: duration,
@@ -157,6 +180,7 @@ const mapNode = z
 const loopStep = z.discriminatedUnion("type", [
   agentNode.extend({ session: z.enum(["continue", "fresh"]).optional() }),
   scriptNode,
+  checkNode,
   gateNode,
   waitNode,
   workflowNode,
@@ -176,7 +200,7 @@ const loopNode = z
   })
   .strict();
 
-export const nodeSchema = z.discriminatedUnion("type", [agentNode, scriptNode, gateNode, mapNode, loopNode, waitNode, workflowNode]);
+export const nodeSchema = z.discriminatedUnion("type", [agentNode, scriptNode, checkNode, gateNode, mapNode, loopNode, waitNode, workflowNode]);
 
 /** A declared run input (15.119). Deliberately no `default`: the default is `inputs[path]`, one source only. */
 const inputField = z
@@ -204,10 +228,22 @@ export const workflowSchema = z
     agent: z.string().optional(),
     /** `false`: no takeaway is written automatically when a run finishes. */
     takeaway: z.boolean().optional(),
+    /** 20.8: agent steps are given what the takeaways of its last three completed runs say to remember. */
+    learn: z.boolean().optional(),
     /** Each run works in its own git worktree of this repository, on its own branch (17.4). */
+    /** 20.1: start a run for each new item a command lists, on an interval, under `chief serve`. */
+    trigger: z
+      .object({
+        every: duration.default("5m"),
+        command: z.string().min(1).refine((c) => !c.includes("{{"), "the trigger's `command` is fixed text"),
+        sandbox: sandbox.optional(),
+      })
+      .strict()
+      .optional(),
     repo: z
       .object({
-        path: z.string().min(1).refine((p) => !p.includes("{{"), "`repo.path` is a folder, written out; it cannot be a placeholder"),
+        /** A folder, or one placeholder over the run's inputs (19.1), rendered when the run starts. */
+        path: z.string().min(1),
         /** Made from `base` when it does not exist. Default `chief/run-<number>`. */
         branch: z.string().min(1).optional(),
         base: z.string().min(1).optional(),

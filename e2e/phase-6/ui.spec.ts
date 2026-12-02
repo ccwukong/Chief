@@ -369,8 +369,9 @@ test("E6.5-1 the left column offers the building blocks and lists every MCP serv
   const srv = await boot();
   await page.goto(srv.url + "/#/designer");
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
-  for (const b of ["palette-agent", "palette-script", "palette-gate", "palette-map"]) await expect(tid(page, b)).toBeVisible();
-  await expect(tid(page, "palette-script")).not.toHaveAttribute("data-disabled", "true");
+  for (const b of ["palette-agent", "palette-check", "palette-gate", "palette-map"]) await expect(tid(page, b)).toBeVisible();
+  await expect(tid(page, "palette-check")).not.toHaveAttribute("data-disabled", "true");
+  await expect(tid(page, "palette-script"), "a script is run by a check (20.10)").toHaveCount(0);
   // Every server the agent CLI reports, with its status; the ones it is connected to are in view.
   await expect(page.locator('[data-testid^="palette-mcp-"][data-status]')).toHaveCount(5);
   for (const s of ["atlassian", "github-custom", "google-drive", "slack"]) {
@@ -605,14 +606,14 @@ edges: [plan -> ok, ok -> each]
   await expect(tid(page, "export-download")).toHaveAttribute("download", "imported.yaml");
 });
 
-test("E6.5-7 the script panel shows the sandbox, cannot turn it off, and asks before widening it", async ({ chief, boot, page }) => {
+test("E6.5-7 the check panel shows the sandbox, cannot turn it off, and asks before widening it", async ({ chief, boot, page }) => {
   chief.file("job.sh", "cat > /dev/null\necho '{\"ok\": true}'\n");
   const srv = await boot();
   await page.goto(srv.url + "/#/designer");
-  await dropFromPalette(page, "palette-script", 320, 200);
-  await expect(tid(page, "node-panel")).toHaveAttribute("data-node-type", "script");
+  await dropFromPalette(page, "palette-check", 320, 200);
+  await expect(tid(page, "node-panel")).toHaveAttribute("data-node-type", "check");
   const sandbox = tid(page, "node-sandbox");
-  await expect(sandbox).toContainText("Scripts always run sandboxed");
+  await expect(sandbox).toContainText("A check always runs sandboxed");
   // The only sandbox controls widen it: network, extra write paths, env names. Nothing disables it.
   await expect(sandbox.locator('[role="checkbox"]')).toHaveCount(1);
   await expect(tid(page, "node-sandbox-network")).not.toBeChecked();
@@ -620,7 +621,7 @@ test("E6.5-7 the script panel shows the sandbox, cannot turn it off, and asks be
   expect((await tid(page, "node-panel").innerText()).toLowerCase()).not.toMatch(/disable the sandbox|turn off|sandbox: off|unsandboxed|without sandbox/);
 
   await tid(page, "node-id").fill("job");
-  await tid(page, "node-run").fill("job.sh");
+  await tid(page, "node-command").fill("sh job.sh");
   await wfTab(page);
   await tid(page, "wf-name").fill("scripted");
   await tid(page, "wf-base-dir").fill(chief.dir);
@@ -644,7 +645,7 @@ test("E6.5-7 the script panel shows the sandbox, cannot turn it off, and asks be
   expect(stored.approvals).toEqual([expect.objectContaining({ node_id: "job", approved: false })]);
   const refused = chief.run(["run", "scripted"]);
   expect(refused.code).toBe(1);
-  expect(refused.stderr).toContain("is not approved for the current script");
+  expect(refused.stderr).toContain("is not approved for its current command, the files it runs and its sandbox settings");
 
   // Approving is an explicit click; after it the workflow can run.
   await tid(page, "approve-confirm").click();
@@ -654,31 +655,32 @@ test("E6.5-7 the script panel shows the sandbox, cannot turn it off, and asks be
   await expect(tid(page, "validation-warnings")).toHaveCount(0);
   const run = chief.run(["run", "scripted", "--json"]);
   expect(run.code, run.stdout + run.stderr).toBe(0);
-  expect(run.json().node_runs[0].output).toEqual({ ok: true });
+  expect(run.json().node_runs[0].output).toMatchObject({ passed: true, exit_code: 0, value: { ok: true } });
 });
 
-test("E6.5-8 without a sandbox backend the Script entry is greyed out and cannot be added", async ({ boot, page }) => {
+test("E6.5-8 without a sandbox backend the Check entry is greyed out and cannot be added", async ({ boot, page }) => {
   const srv = await boot({ env: { CHIEF_SANDBOX_BACKEND: "none" } });
   expect((await srv.api("GET", "/api/meta")).body.sandbox.available).toBe(false);
   await page.goto(srv.url + "/#/designer");
   // The MCP servers arrive a moment after the page; until then the entries below them still move.
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
-  const script = tid(page, "palette-script");
+  const script = tid(page, "palette-check");
   await expect(script).toHaveAttribute("data-disabled", "true");
   await expect(script).toHaveAttribute("aria-disabled", "true");
   await expect(script).toHaveAttribute("draggable", "false");
   await expect(script).toHaveClass(/cursor-not-allowed/);
-  await expect(tid(page, "palette-script-reason")).toContainText("sandbox backend disabled");
+  await expect(tid(page, "palette-check-reason")).toContainText("sandbox backend disabled");
   await script.dragTo(tid(page, "canvas"), { targetPosition: { x: 300, y: 200 } }).catch(() => {});
   await script.dblclick();
-  await expect(page.locator('[data-node-type="script"]')).toHaveCount(0);
+  await expect(page.locator('[data-node-type="check"]')).toHaveCount(0);
   await expect(tid(page, "canvas-empty")).toBeVisible();
-  // Other blocks still work, and a map cannot pick a script inner node either.
+  // Other blocks still work, and a for-each cannot pick a check inner node either.
   await dropFromPalette(page, "palette-map", 300, 200);
   await expect(tid(page, "flow-node-for-each")).toBeVisible();
-  await expect(tid(page, "inner-type").locator('option[value="script"]')).toBeDisabled();
+  await expect(tid(page, "inner-type").locator('option[value="check"]')).toBeDisabled();
+  await expect(tid(page, "inner-type").locator('option[value="script"]')).toHaveCount(0);
   await tid(page, "nav-settings").click();
-  await expect(tid(page, "doctor-sandbox")).toContainText("script nodes disabled");
+  await expect(tid(page, "doctor-sandbox")).toContainText("check steps disabled");
 });
 
 test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page }) => {

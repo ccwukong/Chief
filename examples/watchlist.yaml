@@ -1,0 +1,38 @@
+# Look at a few things on a schedule and say what changed since the previous run.
+#
+# The second step reads the previous completed run of this same workflow with {{last-run.…}}; in the first
+# run those read as empty text, and it says this is the first look. Give it a schedule (Workflows ›
+# Schedules), for example every weekday at nine: `0 9 * * 1-5`.
+name: watchlist
+description: Check each item on a watchlist and report what changed since the previous run.
+inputs:
+  items: "KO, PEP"
+  what: share price, and news that could move it
+input-fields:
+  - { path: items, label: What to watch, type: text, description: "Comma-separated, for example tickers, product names or competitors." }
+  - { path: what, label: What to look at for each, type: text }
+nodes:
+  - id: look
+    type: agent
+    mcp: []
+    prompt: |
+      For each of these: {{inputs.items}}, find the current {{inputs.what}}. Use the web, and give the
+      source link for every figure. One entry per item.
+    output-schema:
+      items: [{ name: string, now: string, sources: string }]
+
+  - id: compare
+    type: agent
+    mcp: []
+    tools: none
+    prompt: |
+      Compare what was found now with the previous look, item by item, and lead with what matters.
+      The previous look ({{last-run.finished_at}}) found:
+      {{last-run.nodes.look.output.items}}
+      If there is nothing above, this is the first look: say so and summarise what was found.
+    output-schema:
+      summary: string
+      changes: [{ name: string, change: string }]
+
+edges:
+  - look -> compare

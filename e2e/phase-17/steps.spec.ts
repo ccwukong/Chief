@@ -261,7 +261,8 @@ nodes:
   expect(n.run.status).toBe("failed");
   expect(n.run.error).toContain("does not exist");
   expect(n.node_runs).toEqual([]);
-  refused(chief, 'name: t\nrepo: { path: "{{inputs.repo}}" }\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: x }\n', "it cannot be a placeholder");
+  // An input may name the repository since 19.1; a step's result cannot, since the copy is made before any step.
+  refused(chief, 'name: t\nrepo: { path: "{{nodes.a.output.repo}}" }\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: x }\n', "so it can read only {{inputs.…}}");
 });
 
 test("E17.5-1 a step with `when` runs only if its value is true; skipped, it lets the steps after it go on", ({ chief }) => {

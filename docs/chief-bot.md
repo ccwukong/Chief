@@ -142,7 +142,7 @@ however it is asked. This is enforced in `checkProposal()`, not only asked for i
 
 - `model` — chosen from the CLI's own list;
 - `agent` — the agent CLI that runs the step;
-- `sandbox` — a script's network, write paths and environment, which the person grants and approves.
+- `sandbox` — a check's network, write paths and environment, which the person grants and approves.
 
 A workflow block that introduces any of them as a *new* value is refused with the step named. Writing them
 back exactly as they were is allowed. The same rule applies to a proposed new workflow, which is why it can
@@ -180,6 +180,23 @@ Claude Code the reads are held to the folder by path rules, and the protected pa
 [the adapter notes](adapters/claude-code.md#built-in-tools). The other CLIs cannot limit reading by path,
 so for them read-only is what their own read-only mode allows, and Settings says so.
 
+**Files the person links** (20.7) are the one exception to "its folder only". **Link a file** under the
+question, or `files: [paths]` on `POST /api/assistant`, links files by path to the conversation: each is
+resolved (symlinks followed), must be a file of at most 5 MB, at most ten to a question, and is refused in a
+protected place (the sandbox's secret paths, shell start-up files and other login items, Chief's home). The
+prompt names each with its size and says to read it when the question needs it; nothing is copied in. On
+Claude Code the read-only scope gains `Read(//<file>)` for exactly those files; the other CLIs read where
+their read-only mode lets them and are only told the paths. A link lasts for the conversation: every
+question re-reads the conversation's links, leaving out a file that has gone, and their hashes are part of
+the session's fingerprint, so a file changed since the last answer starts a fresh session that is told
+about it again. Linking is refused when `assistant-tools` is `none`.
+
+**A Claude Code session can become a workflow** (20.5): `chief workflow from-session <session.jsonl>` sends
+the bot a condensed session (the person's requests, tool and service names, the first plain words of each
+command, the files changed, the closing answer; never tool output or command arguments) in a conversation
+of its own, and prints the proposal, which is checked like any other. `--import` imports it unless the name
+is taken.
+
 Chief never speaks MCP itself and holds no MCP configuration: the server list is read from the CLI before a
 run, and the CLI's own settings decide what it may call.
 
@@ -214,6 +231,10 @@ because the right number depends on the CLI, and a person can move it without a 
 4. The next answer comes from a **fresh** session seeded with the notes, and the panel says so: "Context
    compacted · started from notes (N tokens)". A reply that suddenly comes from a fresh session looks like it
    forgot things unless it says why.
+
+**A session belongs to its conversation.** The answer a question may resume is the last one in the same
+thread, so New chat starts a fresh session even when nothing in Chief changed since the last answer
+(before 20.5 it could continue the previous conversation's session).
 
 Nothing is thrown away: the messages stay, the notes stay, and the compaction itself is recorded as a `tool`
 row with `call: "compaction"` — it was a real invocation with a prompt of its own, and every invocation is
@@ -298,7 +319,7 @@ Errors are the CLI's words plus chief's reading of them (`explainAgentError`), b
   a schedule only through a block chief checked. The bot cannot edit the database, the files or the CLI's
   configuration.
 - **No MCP configuration.** The servers are the CLI's; chief reads them and holds none of its own.
-- **No script files.** It can put a `script` step in a workflow, but it cannot create the file the step runs.
+- **No script files.** It can put a check that runs a script in a workflow, but it cannot create the script. It no longer proposes `script` steps (20.10); it leaves existing ones as they are.
 - **No use-case logic.** Nothing in `ask.ts` or `assistant-design.ts` knows what a workflow is for; the
   workflow language, the data contract and the schedule rules are the whole of its domain knowledge.
 - **No secrets.** The CLI's authentication stays in the CLI; chief never sees or stores a token.

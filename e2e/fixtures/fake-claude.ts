@@ -17,6 +17,8 @@
  *   denials       [tool name, …]  reported as the result's `permission_denials`, as Claude Code does
  *   by_start      [turn, turn, …]  the turn to play for the 1st, 2nd, … session started with this
  *                 prompt (the last one repeats): a step that fails once and works when retried
+ *   by_attempt    [turn, turn, …]  as by_start, counted per directive rather than per prompt: for a retry
+ *                 whose prompt gains text (what a person changed), so is a new prompt
  * Without a directive the reply is {"ok": true, "side_effects": []}, unless FAKE_CLAUDE_RULES
  * points to a JSON file of [{ match, turns }] rules matched against the first prompt.
  */
@@ -140,11 +142,17 @@ if (process.env.FAKE_CLAUDE_RULES) {
 }
 const turns: any[] = script.turns ?? (m || ruled ? [script] : []);
 const scripted = turns[session.turn] ?? {};
-const turn = Array.isArray(scripted.by_start) ? scripted.by_start[Math.min(starts, scripted.by_start.length) - 1] ?? {} : scripted;
+const directiveKey = join(stateDir, `directive-${createHash("sha1").update(m?.[1] ?? "").digest("hex")}.count`);
+let attempts = existsSync(directiveKey) ? Number(readFileSync(directiveKey, "utf8")) : 0;
+if (!resume && m) { attempts++; writeFileSync(directiveKey, String(attempts)); }
+const turn = Array.isArray(scripted.by_start) ? scripted.by_start[Math.min(starts, scripted.by_start.length) - 1] ?? {}
+  : Array.isArray(scripted.by_attempt) ? scripted.by_attempt[Math.min(attempts, scripted.by_attempt.length) - 1] ?? {} : scripted;
 session.turn++;
 save();
 
-emit({ type: "system", subtype: "init", session_id: session.id, model, tools: ["ToolSearch"], mcp_servers: [], permissionMode: "default" });
+// As Claude Code does: the mode it was started in, and its tools (FAKE_CLAUDE_TOOLS, comma-separated, to say others).
+const permissionMode = argv.includes("--dangerously-skip-permissions") ? "bypassPermissions" : flag("--permission-mode") ?? "default";
+emit({ type: "system", subtype: "init", session_id: session.id, model, tools: process.env.FAKE_CLAUDE_TOOLS ? process.env.FAKE_CLAUDE_TOOLS.split(",") : ["ToolSearch"], mcp_servers: [], permissionMode });
 
 const usage = () => ({ input_tokens: turn.tokens?.in ?? 100, output_tokens: turn.tokens?.out ?? 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
 const result = (extra: object) => emit({ type: "result", session_id: session.id, usage: usage(), modelUsage: { [model]: {} }, permission_denials: (turn.denials ?? []).map((name: string, i: number) => ({ tool_name: name, tool_use_id: `toolu_denied_${i}`, tool_input: {} })), num_turns: 1, ...extra });

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
 import { detectProviders } from "./providers.ts";
@@ -250,7 +251,7 @@ export function agentFolders(store: Store, wf: Workflow, ownDir: string, seen: S
     if (node.type === "agent" || node.compensate?.prompt) add(node.agent ?? fallback, agentFolder(node, baseDir));
     if (node.type === "gate" && node.kind === "ask") add(node.agent ?? fallback, resolve(baseDir));
     // Called workflows are checked when their runs start, so their servers must be known by then (17.2).
-    if (node.type === "workflow" && !seen.has(node.workflow)) {
+    if (node.type === "workflow" && !node.workflow.includes("{{") && !seen.has(node.workflow)) {
       const target = store.getWorkflow(node.workflow);
       if (target) for (const [adapter, folders] of agentFolders(store, target.definition, target.base_dir ?? ownDir, seen)) for (const f of folders) add(adapter, f);
     }
@@ -287,7 +288,7 @@ export async function doctor(store: Store) {
   // A provider turned off on purpose is not a problem; one that is on but unusable is.
   if (def?.enabled && !def.ok) problems.push(`default adapter ${defaultAdapter}: ${def.note ?? "not usable"}`);
   if (def && !def.enabled) problems.push(`default adapter ${defaultAdapter} is turned off in Settings (Providers)`);
-  if (!sandbox.available) problems.push(`script nodes disabled: ${sandbox.reason}`);
+  if (!sandbox.available) problems.push(`check steps disabled: ${sandbox.reason}`);
   return {
     ok: problems.length === 0, problems,
     home: chiefHome(), db: { path: dbPath(), ok: true, migrations: migrations.length, latest: migrations.at(-1)?.name ?? null, schemas: store.schemas() },
@@ -603,6 +604,8 @@ export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
   // A worktree kept by a failed run goes with its record.
   for (const id of unique) { const wt = store.getRun(id)?.worktree; if (wt) void removeWorktree(wt).catch(() => { /* found by `git worktree prune` */ }); }
   store.deleteRuns(unique);
+  // Its scratch folders and the files its steps made (19.5) go with its record.
+  for (const id of unique) rmSync(join(chiefHome(), "runs", String(id)), { recursive: true, force: true });
   return { deleted: unique };
 }
 
@@ -633,4 +636,74 @@ export function runDetail(store: Store, runId: number) {
     messages: store.messageCount(runId),
     budget: effectiveBudget(store, run),
   };
+}
+
+/**
+ * 19.7: what a workflow costs, from its own completed runs (backlog B.3): per run and per step, the median and the range,
+ * over the last `limit` completed runs. A step that has never completed has no figure; nothing is estimated for it.
+ */
+export function workflowCost(store: Store, name: string, limit = 20): { workflow: string; runs: number; run: CostRange | null; steps: Record<string, CostRange & { runs: number }>; never_ran: string[]; cost_reported: boolean } {
+  const wf = store.getWorkflow(name);
+  if (!wf) throw new EngineError(`workflow "${name}" not found`);
+  const runs = store.finishedRuns(wf.id).filter((r) => r.status === "completed").slice(0, limit);
+  const perStep = new Map<string, { cost: number[]; tokens: number[] }>();
+  for (const run of runs) {
+    for (const nr of store.nodeRuns(run.id)) {
+      if (nr.status !== "completed" || !nr.usage) continue;
+      const key = nr.node_id;
+      const e = perStep.get(key) ?? perStep.set(key, { cost: [], tokens: [] }).get(key)!;
+      e.cost.push(Number(nr.usage.cost_usd ?? 0));
+      e.tokens.push(Number(nr.usage.input_tokens ?? 0) + Number(nr.usage.output_tokens ?? 0));
+    }
+  }
+  const steps: Record<string, CostRange & { runs: number }> = {};
+  for (const [id, e] of perStep) steps[id] = { ...range(e.cost, e.tokens), runs: e.cost.length };
+  const ids = (wf.definition.nodes as any[]).map((n) => n.id);
+  return {
+    workflow: wf.name,
+    runs: runs.length,
+    run: runs.length ? range(runs.map((r) => Number(r.cost_usd ?? 0)), runs.map((r) => Number(r.tokens_in ?? 0) + Number(r.tokens_out ?? 0))) : null,
+    steps,
+    never_ran: ids.filter((id) => !runs.some((r) => store.nodeRuns(r.id).some((nr) => nr.node_id === id && nr.status === "completed"))),
+    // A CLI that reports tokens only reports no cost: say so rather than show $0 as a price.
+    cost_reported: runs.some((r) => Number(r.cost_usd ?? 0) > 0),
+  };
+}
+
+export interface CostRange { median_usd: number; min_usd: number; max_usd: number; median_tokens: number }
+
+function range(costs: number[], tokens: number[]): CostRange {
+  const med = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  return { median_usd: med(costs), min_usd: Math.min(...costs), max_usd: Math.max(...costs), median_tokens: Math.round(med(tokens)) };
+}
+
+/** Started and left running on its own (an editor outlives Chief); false when the program cannot be started. */
+const launchDetached = (argv: string[]) => new Promise<boolean>((res) => {
+  try {
+    const p = spawn(argv[0], argv.slice(1), { detached: true, stdio: "ignore" });
+    p.once("spawn", () => { p.unref(); res(true); });
+    p.once("error", () => res(false));
+  } catch { res(false); }
+});
+
+/**
+ * 20.6: a run's copy of the repository in the person's editor (setting `editor-command`, default `code`), else in what
+ * the system opens folders with. What they change there before Resume is told to the step that runs again.
+ * `CHIEF_OPEN_BIN` replaces the system's opener (tests only).
+ */
+export async function openRunFolder(store: Store, runId: number): Promise<{ dir: string; with: string }> {
+  const run = store.getRun(runId);
+  if (!run) throw new EngineError(`run ${runId} not found`);
+  const dir = run.worktree?.dir;
+  if (!dir) throw new EngineError(`run ${runId} has no folder of its own to open: only a run of a workflow with \`repo:\` works in its own copy`);
+  if (!existsSync(dir)) throw new EngineError(`run ${runId}'s copy of the repository is no longer there (${dir})`);
+  const editor = String(store.getSetting<string>("editor-command", "code") || "code").trim().split(/\s+/);
+  const opener = process.env.CHIEF_OPEN_BIN || (process.platform === "darwin" ? "open" : "xdg-open");
+  for (const argv of [[...editor, dir], [opener, dir]]) {
+    if (await launchDetached(argv)) {
+      store.addEvent(runId, "folder_opened", { dir, with: argv[0] });
+      return { dir, with: argv[0] };
+    }
+  }
+  throw new EngineError(`neither "${editor[0]}" nor "${opener}" could be started: set your editor's command in Settings › General`);
 }

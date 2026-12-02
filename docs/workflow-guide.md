@@ -53,6 +53,20 @@ name in the Workflow section of the designer's side panel, then change what diff
 - MCP servers set up in Claude Code for the original's folder only are not available in a new
   folder; see "MCP servers" in the README.
 
+**From a Claude Code session.** Work you did once by hand in Claude Code can become a workflow:
+
+```sh
+chief workflow from-session ~/.claude/projects/<folder>/<session-id>.jsonl            # print the proposal
+chief workflow from-session ~/.claude/projects/<folder>/<session-id>.jsonl --import   # and import it
+```
+
+Chief condenses the session to what the work was (your requests in order, the tools and MCP servers
+used, the commands run, by their first words only, the files changed, and how it ended) and Chief bot
+proposes a workflow, with inputs for what changes from one time to the next. Tool output and the
+arguments of commands are not sent: they are where tokens and keys turn up. The proposal is checked like
+any other; `--import` never replaces a workflow of the same name. It is a conversation of its own in
+Chief bot, where you can keep refining it.
+
 ## Workflow fields
 
 | Field | Meaning |
@@ -67,6 +81,8 @@ name in the Workflow section of the designer's side panel, then change what diff
 | `repo` | `{ path, branch, base, keep }`: the git repository this workflow changes. Every run works in its own copy of it (see "Working on a repository") |
 | `keep-runs` | Keep only this many finished runs of the workflow (see "Many runs at once") |
 | `takeaway` | `false`: no takeaway is written when a run of this workflow completes (see "Takeaways") |
+| `learn` | `true`: its agent steps are told what the takeaways of its last three completed runs say to carry forward (see "Takeaways") |
+| `trigger` | `{ command, every, sandbox }`: start a run for each new item a command lists (see "Starting when something new appears") |
 | `edges` | `a -> b` means b runs after a completed. The graph must not contain a cycle; to repeat steps, use a `loop` |
 
 A node runs when all nodes it depends on have completed. Nodes without edges between them have no
@@ -273,6 +289,11 @@ agent's own rules, gates before writes, and
 `irreversible` on steps that cannot be undone. Chief bot and Chief's own short agent calls (an `ask`
 gate's questions, takeaways) keep their own limits either way.
 
+**Which tools a CLI has** is shown on its card in Settings › Agent CLIs, read-only, as the CLI reported
+them when a step last started on it, with the permission mode it ran in (`bypassPermissions` is full
+autonomy). Only Claude Code reports them; for the others, see the CLI's own documentation. They are
+changed in the CLI, not in Chief.
+
 Steps load your own Claude Code settings (`~/.claude/settings.json`: your hooks, permission rules and
 environment) unless **Use my Claude Code user settings in steps** is switched off in Settings › Agent
 CLIs › Claude Code (setting `claude-code.user-settings`).
@@ -377,37 +398,57 @@ chief gate reject 3 --text "not now"    # the agent is told not to do it
 
 The answer goes to the same agent session, so it keeps its context.
 
-## Script nodes
+## Check steps
 
-Run a local script. The node's input arrives as JSON on stdin; the script prints JSON on stdout.
+A check runs one command in a sandbox and takes its **exit code as the result**: whether the tests
+pass, a file exists, a build works. It is the step to use when a fact should decide rather than an
+agent's reading of it (19.3), and the step that runs a script of your own (20.10).
+
+```yaml
+- id: tests
+  type: check
+  command: npm test
+```
+
+The result is `{ "passed": true, "exit_code": 0, "output": "…" }`: `passed` is true for exit code 0,
+`output` is the end of what it printed (stdout and stderr, at most 4,000 characters). A failing command
+is a **result**, not a failed step: a loop can read `{{round.tests.output.passed}}`, a gate can show it.
+The step fails only when the command cannot start, or runs past its `timeout` (default 10 minutes).
+
+| Field | Meaning |
+|---|---|
+| `command` | Required. Fixed text, run with `sh -c`; it takes no placeholders |
+| `input` | The JSON sent on stdin; placeholders are allowed in its strings. Default: `{ inputs, item }` |
+| `cwd`, `timeout` | Working directory (default: the step's folder), time limit (default 10 minutes) |
+| `sandbox` | Widen the sandbox, see below |
+| `irreversible` | As for agent nodes |
+
+### Running a script
+
+To run a script you wrote, the command runs it. Data reaches it on stdin; when it prints JSON (an
+object or a list), that is the result's `value`, which later steps read by field:
 
 ```yaml
 name: script-example
 inputs: { items: [3, 1, 2] }
 nodes:
   - id: sort
-    type: script
-    run: scripts/sort.py            # relative to the workflow file
+    type: check
+    command: python3 scripts/sort.py      # relative to the step's folder
     input: { values: "{{inputs.items}}" }
-    timeout: 30s
+  - id: report
+    type: agent
+    prompt: "The sorted list is {{nodes.sort.output.value.sorted}}."
+edges: [sort -> report]
 ```
 
-| Field | Meaning |
-|---|---|
-| `run` | Required. Path of the script. `.py` runs with python3, `.sh` with sh, `.ts`/`.js` with node (a `.ts` script is an ES module) |
-| `interpreter` | Use another interpreter |
-| `args` | Fixed extra arguments. Templates are not expanded here: node data reaches a script only through stdin |
-| `input` | The JSON sent on stdin. Default: `{ inputs, item }` |
-| `cwd`, `timeout` | Working directory (default: the workflow's directory), time limit (default 5 minutes) |
-| `sandbox` | Widen the sandbox, see below |
-| `irreversible` | As for agent nodes |
-
-A script can report writes the same way agents do, by including a `side_effects` list in its
-output.
+A script reports writes the same way agents do, with a `side_effects` list in the JSON it prints. A
+script that should stop the run on failure exits non-zero, and the step after it is given `when:
+"{{nodes.sort.output.passed}}"`.
 
 ### The sandbox
 
-Every script runs sandboxed. By default it:
+Every check runs sandboxed. By default it:
 
 - has no network access;
 - can create, change, move and delete files only in its working directory and in a scratch
@@ -417,26 +458,59 @@ Every script runs sandboxed. By default it:
   Chief's own data;
 - sees only `PATH`, `HOME`, `TMPDIR` and `LANG` from the environment.
 
-A node can widen this:
+A step can widen this:
 
 ```yaml
 name: sandbox-example
 nodes:
   - id: fetch
-    type: script
-    run: scripts/fetch.py
+    type: check
+    command: python3 scripts/fetch.py
     sandbox:
       network: true                 # allow network access
       write: [~/reports]            # extra writable directories
       env: [REPORT_API_TOKEN]       # extra environment variables to pass through
 ```
 
-- A workflow with a widened node must be approved before it runs: `chief workflow approve <name>`.
-  The approval is tied to the script's content, so changing the script asks again.
+- A workflow with a widened step must be approved before it runs: `chief workflow approve <name>`.
+  The approval is tied to the command, to the content of every file the command names
+  (`scripts/fetch.py` above) and to the sandbox settings, so changing any of them asks again.
 - Some paths can never be granted: credentials, Chief's data, shell start-up files,
-  `~/Library/LaunchAgents`, `.git/hooks` and `.git/config`, and anything outside your home directory.
+  `~/Library/LaunchAgents`, `~/.config/systemd`, `~/.config/autostart`, `.git/hooks` and `.git/config`,
+  and anything outside your home directory.
 - `sandbox` accepts only those three keys. There is no way to turn the sandbox off.
-- On Linux and Windows there is no sandbox backend yet, so script nodes are disabled there.
+- On macOS the sandbox is the system's own (`sandbox-exec`). On Linux it is bubblewrap (`bwrap`), with
+  the same defaults, when it is installed (20.4): the file system is read-only except the working folder,
+  the scratch folder and what you granted; secret paths are hidden; the network is cut unless granted. It
+  has not been run on a Linux machine yet. On Windows, and on Linux without `bwrap`, check steps are
+  disabled.
+
+### Script steps (the older form)
+
+Workflows written before 20.10 may have `type: script` steps. They still load and run, and the designer
+still edits them, but it no longer offers them: a check does the same. A script step runs `run` (a file,
+with `interpreter` and fixed `args`), reads `input` on stdin, and must print JSON, which is its whole
+result; a non-zero exit fails the step. Its approval is tied to the script's content. To move one to a
+check, write `command: python3 <run>` and read `output.value` where you read `output`.
+
+## The previous run
+
+A step can read the previous completed run of its own workflow: `{{last-run.nodes.<step>.output…}}`,
+`{{last-run.inputs…}}`, `{{last-run.id}}` and `{{last-run.finished_at}}` (19.6). It is how a workflow on a
+schedule says what changed since last time: a watchlist, a weekly report, a status digest. In its first
+run, and for a step that did not complete last time, every such field reads as empty text, so a prompt
+can always mention it ("if there is nothing above, this is the first look"). See
+`examples/watchlist.yaml`.
+
+## Files a step makes
+
+When a step works in a folder (an agent, a script or a check), the files it creates or changes there
+are **kept as the run's outputs** (19.5): Chief copies them into its home, so they stay after the run's
+copy of a repository is removed, lists them on the step with their size and hash, and offers each for
+download on the run page. The steps after it are told where the copies are. `.git`, `node_modules`
+and similar folders are left out, a file over 10 MB or past the 50th is listed as not kept, and a
+folder too large to watch (more than 20,000 files) keeps nothing. Deleting the run deletes the copies.
+See `examples/stack-evaluation.yaml`.
 
 ## Gate nodes
 
@@ -452,6 +526,37 @@ Stop and ask.
 From the command line an approve gate is answered with `chief gate approve <id>` / `chief gate reject
 <id>`, or with `chief gate answer <id>` and either `{"decision": "approve"}` or the shape the gate
 returns, `{"approved": true}` (`false` rejects; `text` and `value` go along as they are).
+
+In a run that works in a repository (`repo:`), an approve gate also shows **what the run has changed
+there** (19.4): the files, and the diff from the commit the run started at, commits, uncommitted edits
+and new files alike. It is what an approval of code rests on, not the agent's own summary of it.
+
+### An approver who is not at Chief
+
+An approve gate can wait for **a named person's answer somewhere else** (20.2), and Chief checks that
+answer itself rather than reading it from a message:
+
+```yaml
+- id: review
+  type: gate
+  kind: approve
+  approver: [alice, bob]          # every one of them must approve
+  via: github-review
+  pr: "{{nodes.open-pr.output.url}}"
+```
+
+- `via: github-review`: Chief asks each approver for a review with the GitHub CLI (`gh`), then looks at
+  the pull request's reviews: the gate is approved when every approver's latest review approves, and
+  rejected, with their text, when one asks for changes. Only reviews given after the gate opened count,
+  and only from the logins listed.
+- `via: command` with `command:`: a fixed command, given the gate as JSON on its input, that prints
+  `{"decision": "approve" | "reject" | "pending", "by": "<who>", "text": "…"}` (or a list of them). Chief
+  accepts a decision only from a listed approver. This is how a gate reaches email, Slack, Teams or a ticket: through your own CLI for
+  it, run in the script sandbox (network needs your approval). Chief has no channel of its own.
+
+Chief looks again on a timer (`every`, default 5 minutes) while `chief serve` runs, or once with
+`chief gate check <id>`. The gate can still be answered in Chief at any time; the answer records `by`
+and `via`.
 
 ### Gates described in plain words (`ask`)
 
@@ -632,7 +737,7 @@ totals. A called run gets no takeaway of its own.
 
 | Field | Meaning |
 |---|---|
-| `workflow` | The name of the workflow to run. It must exist when the run starts |
+| `workflow` | The name of the workflow to run, or one placeholder that gives it when the step runs, such as `{{item.workflow}}` (19.2). It must exist then, and cannot be the workflow itself |
 | `inputs` | The inputs it is started with. Values may be placeholders |
 | `detach` | `true`: start it and go on at once, without waiting for it or reading its result. Chief starts it when it has room (see "Many runs at once") |
 | `key` | With `detach`: a name for the piece of work, such as `review-{{item.key}}`. A run already started under that name is not started again |
@@ -658,6 +763,23 @@ otherwise. A skipped step counts as done, so the steps after it go on; its resul
 
 A `when` (or a loop's `until`) that reads a field of a step that was itself skipped reads "no".
 
+## Steps held to a time window
+
+Any step may have `window` (20.3): the days and hours, in local time, when it may start.
+
+```yaml
+- id: deploy
+  type: agent
+  window: { days: mon-fri, hours: "09:00-17:00" }
+  prompt: Deploy what was merged.
+```
+
+`days` is a range (`mon-fri`), a list (`mon,wed,fri`) or one day; `hours` is a span (`22:00-06:00` runs
+over midnight). Either may be left out. Reached outside its window, the step does not start: the run
+waits, as at a gate, and says when the window opens. While `chief serve` runs the step starts then by
+itself; on the run page you may also **run it now** or **stop** the run. A window that cannot be read is
+refused by `validate`.
+
 ## Working on a repository
 
 A workflow that changes code names its repository once, at the top:
@@ -674,7 +796,9 @@ inputs; without one it is `chief/run-<number>`. A branch that exists is used as 
 exists only on `origin`, such as someone's pull request); otherwise it is made, from `base` if you
 give one. The copy is removed when the run completes or is cancelled and kept when it fails, so a
 failed run can be resumed where it stopped; `keep: true` always keeps it. The branch and every commit
-on it stay in the repository either way. `path` is written out; it cannot be a placeholder.
+on it stay in the repository either way. `path` (and `branch`, `base`) may be a run input, such as
+`path: "{{inputs.repo}}"`, so one workflow works on whichever repository a run names; the copy is made
+before the first step, so they can read only `{{inputs.…}}` (19.1).
 
 Steps that change the code, or need `git` or the GitHub CLI, are agent steps: with full autonomy (the
 default) they can edit and commit; with the agent's own rules, the CLI must allow editing files and the
@@ -724,6 +848,13 @@ you delete the run its takeaway stays in the Library, marked as such.
 Switch it off for everything in Settings, for one workflow with `takeaway: false`, or for a process
 with `CHIEF_TAKEAWAYS=off`. It uses Chief bot's agent CLI and model.
 
+**Learning from earlier runs** (20.8). With `learn: true` (**Learn from earlier runs** in the designer's
+Workflow tab), every agent step of the workflow is told what the takeaways of its last three completed
+runs say to carry forward: their ideas with when each applies, the things to remember, and the
+instructions written for that step. Each point is told once, and the step records the runs it was
+given. Takeaways are written while `chief serve` (or the app) runs, so a workflow run only from a
+terminal has nothing to learn from yet.
+
 ## When a step fails
 
 A step fails when its agent CLI or script fails, when its result does not match its `output-schema`
@@ -769,7 +900,20 @@ change it in the designer if new runs should behave the same way.
 Steps can be changed only while the run is stopped: failed, paused, interrupted, or waiting at a
 gate.
 
+**Taking over a failed step** (20.6). In a run that works in a repository, the failed run's page has
+**Open the folder**: it opens the run's copy of the repository in your editor (Settings › General ›
+Editor command, default `code`; when that is not installed, what your system opens folders with), or
+`chief runs open <run>`. Fix what the step could not, then **Resume**. The step that runs again is told
+exactly what you changed there since it failed (the files and the diff), and to build on it rather
+than undo it. Chief records the folder when the run fails, so changes the step itself made before
+failing are not counted as yours.
+
 ## Budgets and cost
+
+**What a workflow usually costs** comes from its own completed runs (19.7): `chief workflow cost <name>`
+gives the median and the range per run and per step over its last 20 completed runs, and the designer's
+Workflow tab and the run panel say about how many tokens a run takes. A step that has never completed has
+no figure; nothing is estimated for it. For a CLI that reports tokens only, there is no dollar figure.
 
 - `budget: { warn-usd: 2, max-usd: 4 }` on the workflow, or `--warn-usd` / `--max-usd` on
   `chief run`, or the `default-budget` setting for all workflows.
@@ -803,6 +947,37 @@ terminal stops with that terminal.
 A scheduled run stops at its first gate like any other; Chief shows a macOS notification when a
 gate is waiting (setting `notify`).
 
+**Keeping Chief running without a window** (20.4). `chief service install` starts `chief serve --no-open`
+when you log in and starts it again if it stops (a launchd agent on macOS, a systemd user unit on Linux),
+so schedules, triggers, waits and approvers elsewhere go on with no app or terminal open. Its output goes
+to `~/.chief/logs/serve.log`; `chief service status` and `chief service uninstall` do what they say.
+Use it or the desktop app, not both: each runs its own server.
+
 A schedule **starts** a run at a time. To make a run that has already started **wait** for something,
-use a `wait` step; to start a run for each new piece of work, schedule a workflow that looks for it
-(see "Running a workflow as a step").
+use a `wait` step; to start a run for each new piece of work, use a trigger.
+
+## Starting when something new appears
+
+A workflow can start itself (20.1): `trigger` names a command that lists the work waiting, and every
+item it has not seen before starts one run.
+
+```yaml
+name: review-requested
+trigger:
+  every: 10m
+  command: >-
+    gh api 'search/issues?q=is:pr+is:open+review-requested:@me'
+    --jq '[.items[] | {key: .number, title, url: .html_url}]'
+  sandbox: { network: true }
+nodes:
+  - id: review
+    type: agent
+    prompt: Review {{inputs.trigger.url}}.
+```
+
+The command prints a JSON list; each item has a `key`, and the item is the run's `{{inputs.trigger}}`.
+A key starts one run, ever: when the command lists it again, nothing happens. It is a fixed command
+(no placeholders), run on the interval while `chief serve` runs, with no agent call, in the script
+sandbox; widening the sandbox needs `chief workflow approve`, as for a script. `chief trigger <workflow>`
+checks once by hand and runs what it started. A command that fails or prints something else starts
+nothing, and the reason is in the server's output.

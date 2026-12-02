@@ -81,7 +81,8 @@ needs nothing in the engine.
 
 You need:
 
-- macOS. Script steps need the macOS sandbox; on Linux and Windows they are disabled.
+- macOS. Check steps need a sandbox: macOS's own, or on Linux bubblewrap (`bwrap`, untested there
+  so far); on Windows they are disabled.
 - [Node](https://nodejs.org) 22.18 or newer (Chief runs TypeScript directly and uses the built-in `node:sqlite`).
 - At least one agent CLI, logged in, with the MCP servers you want to use: Claude Code 2.1.300 or
   newer (the default), Antigravity (`agy`), OpenCode, Hermes (`hermes`), Codex or Grok Build
@@ -137,8 +138,8 @@ version, the newest `.dmg`, the logos and the screenshots here — and deploys i
 
 The same Chief in a window of its own, for people who would rather not open a terminal. It is not a
 second implementation: the app starts the same server `chief serve` runs, on the Node that comes with
-Electron, and shows the web UI in a window. You do not need Node installed to use it (script steps
-written in JavaScript or TypeScript still call `node` from your PATH).
+Electron, and shows the web UI in a window. You do not need Node installed to use it (a check that runs
+a JavaScript or TypeScript script still calls `node` from your PATH).
 
 **Install.** Download the newest `chief-<version>-apple-silicon.dmg` from the
 [releases page](https://github.com/ccwukong/chief/releases) (Apple silicon), with its `.sha256` beside
@@ -238,6 +239,11 @@ CLI. Past a budget (Settings › Chief bot, 100k tokens by default, measured fro
 reading), Chief has the conversation written down as notes, starts a fresh session with them, and says on
 that answer that it compacted. Nothing is lost: the notes stay with the conversation.
 
+**Files can be linked.** **Link a file** under the question box takes a path; the bot may read that file
+for the rest of the conversation (Claude Code gets a read rule for exactly that file) and is told it is
+there. Keys, tokens, shell start-up files and Chief's own data are refused. A Claude Code session can
+also become a workflow: `chief workflow from-session <session.jsonl>`.
+
 **Its conversations are kept, and one can be thrown away.** The clock in its header lists past
 conversations as a dropdown over the thread: pick one to carry on where you left off, and each row has
 a bin that deletes that conversation and everything in it, after asking. New starts a fresh thread and
@@ -260,12 +266,14 @@ one that would be refused is refused with the reason, before anything is written
 | **Workflow** | Steps (nodes) and the arrows between them: a graph without cycles. Stored as YAML or JSON |
 | **Inputs** | Values a workflow is given when it runs, used in prompts as `{{inputs.params.prlink}}` (any depth). A workflow can hold defaults (`inputs`) and declare labelled fields (`input-fields`) so the UI asks for them as a form alongside JSON. Reusable **input data sets** can be prepared ahead of time on the Runs page |
 | **Agent step** | Runs the agent CLI with your prompt. Each step is its own session; it is given the results of the steps before it |
-| **Script step** | Runs a local script in a sandbox. Its input arrives on stdin |
+| **Check step** | Runs one command, or a script of yours, in a sandbox; its exit code is the result (`passed`) and JSON it prints is `value`, so a fact decides — tests pass, a build works |
 | **Gate** | The run waits for you. Either describe in plain words what you want to be asked (`ask`: a form is worked out from your instruction and the earlier results), or use a fixed form: pick from a list, approve, or type feedback |
 | **For each** | Repeats a step for every item of a list (it was called `map`, which still works) |
 | **Loop** | Repeats a few steps until a result is good: a draft you send back until you approve it |
 | **Wait** | Holds the run until something has happened outside Chief, by checking on a timer: a reply, a status, an approval. The run costs nothing in between |
 | **Workflow step** | Runs another workflow as one step, as a run of its own. A long process is a few small workflows |
+| **Trigger** | A command the workflow runs on an interval that lists new work; each new item starts a run |
+| **Window** | The days and hours a step may start; outside them the run waits |
 | **Run** | One execution of a workflow. It can be paused, resumed and cancelled |
 | **Side effect** | A write a step reports (a comment posted, a document created), kept in the run's record |
 | **Run record** | Everything a run sent and received, in order. Kept for every run |
@@ -278,7 +286,9 @@ Three things that are easy to get wrong:
   earlier steps. A gate's result is your answer.
 - **There is no task database to set up.** Chief stores every step's result and passes it on.
 
-Writing workflows is covered in [docs/workflow-guide.md](docs/workflow-guide.md). Examples ship in
+Writing workflows is covered in [docs/workflow-guide.md](docs/workflow-guide.md). Two examples show steps
+that are not about code: `watchlist` (what changed since the previous run, with `{{last-run…}}`) and
+`stack-evaluation` (a decision record kept as files, then a check that it is complete). Examples ship in
 [examples/](examples/). Three are a daily triage and differ only in where they start (Slack, GitHub,
 Jira). Four more are one long process cut into workflows — one feature's requirements reviewed with
 their author until signed off, then planned on a Jira board as an epic, stories and subtasks, revised
@@ -425,20 +435,26 @@ chief runs replay 1                            # everything that was sent and re
 | `chief doctor` | Check agent CLIs, database, sandbox |
 | `chief mcp list [--workflow <name>] [--cached]` | The MCP servers your agent CLI has right now, in this folder or a workflow's |
 | `chief workflow import` / `export` / `validate` / `list` / `approve` / `rm` | Manage workflow definitions; `import` takes a file or an `https` link (a [template](#workflow-templates)) |
+| `chief workflow cost <name>` | What it costs per run and per step: the median and range of its own completed runs |
 | `chief workflow clone <name> [<new-name>]` | Copy a workflow under a new name (default `<name>-copy`), without its runs, schedules or script approvals |
+| `chief workflow from-session <session.jsonl> [--import]` | Chief bot proposes a workflow from a Claude Code session; printed, imported only with `--import` |
+| `chief trigger <workflow>` | Check a workflow's trigger once and start a run for each new item |
 | `chief run <workflow>` | Start a run (`--input k=v`, `--input a.b=v` for a nested value, `--inputs-json`, `--warn-usd`, `--max-usd`) |
 | `chief runs list [--workflow <name>] [--limit n] [--offset n]` / `show <id>` / `tail <id> [--follow]` | Inspect runs and their event log |
 | `chief runs replay <id> [--node <id>] [--full]` | Play back the full record of a run (nothing is executed again) |
 | `chief runs rerun <id>` | Run a run again: a new run of its workflow with the inputs that run ran with |
 | `chief runs rm <id...>` | Delete finished runs and everything recorded for them |
+| `chief runs open <id>` | Open a run's copy of the repository in your editor, to fix what a failed step could not before `chief resume` |
 | `chief runs set-model <run> <step> <model\|default>` | Change a step's model for this run while it is stopped, then `chief resume` |
 | `chief runs set-prompt <run> <step> <text\|file>` | Change a step's prompt for this run while it is stopped, then `chief resume` |
 | `chief models [--adapter a]` | The models the agent CLI offers |
 | `chief pause` / `resume` / `cancel <id>` | Control a run. Resuming a failed run tries its failed steps again |
 | `chief gate list` / `show` / `answer` / `approve` / `reject` | Answer gates |
+| `chief gate check <id>` | Look once for the answer of an approver elsewhere (a GitHub review, or your own command) |
 | `chief schedule add` / `list` / `rm` / `enable` / `disable` | Cron schedules, without the app (the **Schedules** page does the same; they fire while `chief serve` runs) |
 | `chief settings get` / `set` | Settings such as `default-budget`, `claude-code.path`, `notify` |
 | `chief serve [--port n] [--no-open]` | HTTP API, web UI and scheduler on 127.0.0.1 (port 8080 by default); opens the web UI in the browser unless `--no-open` |
+| `chief service install` / `uninstall` / `status` | Start `chief serve` at login and keep it running (launchd on macOS, systemd on Linux), for schedules, triggers and waits with no window open |
 
 Add `--json` to any command for machine-readable output. Exit codes of `chief run`, `chief resume`
 and `chief gate answer`: 0 when the run completed or is waiting, 1 when it failed, 2 when it was
@@ -534,9 +550,9 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **Steps marked `irreversible`** need your confirmation before they run.
 - **Script steps always run in a sandbox.** No network, and file operations only in the step's
   working directory and a scratch directory, unless the step widens this and you approve it.
-  Credentials, Chief's own data, shell start-up files and git hooks are never writable. There is no
-  switch to turn the sandbox off. On platforms without a sandbox backend (Linux, Windows) script
-  steps are disabled.
+  Credentials, Chief's own data, shell start-up files, git hooks and login items are never writable. There is no
+  switch to turn the sandbox off. macOS uses its own sandbox and Linux bubblewrap (`bwrap`), when
+  installed; without one (Windows, or Linux without `bwrap`) script steps are disabled.
 - **Budgets.** A workflow or a run can have a warning level and a hard limit in USD. At the limit
   the run stops and asks whether to continue.
 - **The web server** listens on 127.0.0.1 only, has no login, and rejects requests whose `Host` or
@@ -559,9 +575,11 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **Cost is what the CLI reports.** Claude Code and OpenCode report cost per call. Codex,
   Antigravity and Hermes report tokens only, so budgets do not limit those three. Grok Build's stream
   is read for tokens and cost, but that adapter is unverified: do not rely on a budget to stop it.
-- **Waiting needs Chief running too.** A `wait` step's next check, and a queued run's start, happen
-  inside `chief serve`. The desktop app has **Start Chief at Login** in its menu for processes that
-  take days.
+- **Waiting needs Chief running too.** A `wait` step's next check, a trigger, an approver's answer
+  elsewhere, a step's window and a queued run's start all happen inside `chief serve`. The desktop app
+  has **Start Chief at Login** in its menu; without the app, `chief service install` does the same.
+- **The Linux script sandbox is untested on Linux.** It uses bubblewrap (`bwrap`) when installed; the
+  arguments Chief gives it are tested, but it has not been run on a Linux machine yet.
 - **A check by an agent spends tokens each time.** A `wait` that asks an agent every few minutes for a
   week is thousands of small calls. Use a long gap and a cheap model.
 - **Schedules need Chief running.** The scheduler is inside `chief serve`; the desktop app keeps it

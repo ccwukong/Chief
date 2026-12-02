@@ -34,12 +34,12 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
     text: [
       "Drag one onto the canvas.",
       "Agent — runs a prompt on the agent CLI and returns JSON.",
-      "Script — runs a program you wrote, always sandboxed.",
+      "Check — runs a command or your script, always sandboxed.",
       "Gate — stops and asks you a question, and waits.",
       "For each — runs one step once for each item of a list.",
       "Loop — repeats a few steps until the result is good.",
     ].join("\n"),
-    example: "filter-owned.py, as a script that keeps the issues you own;\na gate between \"collect\" and \"publish\" to approve the list",
+    example: "`python3 filter-owned.py`, as a check that keeps the issues you own;\na gate between \"collect\" and \"publish\" to approve the list",
   },
 
   // ── agent node ───────────────────────────────────────────────────────────
@@ -67,6 +67,10 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
       "It overrides the workflow's choice. The model list and the MCP servers follow the CLI, because they belong to it.",
     ].join("\n"), example: "grok-build" },
   model: { text: "The model this step runs on. The list comes from the agent CLI itself. The first entry lets the CLI use its own default. A cheaper model is a good choice for simple steps.", example: "haiku for a quick summary,\nopus for a careful code review" },
+  "check-command": { text: "A command run in the step's folder, sandboxed. Its exit code is the result: passed is true for 0, output is the end of what it printed, and JSON it prints is value. Fixed text; the step's input arrives on stdin, as JSON.", example: "npm test\npython3 scripts/summarise.py" },
+  "wf-trigger": { text: "A command Chief runs on an interval while it is running, with no agent: it prints a JSON list of items, each with a key. Every key it has not seen before starts one run, with the item as {{inputs.trigger}}. It runs in the script sandbox; network or other access needs your approval.", example: "gh api 'search/issues?q=is:pr+review-requested:@me+is:open' --jq '[.items[] | {key: .number, title, url: .html_url}]'" },
+  "wf-learn": { text: "Each agent step is given what the takeaways of this workflow's last three completed runs say to carry forward: the ideas they established, the things to remember, and instructions written for that step. Takeaways must be on (Settings › General). Nothing is told until a run has completed with one.", example: "learn: true" },
+  window: { text: "The step runs only on these days and between these hours, in this computer's local time. Reached outside them, the run waits and the step starts when the window opens; you can also run it at once or stop the run. Hours over midnight work too.", example: "mon-fri, 09:00-17:00\nsat,sun, 22:00-06:00" },
   tools: { text: "A step uses the agent CLI's own tools and permission rules, as that CLI is configured; Chief does not choose them. The one switch here turns the built-in tools off for this step (files, commands, the web), whatever Agent permissions says: each CLI does the strictest it can, and the line under it says what. MCP servers still follow the list above.", use: "A step summarises Slack messages you do not control: turn its tools off, and give it only the Slack server.", example: "Claude Code: off\nCodex: read only" },
   "setting-agent-permissions": { text: "How Chief runs every workflow step on the agent CLI. Full autonomy passes the CLI's own approve-everything flag: a step can do whatever the CLI can, with nobody asked. The agent's own rules passes no such flag: the CLI's configuration decides, and anything that would ask is refused. The tools themselves are set up in the CLI.", example: "Claude Code: --dangerously-skip-permissions\nOpenCode: --auto" },
   "output-schema": { text: [
@@ -138,7 +142,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   mode: { text: "Run the items one after another (sequential) or several at once (parallel). It can also be taken from a select gate's answer.", example: "{{nodes.choose.output.mode}}" },
   "max-parallel": { text: "In parallel mode, how many elements run at the same time. A low number keeps cost and rate limits under control.", example: "3" },
   "on-error": { text: "What happens when one element fails. fail: stop and fail the run. continue: finish the others and record the failure in the result." },
-  "inner-type": { text: "What runs for each element: an agent with a prompt, or a script." },
+  "inner-type": { text: "What runs for each element: an agent with a prompt, a check (a command) or a workflow." },
 
   // ── new run ──────────────────────────────────────────────────────────────
   "new-run-inputs": { text: [
@@ -162,4 +166,6 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   "setting-warn-usd": { text: "The warning level, in US dollars per run, for workflows that set no budget of their own. Leave empty for none.", example: "2" },
   "setting-max-usd": { text: "The spending limit, in US dollars per run, for workflows that set no budget of their own. At the limit a run stops and asks you. Leave empty for none.", example: "5" },
   "setting-workspace-dir": { text: "Where workflows that have no working directory of their own get their folder: one subfolder per workflow, created the first time it runs. Leave it empty for the default, ~/.chief/workspace.", example: "~/code/flows  →  ~/code/flows/daily-slack" },
+  "setting-editor-command": { text: "The command Open the folder runs, given the folder: on a failed run that works in its own copy of a repository. Change what you need there, then press Resume; the step that runs again is told what you changed. Empty: code, and if that is not installed, what your system opens folders with.", example: "cursor   ·   zed   ·   idea" },
+  "setting-reported-tools": { text: "The built-in tools the agent CLI said it had when a step last started on it, and the permission mode it was in (bypassPermissions is Agent permissions set to full autonomy). MCP servers are listed per folder under MCP servers. To add or take away a tool, change it in the CLI's own settings; Chief uses whatever it has.", example: "Bash  Edit  Read  WebFetch" },
 };

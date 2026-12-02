@@ -15,6 +15,7 @@ import { createApp, diskAssets, type WebAssets } from "./app.ts";
 import { detectProviders } from "../providers.ts";
 import { seedStarterWorkflow } from "../workflow/starter.ts";
 import { startScheduler, startWaker } from "./scheduler.ts";
+import { startTriggers } from "../triggers.ts";
 import { notifyRunEnded } from "../notify.ts";
 import { deleteRuns } from "../ops.ts";
 
@@ -118,6 +119,7 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
   const pinned = process.env.CHIEF_SCHEDULER_NOW ? new Date(process.env.CHIEF_SCHEDULER_NOW) : null;
   startScheduler(store, launch, pinned ? () => pinned : undefined);
   startWaker(store, launch, startQueued);
+  startTriggers(store, launch);
   console.log(`Chief is serving on http://127.0.0.1:${actualPort}${assets ? "" : "  (web UI not built: API only)"}`);
   // Signals skip `exit` handlers; util/proc.ts's exit handler kills the agent CLIs' process groups.
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(signal, () => process.exit(0));

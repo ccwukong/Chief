@@ -1,6 +1,6 @@
 /** Canvas state <-> workflow definition. */
 
-export type NodeDef = Record<string, any> & { id: string; type: "agent" | "script" | "gate" | "for-each" | "loop" | "wait" | "workflow" };
+export type NodeDef = Record<string, any> & { id: string; type: "agent" | "script" | "check" | "gate" | "for-each" | "loop" | "wait" | "workflow" };
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
@@ -42,7 +42,7 @@ export function cleanNode(n: any, inner = false): any {
     if (isEmpty(v)) continue;
     out[k] = v;
   }
-  if (n.type === "script") { const sb = cleanSandbox(n.sandbox); if (sb) out.sandbox = sb; }
+  if (n.type === "script" || n.type === "check") { const sb = cleanSandbox(n.sandbox); if (sb) out.sandbox = sb; }
   if (n.type === "agent" || n.type === "script") { const c = cleanCompensate(n.compensate); if (c) out.compensate = c; }
   if (n.type === "for-each") out.node = cleanNode(n.node ?? { type: "agent", prompt: "" }, true);
   // Loop steps keep their ids (results are read by name); a for-each's inner step need not.
@@ -58,6 +58,7 @@ export function newNode(kind: string, server: string | null, taken: Set<string>)
   while (taken.has(id)) id = `${base}-${i++}`;
   if (kind === "agent") return { id, type: "agent", prompt: "", ...(server ? { mcp: [server] } : {}) };
   if (kind === "script") return { id, type: "script", run: "" };
+  if (kind === "check") return { id, type: "check", command: "" };
   if (kind === "gate") return { id, type: "gate", kind: "ask", prompt: "" };
   if (kind === "loop") {
     // Draft + approve gate, repeated until approved.

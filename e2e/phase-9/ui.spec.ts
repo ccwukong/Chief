@@ -791,17 +791,18 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await page.mouse.move(5, 300);
   await expect(text("wf-inputs")).toHaveCount(0);
   // Agent CLI has no "?", so the tab reaches its dropdown, then the next "?". Between Working directory and it sit the
-  // Repository fields of 17.7, each with its own "?" (18.6: this case predates them).
+  // Repository fields of 17.7 (18.6), the trigger of 20.1 and Learn from earlier runs of 20.8, each with its own "?";
+  // this case predates them. Disabled fields (Every, Branch) are skipped by the tab.
   await tid(page, "wf-base-dir").focus();
   const passed: string[] = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     await page.keyboard.press("Tab");
     const at = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
     if (at === "wf-agent") break;
     passed.push(String(at));
   }
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("wf-agent");
-  expect(passed.every((id) => ["help-wf-repo", "wf-repo-path", "help-wf-repo-branch", "wf-repo-branch"].includes(id)), passed.join(", ")).toBe(true);
+  expect(passed.every((id) => ["help-wf-repo", "wf-repo-path", "help-wf-repo-branch", "wf-repo-branch", "help-wf-trigger", "wf-trigger-command", "wf-trigger-every", "wf-learn", "help-wf-learn"].includes(id)), passed.join(", ")).toBe(true);
   expect(passed[0], "the Repository field's own help comes first").toBe("help-wf-repo");
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("help-wf-inputs");
@@ -839,8 +840,8 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await shows("agent", "Use a different agent CLI for this step");
   await shows("irreversible", "cannot be taken back");
 
-  await drop(page, "palette-script", 300, 300);
-  await shows("run", "scripts/summarise.py");
+  await drop(page, "palette-check", 300, 300);
+  await shows("check-command", "python3 scripts/summarise.py");
   await shows("sandbox-network", "no network access");
   await shows("sandbox-write", "~/reports");
   await shows("sandbox-env", "GITHUB_TOKEN");
@@ -2451,7 +2452,7 @@ test("E9.50-1 the building blocks share one tooltip, on the column's heading, th
     await expect(tid(page, "help-text-blocks")).toContainText("Drag one onto the canvas", { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
 
-  for (const part of ["Agent", "Script", "Gate", "For each", "Loop"]) await expect(tid(page, "help-text-blocks")).toContainText(part);
+  for (const part of ["Agent", "Check", "Gate", "For each", "Loop"]) await expect(tid(page, "help-text-blocks")).toContainText(part);
   await expect(tid(page, "help-text-blocks")).toContainText("Example");
   await expect(tid(page, "help-example-blocks")).toContainText("filter-owned.py");
   await page.keyboard.press("Escape");
@@ -2675,7 +2676,7 @@ test("E9.59-1 on a laptop-sized window the designer gives the canvas the room: i
   expect(await width("canvas")).toBeGreaterThan(wideCanvas);
   for (const id of ["btn-run", "btn-import", "btn-export", "btn-new", "btn-clone"]) await expect(tid(page, "designer-bar").getByTestId(id)).toBeVisible();
   await expect(tid(page, "designer-status")).toContainText("Saved");
-  for (const id of ["palette-agent", "palette-script", "palette-gate", "palette-map"]) await expect(tid(page, id)).toBeVisible();
+  for (const id of ["palette-agent", "palette-check", "palette-gate", "palette-map"]) await expect(tid(page, id)).toBeVisible();
   await expect(tid(page, "palette-servers-count")).not.toHaveText("…");
 
   await flowNode(page, "plan").click();
@@ -3152,7 +3153,7 @@ test("E15.47-1 a tooltip is scanned, not read: short lines, rendered as lines", 
 
   scannable("blocks", await shape("blocks"));
   const blocks = await shape("blocks");
-  for (const part of ["Agent —", "Script —", "Gate —", "For each —", "Loop —"]) expect(blocks.lines.join("\n")).toContain(part);
+  for (const part of ["Agent —", "Check —", "Gate —", "For each —", "Loop —"]) expect(blocks.lines.join("\n")).toContain(part);
 
   await tid(page, "palette-agent").dragTo(tid(page, "canvas"));
   for (const id of ["context", "output-schema"]) {

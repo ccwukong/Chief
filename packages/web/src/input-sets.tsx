@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, get, getPage } from "./api";
 import { AsyncButton, ErrorBox, Help, PanelResizeHandle, readDraft, removeDraft, useRightPanelResize, writeDraft } from "./ui";
 import { InputFormWithJson, parseInputs, unfilledInputs, type InputField } from "./run-inputs";
+import { CostEstimate } from "./cost-estimate";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Select } from "./components/ui/select";
@@ -347,9 +348,12 @@ export function InputSetPanel({ id, existing, workflows, defaultWorkflow, blocke
                 onClick={clearForm}>Clear</Button>
             </>
           ) : (
-            <AsyncButton data-testid="input-set-start" variant="default" busy={state === "saving"} disabled={!parsed || cannotStart || !!blocked}
-              title={blocked?.why ?? (gaps.length ? `Still needed: ${gaps.map((f) => f.label).join(", ")}` : undefined)}
-              onClick={start}>Start run</AsyncButton>
+            <>
+              <CostEstimate workflow={workflow} testid="input-set-estimate" />
+              <AsyncButton data-testid="input-set-start" variant="default" busy={state === "saving"} disabled={!parsed || cannotStart || !!blocked}
+                title={blocked?.why ?? (gaps.length ? `Still needed: ${gaps.map((f) => f.label).join(", ")}` : undefined)}
+                onClick={start}>Start run</AsyncButton>
+            </>
           )}
           <span className="min-w-0 text-xs text-slate-500" data-testid="input-set-hint">
             {creating ? "Not saved yet — nothing is stored until you save it" : blocked ? blocked.why : "Every change is saved as you make it"}

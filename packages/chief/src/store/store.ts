@@ -223,6 +223,8 @@ export class Store {
   calledRuns(callerId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE caller_run_id = ? ORDER BY id", [callerId]); }
   queuedRuns(): RunRow[] { return this.all("SELECT * FROM run__runs WHERE queued = 1 AND status = 'pending' ORDER BY id"); }
   /** Newest first: what `keep-runs` prunes from. */
+  /** 19.6: the latest completed run of a workflow before a given run. */
+  previousCompletedRun(workflowId: number, beforeId: number): RunRow | null { return (this.one("SELECT * FROM run__runs WHERE workflow_id = ? AND status = 'completed' AND id < ? ORDER BY id DESC LIMIT 1", [workflowId, beforeId]) as RunRow | undefined) ?? null; }
   finishedRuns(workflowId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE workflow_id = ? AND status IN ('completed', 'cancelled') ORDER BY id DESC", [workflowId]); }
   getRun(id: number): RunRow | null { return this.one("SELECT * FROM run__runs WHERE id = ?", [id]); }
   listRuns(limit = 50, workflowId?: number, offset = 0): (RunRow & { workflow_name: string })[] {
@@ -307,6 +309,8 @@ export class Store {
       [v.run_id, v.node_run_id ?? null, v.node_id ?? null, v.kind, v.reason ?? "node", j(v.payload), now()]);
     return this.getGate(id)!;
   }
+  /** 20.2: a routed gate keeps its next look and who has approved so far in its payload. */
+  setGatePayload(id: number, payload: any) { this.db.run("UPDATE run__gates SET payload_json = ? WHERE id = ?", [j(payload), id]); }
   getGate(id: number): GateRow | null { return this.one("SELECT * FROM run__gates WHERE id = ?", [id]); }
   gates(filter: { runId?: number; status?: string } = {}): GateRow[] {
     const w: string[] = []; const v: any[] = [];

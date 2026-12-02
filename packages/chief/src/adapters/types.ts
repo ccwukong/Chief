@@ -4,7 +4,7 @@ import type { ChildIdentity, StopReason } from "../util/proc.ts";
 export type AgentEvent =
   /** The exact command line and prompt handed to the CLI, for the run record. */
   | { type: "sent"; argv: string[]; prompt: string }
-  | { type: "init"; session_id: string; model?: string; tools?: number }
+  | { type: "init"; session_id: string; model?: string; tools?: number; /** 20.9: the names, and the mode its permissions are in, where the CLI says. */ tool_names?: string[]; permission_mode?: string }
   | { type: "text"; text: string }
   | { type: "tool_use"; name: string; input?: unknown }
   | { type: "tool_result"; is_error: boolean; content?: string }
@@ -31,7 +31,8 @@ export interface AgentRequest {
    * 18.9: with read-only tools, where reading is allowed (`allow`: folders) and where it is not (`deny`: protected
    * paths inside them). Only Claude Code can limit reads by path; the other adapters ignore it.
    */
-  readScope?: { allow: string[]; deny: string[] };
+  /** `files`: single files outside the folder that may also be read (20.7, files the person linked). */
+  readScope?: { allow: string[]; deny: string[]; files?: string[] };
   /**
    * 18.11, with `builtinTools: "agent"`: `full` passes the CLI's own approve-everything flag (setting `agent-permissions`,
    * the default), `agent` passes none, so the CLI's configuration and its own approvals decide.

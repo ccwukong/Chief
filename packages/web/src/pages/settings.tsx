@@ -38,7 +38,7 @@ export function Settings() {
     const form = {
       adapter: s["default-adapter"] ?? "claude-code",
       warn: s["default-budget"]?.["warn-usd"] ?? "", max: s["default-budget"]?.["max-usd"] ?? "",
-      limit: s["output-size-limit"] ?? 20000, maxRuns: s["max-runs"] ?? 4, notify: s.notify !== false, takeaways: s.takeaways !== false, workspace: s["workspace-dir"] ?? "",
+      limit: s["output-size-limit"] ?? 20000, maxRuns: s["max-runs"] ?? 4, notify: s.notify !== false, takeaways: s.takeaways !== false, workspace: s["workspace-dir"] ?? "", editor: s["editor-command"] ?? "",
       ...(draft ?? {}),
     };
     setF(form);
@@ -71,6 +71,7 @@ export function Settings() {
           await api("PUT", "/api/settings", {
             "default-adapter": next.adapter,
             "default-budget": budget, "output-size-limit": limit, "max-runs": maxRuns, notify: !!next.notify, takeaways: !!next.takeaways, "workspace-dir": String(next.workspace).trim() || null,
+            "editor-command": String(next.editor ?? "").trim() || null,
           });
         } catch (e: any) { setState("invalid"); setError(e.message); return; }
         // The open chief bot panel follows the default agent CLI.
@@ -139,6 +140,7 @@ export function Settings() {
           <Field label="Runs at once" help="setting-max-runs" hint="More than this wait their turn; 0 is no limit"><Input data-testid="setting-max-runs" value={f.maxRuns} onChange={set("maxRuns")} /></Field>
         </div>
         <Field label="Workspace directory" help="setting-workspace-dir" hint={`Base directory for workflows created in the designer. Empty: ${defaultWorkspace || "the default"}`}><Input className="mono" data-testid="setting-workspace-dir"  placeholder={defaultWorkspace} value={f.workspace} onChange={set("workspace")} /></Field>
+        <Field label="Editor command" help="setting-editor-command" hint="Opens a failed run's copy of the repository. Empty: code, else the system's opener"><Input className="mono" data-testid="setting-editor-command" placeholder="code" value={f.editor ?? ""} onChange={set("editor")} /></Field>
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call, kept in the Library)</label>
       </Card>
@@ -153,7 +155,7 @@ export function Settings() {
             <div className="mono mt-2 text-sm text-slate-700 [overflow-wrap:anywhere]">
               <div>home {doctor.home}</div>
               <div>database ok · {doctor.db.migrations} migration(s)</div>
-              <div data-testid="doctor-sandbox">sandbox {doctor.sandbox.available ? `ok (${doctor.sandbox.backend})` : `unavailable: ${doctor.sandbox.reason}`} → script nodes {doctor.sandbox.script_nodes}</div>
+              <div data-testid="doctor-sandbox">sandbox {doctor.sandbox.available ? `ok (${doctor.sandbox.backend})` : `unavailable: ${doctor.sandbox.reason}`} → check steps {doctor.sandbox.script_nodes}</div>
               <div data-testid="doctor-mcp">{doctor.mcp_servers} MCP servers known</div>
               {doctor.adapters.map((a: any) => <div key={a.name} data-testid={`doctor-adapter-${a.name}`}>{a.name}: {a.found ? `${a.version ?? "?"} ${a.ok ? "ok" : a.note ?? ""}` : a.note ?? "not found"}</div>)}
             </div>
@@ -411,6 +413,41 @@ function ClaudeUserSettings() {
   );
 }
 
+/** 20.9: where each CLI's own tools and permission rules are changed; Chief only shows them. */
+const TOOLS_HOME: Record<string, string> = {
+  "claude-code": "in Claude Code itself: /permissions, or the permissions in ~/.claude/settings.json",
+};
+
+/** 20.9: the tools and permission mode the CLI reported when a step last started on it. Read-only. */
+function ReportedTools({ adapter }: { adapter: string }) {
+  const [seen, setSeen] = useState<{ tools: string[]; permission_mode: string | null; run_id: number; at: string } | null | undefined>(undefined);
+  useEffect(() => {
+    setSeen(undefined);
+    get<Record<string, any>>("/api/settings").then((s) => setSeen(s[`tools.${adapter}`] ?? null)).catch(() => setSeen(null));
+  }, [adapter]);
+  if (seen === undefined) return null;
+  return (
+    <div className="mt-3" data-testid={`reported-tools-${adapter}`}>
+      <span className="label">Its tools<Help id="setting-reported-tools" /></span>
+      {seen ? (
+        <>
+          <p className="text-sm text-slate-600" data-testid="reported-tools-when">
+            As it reported when a step of <a className="text-primary underline" href={`#/runs/${seen.run_id}`}>run #{seen.run_id}</a> started{seen.permission_mode ? <>, in permission mode <span className="mono">{seen.permission_mode}</span></> : null}:
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1" data-testid="reported-tools-list">
+            {seen.tools.map((t) => <span key={t} className="mono rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-700 dark:bg-slate-800 dark:text-slate-200">{t}</span>)}
+          </div>
+        </>
+      ) : (
+        <p className="text-sm text-slate-600" data-testid="reported-tools-none">
+          {TOOLS_HOME[adapter] ? "Not seen yet: they are listed after a step runs on this CLI." : "This CLI does not say which tools it has when it starts; its own documentation lists them."}
+        </p>
+      )}
+      <p className="mt-1 text-sm text-slate-600">Chief does not manage them{TOOLS_HOME[adapter] ? <>: change them {TOOLS_HOME[adapter]}</> : null}. Whether steps may use them without asking is Agent permissions, above.</p>
+    </div>
+  );
+}
+
 function Providers({ providers, loading, defaultAdapter, onChange }: { providers: ProviderState[] | null; loading: boolean; defaultAdapter: string; onChange: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -509,6 +546,7 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
             </label>
             {chosen.found && chosen.version && <p className="mt-2 text-sm text-slate-600">Version {chosen.version}{chosen.ok ? "" : ` · ${chosen.note ?? "needs a newer version"}`}</p>}
             {chosen.name === "claude-code" && <ClaudeUserSettings />}
+            {chosen.found && <ReportedTools adapter={chosen.name} />}
             {!chosen.found && <p className="mt-2 text-sm text-slate-600">Until it is found the switch stays off, so no step can ask for it.</p>}
           </div>
         </div>

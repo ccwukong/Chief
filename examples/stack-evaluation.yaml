@@ -1,0 +1,46 @@
+# Compare candidate technologies against your criteria and write the decision down.
+#
+# The research step writes two files in the workflow's folder, `comparison.md` and `decision-record.md`;
+# Chief keeps them as this run's outputs (on the run page, to download). A check then confirms both are
+# there and the record has its decision, which is a fact, not the agent's word, before you are asked.
+name: stack-evaluation
+description: Compare candidate technologies against your criteria and write a decision record, kept as files.
+inputs:
+  question: Which message broker should the notification pipeline use?
+  candidates: Kafka, RabbitMQ, NATS
+  criteria: operations cost, delivery guarantees, ecosystem, what the team already knows
+input-fields:
+  - { path: question, label: The decision to make, type: text }
+  - { path: candidates, label: The candidates, type: text, description: Comma-separated. }
+  - { path: criteria, label: What matters, type: long-text }
+nodes:
+  - id: research
+    type: agent
+    mcp: []
+    prompt: |
+      {{inputs.question}} The candidates are: {{inputs.candidates}}. Judge them on: {{inputs.criteria}}.
+      Use the web and the documentation of each, and give a source for every claim.
+
+      Write two files in this folder:
+      - `comparison.md`: one table, a row per candidate and a column per criterion, with a short reason
+        in every cell, then the sources.
+      - `decision-record.md`: an architecture decision record with the sections `## Context`,
+        `## Options`, `## Decision` and `## Consequences`.
+      Return the recommendation and a three-sentence summary.
+    output-schema:
+      recommendation: string
+      summary: string
+
+  - id: written
+    type: check
+    command: test -s comparison.md && grep -q '^## Decision' decision-record.md
+
+  - id: decide
+    type: gate
+    kind: approve
+    message: The comparison and the decision record are kept as files on this run. Approve the recommendation, or reject to stop.
+    value: "{{nodes.research.output}}"
+
+edges:
+  - research -> written
+  - written -> decide

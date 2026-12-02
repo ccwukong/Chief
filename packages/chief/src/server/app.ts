@@ -7,8 +7,9 @@ import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
-import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull } from "../ops.ts";
+import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
+import { keptFile } from "../files.ts";
 import { generatePatterns } from "../patterns.ts";
 import { generateTakeaway, takeawaysOn, withLesson } from "../takeaway.ts";
 import { defaultWorkspace } from "../paths.ts";
@@ -299,6 +300,8 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const { text, url } = await fetchWorkflowText(b.url);
     return c.json({ yaml: text, url });
   });
+  // 19.7: what a workflow costs, from its own completed runs.
+  app.get("/api/workflows/:name/cost", (c) => c.json(workflowCost(store, c.req.param("name"))));
   app.get("/api/workflows/:name", (c) => {
     const wf = wfOr404(c.req.param("name"));
     return c.json({ name: wf.name, version: wf.version, base_dir: wf.base_dir, definition: wf.definition, input_refs: describeInputs(wf.definition), approvals: pendingApprovals(store, wf), updated_at: wf.updated_at, archived: wf.archived_at != null, archived_at: wf.archived_at, runs: store.countWorkflowRuns(wf.id) });
@@ -526,8 +529,21 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     return c.json(runDetail(store, run.id), 201);
   });
   app.get("/api/runs/:id", (c) => c.json(runDetail(store, id(c.req.param("id"), "run id"))));
+  // 19.5: a file a step made, as kept by chief. Only a path the step's record lists is served.
+  app.get("/api/runs/:id/files/:nodeRun", (c) => {
+    const runId = id(c.req.param("id"), "run id");
+    const nr = store.getNodeRun(id(c.req.param("nodeRun"), "step run id"));
+    const path = c.req.query("path") ?? "";
+    if (!nr || nr.run_id !== runId) throw new EngineError(`no such step in run ${runId}`);
+    const full = keptFile(runId, nr.id, path, nr.state?.files);
+    if (!full) return c.json({ error: `"${path}" is not a file this step made` }, 404);
+    const name = path.split("/").pop() ?? "file";
+    return new Response(new Uint8Array(readFileSync(full)), { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${name.replace(/"/g, "")}"` } });
+  });
   app.post("/api/runs/:id/pause", (c) => c.json({ run: requestPause(store, id(c.req.param("id"), "run id")) }));
   app.post("/api/runs/:id/cancel", (c) => c.json({ run: requestCancel(store, id(c.req.param("id"), "run id")) }));
+  // 20.6: the run's copy of the repository in the person's editor.
+  app.post("/api/runs/:id/open-folder", async (c) => c.json(await openRunFolder(store, id(c.req.param("id"), "run id"))));
   app.post("/api/runs/:id/resume", async (c) => {
     const runId = id(c.req.param("id"), "run id");
     const before = store.getRun(runId);
@@ -632,7 +648,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const b = await body(c);
     const runId = b.run_id == null || b.run_id === "" ? null : Number(b.run_id);
     if (runId !== null && !Number.isInteger(runId)) throw new EngineError("run_id must be a number");
-    return c.json(await assistantAnswer(store, { question: String(b.question ?? ""), model: typeof b.model === "string" && b.model ? b.model : undefined, runId, workflow: b.workflow && typeof b.workflow === "object" ? { definition: b.workflow.definition, base_dir: typeof b.workflow.base_dir === "string" && b.workflow.base_dir ? expandHome(b.workflow.base_dir) : null } : null }));
+    return c.json(await assistantAnswer(store, { question: String(b.question ?? ""), model: typeof b.model === "string" && b.model ? b.model : undefined, runId, workflow: b.workflow && typeof b.workflow === "object" ? { definition: b.workflow.definition, base_dir: typeof b.workflow.base_dir === "string" && b.workflow.base_dir ? expandHome(b.workflow.base_dir) : null } : null, files: b.files }));
   });
   app.get("/api/assistant/threads", (c) => c.json(store.assistantThreads()));
   app.delete("/api/assistant/pending", (c) => c.json({ cancelled: cancelAssistantAnswer() }));

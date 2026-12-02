@@ -7,6 +7,7 @@ import { FormattedMarkdown } from "./text-view";
 interface Action { tool: string; input: unknown; result: string | null; isError: boolean }
 import { designerBridge } from "./designer/bridge";
 import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
 
 interface Change { workflow: string; before: any; after: any; summary: string[] }
@@ -16,7 +17,7 @@ interface Proposal { name: string; definition: any; steps: number }
 interface Schedule { action: "create" | "update" | "delete"; workflow: string; id: number | null; cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; description: string }
 const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder", default: "all the CLI's tools" };
 
-interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null } }
+interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; files?: { path: string; size: number }[] | null } }
 
 const sameCanvas = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -30,6 +31,14 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 20.7: paths of files to link to the next question; the server checks them and the bot reads them itself.
+  const [links, setLinks] = useState<string[]>([]);
+  const [linkDraft, setLinkDraft] = useState<string | null>(null);
+  const addLink = () => {
+    const p = (linkDraft ?? "").trim();
+    if (p && !links.includes(p)) setLinks((l) => [...l, p]);
+    setLinkDraft(null);
+  };
   /** Turns whose change was held back because the canvas was edited meanwhile. */
   const [held, setHeld] = useState<number[]>([]);
   const inDesigner = designing != null;
@@ -70,8 +79,9 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
     clearQuestion();
     try {
       const sent = inDesigner ? designerBridge.get()?.snapshot() ?? null : null;
-      const r = await api("POST", "/api/assistant", { question: q, ...(info?.model ? { model: info.model } : {}), ...(sent ? { workflow: { definition: sent.definition, base_dir: sent.baseDir.trim() || undefined } } : runId != null ? { run_id: runId } : {}) });
+      const r = await api("POST", "/api/assistant", { question: q, ...(links.length ? { files: links } : {}), ...(info?.model ? { model: info.model } : {}), ...(sent ? { workflow: { definition: sent.definition, base_dir: sent.baseDir.trim() || undefined } } : runId != null ? { run_id: runId } : {}) });
       setInfo((i) => ({ adapter: i?.adapter ?? r.adapter, conversation: r.conversation }));
+      setLinks([]);
       if (r.change) {
         // Never overwrite a canvas edited by hand while the agent worked.
         const canvas = designerBridge.get();
@@ -225,7 +235,8 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
             )}
             {turns.map((t, i) => t.role === "user" ? (
               <div key={t.id} data-testid="assistant-turn-user" data-index={i}
-                className="ml-8 whitespace-pre-wrap rounded-lg bg-slate-200 px-3 py-1.5 text-sm text-slate-900 dark:bg-slate-700 dark:text-slate-100">{t.text}</div>
+                className="ml-8 whitespace-pre-wrap rounded-lg bg-slate-200 px-3 py-1.5 text-sm text-slate-900 dark:bg-slate-700 dark:text-slate-100">{t.text}
+                {!!t.meta?.files?.length && <div className="mono mt-1 text-2xs text-slate-600 dark:text-slate-300" data-testid="assistant-turn-files">linked: {t.meta.files.map((f) => f.path).join(", ")}</div>}</div>
             ) : (
               <div key={t.id} data-testid="assistant-turn-assistant" data-index={i} data-error={t.meta?.error ? "true" : undefined}
                 className="mr-8 border-l-2 border-slate-200 px-2 py-1 text-sm">
@@ -371,7 +382,27 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                 <Button variant="ghost" size="sm" className="h-auto px-1 text-2xs text-slate-500" type="button" data-testid="assistant-refine-keep" onClick={clearRefined}>Keep it</Button>
               </div>
             )}
+            {(links.length > 0 || linkDraft !== null) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="assistant-links">
+                {links.map((l) => (
+                  <span key={l} data-testid="assistant-link-chip" className="mono inline-flex max-w-full items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-700 dark:bg-slate-800 dark:text-slate-200" title={l}>
+                    <span className="truncate">{l}</span>
+                    <Button variant="ghost" size="sm" type="button" aria-label={`Unlink ${l}`} data-testid="assistant-link-remove" className="h-auto px-0.5 py-0 text-2xs text-slate-500" onClick={() => setLinks((x) => x.filter((y) => y !== l))}>×</Button>
+                  </span>
+                ))}
+                {linkDraft !== null && (
+                  <Input autoFocus data-testid="assistant-link-path" className="mono h-7 min-w-0 flex-1 text-2xs"
+                    placeholder="/path/to/file — Enter to link" value={linkDraft} onChange={(e) => setLinkDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addLink(); } if (e.key === "Escape") setLinkDraft(null); }} onBlur={addLink} />
+                )}
+              </div>
+            )}
             <div className="mt-1.5 flex items-center gap-2">
+              {!pending && (
+                <Button variant="ghost" size="sm" className="h-7 shrink-0 px-1.5 text-2xs text-slate-600" type="button" data-testid="assistant-link"
+                  title="Link a file by its path: the bot may read it to answer, for the rest of this conversation. Keys, tokens and Chief's own data are refused"
+                  onClick={() => setLinkDraft("")}>Link a file</Button>
+              )}
               {!pending && (
                 <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1.5 px-1.5 text-2xs text-slate-600"
                   type="button" data-testid="assistant-refine" disabled={!question.trim() || refining}

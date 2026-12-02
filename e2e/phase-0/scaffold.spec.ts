@@ -93,7 +93,7 @@ test("E0.5-3 doctor reports the CLI, the database and the sandbox", ({ chief }) 
   expect(r.code, r.stdout + r.stderr).toBe(0);
   expect(r.stdout).toMatch(/claude-code \*\s+yes\s+2\.1\.311/);
   expect(r.stdout).toContain("database");
-  expect(r.stdout).toMatch(/sandbox\s+ok \(sandbox-exec\)\s+→ script nodes enabled/);
+  expect(r.stdout).toMatch(/sandbox\s+ok \(sandbox-exec\)\s+→ check steps enabled/);
   expect(r.stdout).toContain("All good.");
 });
 

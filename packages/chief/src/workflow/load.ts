@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { checkWindow } from "../util/window.ts";
 import { collectRefs, lookup, TemplateError, type TemplateRef } from "./template.ts";
 import { checkShorthand, workflowSchema, type Workflow, type WorkflowNode } from "./schema.ts";
 
@@ -64,6 +65,15 @@ function checkRefs(refs: TemplateRef[], where: string, wf: Workflow, nodeId: str
       if (!lp.ids.includes(second)) errors.push(`${where}: {{${r.raw}}} refers to "${second}", which is not a step of this loop (its steps: ${lp.ids.join(", ")})`);
       else if (root === "round" && !lp.before.includes(second)) errors.push(`${where}: {{${r.raw}}} refers to "${second}", which has not run yet in the round; read the round before with {{previous.${second}…}}`);
       else if (third !== "output" && third !== "reply") errors.push(`${where}: use {{${root}.${second}.output…}} or {{${root}.${second}.reply}}`);
+      continue;
+    }
+    if (root === "last-run") {
+      // 19.6: the previous completed run of this workflow.
+      if (!["nodes", "inputs", "id", "finished_at"].includes(second)) errors.push(`${where}: {{${r.raw}}}: the previous run offers {{last-run.nodes.<step>.output…}}, {{last-run.inputs…}}, {{last-run.id}} and {{last-run.finished_at}}`);
+      else if (second === "nodes") {
+        if (!wf.nodes.some((n) => n.id === third)) errors.push(`${where}: {{${r.raw}}} refers to "${third}", which is not a step of this workflow`);
+        else if (r.path[3] !== "output" && r.path[3] !== "reply") errors.push(`${where}: use {{last-run.nodes.${third}.output…}} or {{last-run.nodes.${third}.reply}}`);
+      }
       continue;
     }
     if (root === "check") {
@@ -306,9 +316,12 @@ export function validateWorkflow(raw: unknown): ValidationResult {
     inner.add(w.check.id);
   }
   for (const { top, node: x } of leafSteps(wf as Workflow)) {
+    // 20.3: a window that cannot be read is refused rather than read as "always".
+    if (x.window) { const problem = checkWindow(x.window); if (problem) errors.push(`node "${x.id ?? top.id}": window: ${problem}`); }
     if (x.type !== "workflow") continue;
     if (x.key !== undefined && !x.detach) errors.push(`node "${top.id}": \`key\` belongs with \`detach: true\`: it keeps a run that is started and left to itself from being started twice`);
     if (x.workflow === wf.name) errors.push(`node "${top.id}": a workflow cannot run itself`);
+    if (x.workflow.includes("{{")) warnings.push(`node "${top.id}": the workflow to run is chosen when the step runs (${x.workflow.trim()}); it must exist then, and cannot be this workflow`);
   }
   for (const e of wf.edges) {
     if (!ids.has(e.from)) errors.push(`edge "${e.from} -> ${e.to}": unknown node "${e.from}"`);
@@ -319,6 +332,16 @@ export function validateWorkflow(raw: unknown): ValidationResult {
     try { topoOrder(wf); } catch (e: any) { errors.push(e.message); }
   }
   if (!errors.length) checkInputFields(wf, errors);
+  // 19.1: the repository is chosen before the first step, so it can read only the run's inputs.
+  if (wf.repo) {
+    for (const field of ["path", "branch", "base"] as const) {
+      const v = (wf.repo as any)[field];
+      if (typeof v !== "string") continue;
+      try {
+        for (const r of collectRefs(v)) if (r.path[0] !== "inputs") errors.push(`repo.${field}: {{${r.raw}}} — the repository is chosen before the first step, so it can read only {{inputs.…}}`);
+      } catch (e) { if (e instanceof TemplateError) errors.push(`repo.${field}: ${e.message}`); else throw e; }
+    }
+  }
   if (!errors.length) {
     for (const n of wf.nodes) {
       checkNodeTemplates(n, wf, n.id, false, errors);
@@ -330,10 +353,18 @@ export function validateWorkflow(raw: unknown): ValidationResult {
         if (g.type !== "gate") continue;
         if (g.kind === "select" && g.from === undefined) errors.push(`node "${g.id}": a select gate needs \`from\``);
         if (g.kind === "ask" && !g.prompt?.trim()) errors.push(`node "${g.id}": an ask gate needs \`prompt\`: describe in plain words what you should be asked`);
+        // 20.2: a routed gate names who decides, where, and how that is checked.
+        if (g.via || g.approver) {
+          if (g.kind !== "approve") errors.push(`node "${g.id}": \`approver\` and \`via\` are for an approve gate`);
+          else if (!g.via || !g.approver) errors.push(`node "${g.id}": a gate answered elsewhere needs both \`approver\` (who) and \`via\` (github-review or command)`);
+          else if (g.via === "github-review" && !g.pr) errors.push(`node "${g.id}": \`via: github-review\` needs \`pr\`, the pull request whose reviews decide`);
+          else if (g.via === "command" && !g.command) errors.push(`node "${g.id}": \`via: command\` needs \`command\`, which prints who decided`);
+        }
         if (g.kind !== "ask" && g.prompt !== undefined) warnings.push(`node "${g.id}": \`prompt\` is only used by an ask gate; a ${g.kind} gate shows \`message\` and does not follow instructions`);
       }
     }
     if (!errors.length) warnings.push(...contractWarnings(wf));
+    if ((wf as any).learn === true && (wf as any).takeaway === false) warnings.push("`learn: true` reads the takeaways of earlier runs, and `takeaway: false` stops them being written: the steps would be told nothing");
     // 18.11: a step's tools and permissions are the agent CLI's. The fields still load, so a file from before is not refused.
     for (const { top, node: x } of leafSteps(wf as Workflow)) {
       if (x.type !== "agent") continue;
@@ -362,5 +393,5 @@ export function leafSteps(wf: Workflow): { top: WorkflowNode; node: any }[] {
 }
 
 export function executableNodes(wf: Workflow): { top: WorkflowNode; node: any }[] {
-  return leafSteps(wf).filter((l) => l.node.type === "agent" || l.node.type === "script");
+  return leafSteps(wf).filter((l) => l.node.type === "agent" || l.node.type === "script" || l.node.type === "check");
 }

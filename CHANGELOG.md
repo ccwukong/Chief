@@ -8,7 +8,71 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-03
+
+This release also carries the changes listed under 0.5.2 in CHANGELOG.md, which was not released on
+its own: steps that cannot work fail, tools belong to the agent CLI, and a release waits for its tests.
+
+### Added
+
+- **Check steps.** `type: check` runs one command (`npm test`) in the step's folder, in a
+  sandbox, and its exit code is the result: `passed`, `exit_code`, `output`. A failing command is a
+  result a loop or a gate can read, not a failed step. A Check block in the designer.
+- **The repository may come from an input**: `repo: { path: "{{inputs.repo}}" }`, so one workflow works
+  on whichever repository a run names.
+- **Files a step makes are kept** as the run's outputs: listed on the step, downloadable on the run
+  page, named to the steps after it, and kept after the run's folder is gone.
+- **`{{last-run…}}`**: a step can read the previous completed run of its workflow, to say what changed.
+- **An approve gate in a repository run shows the run's changes**: the files and the diff.
+- **What a workflow costs, from its own runs**: `chief workflow cost <name>`, and an estimate in the
+  designer and the run panel. Nothing is invented for a step that has never run.
+- **Two examples**: `watchlist` and `stack-evaluation`.
+- **A workflow step may name its workflow with a placeholder**, such as `{{item.workflow}}`, resolved
+  when the step runs.
+- **A workflow can start itself when something new appears.** `trigger: { command, every }`: a command
+  that lists the work waiting (`gh api …`), run on an interval with no agent call, in the script sandbox;
+  each new item starts one run, as `{{inputs.trigger}}`, and never twice. `chief trigger <workflow>`
+  checks once.
+- **An approve gate can wait for a named person elsewhere**, and checks their answer itself:
+  `approver:` and `via: github-review` (their GitHub review of the pull request) or `via: command` (your
+  own command, for email, Slack, Teams or a ticket). Only a listed approver counts. `chief gate check`.
+- **A step can be held to a time window**: `window: { days: mon-fri, hours: "09:00-17:00" }`. Outside it
+  the run waits and the step starts when the window opens; a person may run it now or stop.
+- **Chief keeps running without a window**: `chief service install` starts `chief serve` at login
+  (launchd on macOS, systemd on Linux).
+- **Check steps on Linux**, in a bubblewrap (`bwrap`) sandbox with the macOS defaults. Not yet
+  run on a Linux machine.
+- **A Claude Code session can become a workflow**: `chief workflow from-session <session.jsonl>`. Only
+  what the work was is sent to Chief bot, not tool output or command arguments.
+- **Take over a failed step**: **Open the folder** opens a failed run's copy of the repository in your
+  editor (Settings › General › Editor command), or `chief runs open <id>`; on Resume the step is told
+  what you changed there.
+- **Files can be linked in Chief bot**: **Link a file** under the question; the bot may read that file
+  for the rest of the conversation. Keys, tokens and Chief's own data are refused.
+- **Learning from earlier runs**: `learn: true` gives a workflow's agent steps what the takeaways of its
+  last three completed runs say to carry forward.
+- **Settings shows each agent CLI's tools** as the CLI reported them when a step started, with its
+  permission mode, read-only, and where to change them.
+
+### Changed
+
+- **A script is run by a check.** The designer's Script block is gone: a Check step runs your script
+  (`command: python3 scripts/sort.py`), and the JSON it prints is its result's `value`, with any
+  `side_effects` it reports kept as before. A widened check's approval now covers the content of every
+  file its command names, so changing the script asks again. Workflows with `type: script` steps still
+  load, run and edit; only new ones are no longer offered. The doctor says "check steps" where it said
+  "script nodes".
+
+### Fixed
+
+- **A new Chief bot conversation no longer continues the previous one's session.** When nothing in
+  Chief had changed in between, New chat resumed the last conversation's agent session.
+- **The Linux sandbox's start-up paths**: `~/.config/systemd` and `~/.config/autostart` join the paths a
+  check can never write, so a sandboxed step cannot add a login item there.
+
 ## [0.5.2] — 2026-12-02
+
+Not released on its own: these changes ship in 0.6.0.
 
 ### Added
 

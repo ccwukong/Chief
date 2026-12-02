@@ -237,6 +237,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // 18.9: reading only under the given folders. The bare tool names are neither allowed nor denied: a deny rule
       // outranks every allow rule, so denying `Read` would take the scoped ones away too. `//` starts an absolute path.
       for (const dir of req.readScope.allow) for (const t of READ_TOOLS) allowed.push(`${t}(/${dir}/**)`);
+      for (const file of req.readScope.files ?? []) allowed.push(`Read(/${file})`);
       for (const p of req.readScope.deny) for (const t of READ_TOOLS) disallowed.push(`${t}(/${p})`, `${t}(/${p}/**)`);
       disallowed.push(...ACTING_TOOLS);
     } else {
@@ -278,7 +279,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         try { d = JSON.parse(line); } catch { return; }
         if (d.session_id) sessionId = d.session_id;
         if (d.type === "system" && d.subtype === "init") {
-          req.onEvent?.({ type: "init", session_id: d.session_id, model: d.model, tools: d.tools?.length });
+          req.onEvent?.({ type: "init", session_id: d.session_id, model: d.model, tools: d.tools?.length, ...(Array.isArray(d.tools) ? { tool_names: d.tools.map(String) } : {}), ...(typeof d.permissionMode === "string" ? { permission_mode: d.permissionMode } : {}) });
         } else if (d.type === "assistant") {
           for (const c of d.message?.content ?? []) {
             if (c.type === "text") { lastText = c.text; req.onEvent?.({ type: "text", text: c.text }); }

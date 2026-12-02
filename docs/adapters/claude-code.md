@@ -167,6 +167,13 @@ denying `Read` would take the folder's rule away too. Verified against the real 
 2026-12-02): a read and a search outside the folder were denied and listed in `permission_denials`, a
 read inside it worked.
 
+**Files linked in Chief bot** (20.7) add `Read(//<file>)` to that scope, one rule per file, nothing else.
+
+**What the CLI says it has** (20.9). The init line lists `tools` and the `permissionMode` it started in. From
+a workflow step without `tools: none` (where Chief adds no tool rule) the built-in names, without
+`mcp__…` tools, and the mode (`bypassPermissions` under full autonomy) are kept as the setting
+`tools.claude-code` and shown, read-only, on the CLI's card in Settings.
+
 "Acting tools" is a fixed list in the adapter (`Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`,
 `WebSearch`, `Task`, `Workflow`, …). Unknown names in the deny list are ignored by the CLI, and a
 built-in tool the list misses still cannot act, because nothing can approve it under

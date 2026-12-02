@@ -2,9 +2,13 @@
 // Must be the first import: it filters the `node:sqlite` warning before the store loads.
 import "./node-warnings.ts";
 import { writeFileSync } from "node:fs";
+import { checkTrigger } from "./triggers.ts";
+import { installService, serviceStatus, uninstallService } from "./service.ts";
+import { workflowFromSession } from "./from-session.ts";
+import { checkRouted } from "./routed.ts";
 import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, settleCleanups, startRun } from "./engine/engine.ts";
 import { defaultWorkspace, expandDir } from "./paths.ts";
-import { addSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull } from "./ops.ts";
+import { addSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull, workflowCost, openRunFolder } from "./ops.ts";
 import { askAboutRun } from "./ask.ts";
 import { Store } from "./store/store.ts";
 import { TERMINAL_RUN, type RunRow, type Usage } from "./store/types.ts";
@@ -23,19 +27,24 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
   workflow import <file|https-link> [--approve-sandbox] | export <name> [--format yaml|json] [-o file]
            validate <file|name> | list | approve <name> | rm <name>
            clone <name> [<new-name>]      copy a workflow (not its runs, schedules or approvals)
+           cost <name>                    what it costs per run and per step, from its own completed runs
            archive <name> | unarchive <name>   take it out of every list, keep its runs; rm needs no runs
+           from-session <session.jsonl> [--import]   Chief bot proposes a workflow from a Claude Code session
   run <workflow> [--input k=v | --input a.b=v]... [--inputs-json <json>] [--warn-usd n] [--max-usd n]
+  trigger <workflow>                       check its trigger once and start a run for each new item
+  service install | uninstall | status     keep chief serve running at login (launchd on macOS, systemd on Linux)
   runs list [--workflow <name>] [--limit n] [--offset n] | show <id> | tail <id> [--follow]
   runs rerun <id> [--from <step>]         run a run again: a new run of its workflow with the inputs it ran with,
                                           or from a step on, keeping the earlier results of the steps before it
   runs rm <id...>                         delete finished runs and everything recorded for them
+  runs open <id>                          open the run's copy of the repository in your editor (setting editor-command)
   runs set-model <run> <step> <model|default>  change a step's model for this run while it is stopped, then resume
   runs set-prompt <run> <step> <text|file>     change a step's prompt for this run while it is stopped, then resume
   runs replay <id> [--node <id>] [--full]  play back everything recorded for a run (prompts, replies, tool calls, errors)
   runs ask <id> "<question>" [--model m]  ask an agent about a run: what went wrong, a summary, what to do next (from the run's record)
   models [--adapter a]                    the models the agent CLI offers
   pause <id> | resume <id> | cancel <id>
-  gate list [--all] | show <id> | answer <id> <json> | approve <id> [--value <json>] [--text t] | reject <id> [--text t]
+  gate list [--all] | show <id> | answer <id> <json> | approve <id> [--value <json>] [--text t] | reject <id> [--text t] | check <id>
   schedule add <workflow> "<cron>" [--inputs-json <json>] | list | rm <id> | enable <id> | disable <id>
   settings get [key] | set <key> <json-value>
   serve [--port n] [--no-open]            start the HTTP server, web UI and scheduler (default port 8080) and open the web UI in your browser
@@ -44,7 +53,7 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
 // ── argument parsing ──────────────────────────────────────────────────────
 
 interface Args { _: string[]; flags: Record<string, string | boolean>; multi: Record<string, string[]> }
-const BOOLEAN_FLAGS = new Set(["json", "follow", "all", "approve-sandbox", "help", "no-open", "cached", "full"]);
+const BOOLEAN_FLAGS = new Set(["no-load", "import", "json", "follow", "all", "approve-sandbox", "help", "no-open", "cached", "full"]);
 
 function parseArgs(argv: string[]): Args {
   const out: Args = { _: [], flags: {}, multi: {} };
@@ -155,7 +164,7 @@ async function main(): Promise<number> {
         `Chief home   ${d.home}`,
         `database     ${d.db.path}  (ok, ${d.db.migrations} migration${d.db.migrations === 1 ? "" : "s"}, latest ${d.db.latest})`,
         `schemas      ${Object.entries(d.db.schemas).map(([s, t]) => `${s} (${(t as any[]).length})`).join(", ")}  — one SQLite file, one schema per feature`,
-        `sandbox      ${d.sandbox.available ? `ok (${d.sandbox.backend})` : `unavailable: ${d.sandbox.reason}`}  → script nodes ${d.sandbox.script_nodes}`,
+        `sandbox      ${d.sandbox.available ? `ok (${d.sandbox.backend})` : `unavailable: ${d.sandbox.reason}`}  → check steps ${d.sandbox.script_nodes}`,
         `mcp servers  ${d.mcp_servers} reported by the agent CLIs when last asked (chief mcp list asks again)`,
         "",
         table([["ADAPTER", "FOUND", "VERSION", "MIN", "STATUS"], ...d.adapters.map((a: any) => [a.name + (a.name === d.default_adapter ? " *" : ""), a.found ? "yes" : "no", a.version ?? "-", a.minVersion ?? "-", a.ok ? "ok" : a.note ?? "not ok"])]),
@@ -198,13 +207,25 @@ async function main(): Promise<number> {
           const lines = [`imported ${r.workflow.name} (version ${r.workflow.version})`, ...r.warnings.map((w) => `warning: ${w}`)];
           const pending = r.approvals.filter((a) => !a.approved);
           if (pending.length) {
-            lines.push("", "These script nodes widen the sandbox and need your approval before the workflow can run:");
+            lines.push("", "These steps widen the sandbox and need your approval before the workflow can run:");
             for (const a of pending) lines.push(`  ${a.node_id}: ${a.script}  → ${a.widening}`);
-            lines.push(`Review the scripts, then run: chief workflow approve ${r.workflow.name}`);
+            lines.push(`Review the commands and the scripts they run, then run: chief workflow approve ${r.workflow.name}`);
           }
           return lines.join("\n");
         });
         return 0;
+      }
+      if (sub === "from-session") {
+        // 20.5: a Claude Code session, proposed as a workflow by Chief bot; printed, imported only with --import.
+        const ws = () => expandDir(store.getSetting<string | null>("workspace-dir", null) || defaultWorkspace(), process.cwd());
+        const r = await workflowFromSession(store, need(rest[0], "session file (.jsonl)"), { import: !!args.flags.import, model: typeof args.flags.model === "string" ? args.flags.model : undefined, baseDirFor: (name) => join(ws(), name) });
+        emit(r, () => [
+          r.answer,
+          ...(r.yaml ? ["", "```yaml", r.yaml.trimEnd(), "```"] : []),
+          ...(r.error ? ["", `not proposed: ${r.error}`] : []),
+          ...(r.imported ? ["", `imported ${r.imported.workflow.name} (version ${r.imported.workflow.version})`, ...r.imported.warnings.map((w) => `warning: ${w}`)] : r.proposal ? ["", "Not imported: run again with --import, or save the YAML and run chief workflow import."] : []),
+        ].join("\n"));
+        return r.proposal ? 0 : 1;
       }
       if (sub === "approve") {
         const r = approveWorkflow(store, need(rest[0], "workflow name"));
@@ -255,6 +276,20 @@ async function main(): Promise<number> {
         ].join("\n"));
         return v.ok ? 0 : 1;
       }
+      if (sub === "cost") {
+        // 19.7: from the workflow's own completed runs; nothing is invented for a step that never ran.
+        const c = workflowCost(store, need(rest[0], "workflow name"));
+        const usd = (n: number) => (c.cost_reported ? "$" + n.toFixed(4) : "—");
+        emit(c, () => {
+          if (!c.runs) return `${c.workflow} has no completed run yet, so there is nothing to estimate from.`;
+          const lines = [`${c.workflow}: ${c.runs} completed run${c.runs === 1 ? "" : "s"}${c.cost_reported ? "" : " (its agent CLI reports tokens, not cost)"}`,
+            `per run   median ${usd(c.run!.median_usd)}  range ${usd(c.run!.min_usd)}–${usd(c.run!.max_usd)}  ~${c.run!.median_tokens} tokens`, "", "STEP  RUNS  MEDIAN  RANGE  TOKENS"];
+          for (const [id, s] of Object.entries(c.steps)) lines.push(`${id}  ${s.runs}  ${usd(s.median_usd)}  ${usd(s.min_usd)}–${usd(s.max_usd)}  ~${s.median_tokens}`);
+          if (c.never_ran.length) lines.push("", `never completed (no figure): ${c.never_ran.join(", ")}`);
+          return lines.join("\n");
+        });
+        return 0;
+      }
       if (sub === "clone") {
         const ws = expandDir(store.getSetting<string | null>("workspace-dir", null) || defaultWorkspace(), process.cwd());
         const r = cloneWorkflow(store, need(rest[0], "workflow name"), { name: rest[1], workspace: ws });
@@ -273,6 +308,38 @@ async function main(): Promise<number> {
         return 0;
       }
       break;
+    }
+
+    case "service": {
+      // 20.4: keep `chief serve` running at login, for schedules, triggers, waits and routed gates.
+      const load = !args.flags["no-load"];
+      if (sub === "install") {
+        const r = await installService({ load });
+        emit(r, () => [`installed ${r.file}`, ...r.ran, "chief serve now starts at login and restarts if it stops; do not run the desktop app's server at the same time."].join("\n"));
+        return 0;
+      }
+      if (sub === "uninstall") {
+        const r = await uninstallService({ load });
+        emit(r, () => [r.removed ? `removed ${r.file}` : `${r.file} was not installed`, ...r.ran].join("\n"));
+        return 0;
+      }
+      if (sub === "status" || !sub) {
+        const r = serviceStatus();
+        emit(r, () => r.installed ? `installed: ${r.file}` : `not installed (would be ${r.file})`);
+        return 0;
+      }
+      throw new EngineError(`unknown service command: ${sub} (install, uninstall or status)`);
+    }
+
+    case "trigger": {
+      // 20.1: check a workflow's trigger once, start a run for each new item, and drive them.
+      const r = await checkTrigger(store, need(sub, "workflow name"));
+      for (const id of r.started) await driveRun(store, id);
+      emit(r, () => [
+        `${r.workflow}: ${r.items} item${r.items === 1 ? "" : "s"}, ${r.started.length} new${r.started.length ? ` (runs ${r.started.join(", ")})` : ""}, ${r.already} already started`,
+        ...(r.error ? [`error: ${r.error}`] : []),
+      ].join("\n"));
+      return r.error && !r.started.length ? 1 : 0;
     }
 
     case "run": {
@@ -351,6 +418,12 @@ async function main(): Promise<number> {
         emit({ node_id: r.node_id, changed: r.changed, restarted: r.restarted }, () => r.changed
           ? `run ${runId}: step ${r.node_id} has a new prompt (${text.length} characters)${r.restarted ? "; it starts again from the beginning" : ""}. Continue with: chief resume ${runId}`
           : `run ${runId}: step ${r.node_id} already has this prompt`);
+        return 0;
+      }
+      if (sub === "open") {
+        // 20.6: open the run's copy of the repository in the editor; what is changed there is told to the step on resume.
+        const r = await openRunFolder(store, num(need(rest[0], "run id"), "run id"));
+        emit(r, () => `opened ${r.dir} with ${r.with}; change what you need, then: chief resume ${rest[0]}`);
         return 0;
       }
       if (sub === "rm") {
@@ -435,6 +508,14 @@ async function main(): Promise<number> {
         return 0;
       }
       const id = num(rest[0], "gate id");
+      if (sub === "check") {
+        // 20.2: look once whether a gate answered elsewhere has its approvers' decision.
+        const r = await checkRouted(store, id);
+        const g = store.getGate(id)!;
+        if (r.drive) await driveRun(store, g.run_id);
+        emit({ ...r, gate: id, status: store.getGate(id)!.status }, () => r.answered ? `gate ${id} answered: ${g.answer?.decision ?? store.getGate(id)!.answer?.decision} by ${store.getGate(id)!.answer?.by ?? "?"}` : `gate ${id}: no decision yet${r.approved.length ? ` (approved so far: ${r.approved.join(", ")})` : ""}${r.error ? `\nerror: ${r.error}` : ""}`);
+        return 0;
+      }
       if (sub === "show") {
         const g = store.getGate(id);
         if (!g) throw new EngineError(`gate ${id} not found`);

@@ -69,7 +69,7 @@ export interface RunRow {
   /** Waiting for the server to have room (17.6). */
   queued: number;
   /** The run's own worktree, when the workflow has `repo:` (17.4). */
-  worktree: { repo: string; dir: string; branch: string } | null;
+  worktree: { repo: string; dir: string; branch: string; start?: string; at_failure?: string } | null;
   tokens_in: number; tokens_out: number; cost_usd: number; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
 }
@@ -84,7 +84,7 @@ export interface NodeRunRow {
 
 export interface GateRow {
   id: number; run_id: number; node_run_id: number | null; node_id: string | null;
-  kind: "ask" | "select" | "approve" | "input"; reason: "node" | "needs_input" | "irreversible" | "budget" | "loop_limit" | "wait" | "wait_deadline";
+  kind: "ask" | "select" | "approve" | "input"; reason: "node" | "needs_input" | "irreversible" | "budget" | "loop_limit" | "wait" | "wait_deadline" | "window";
   payload: any; answer: any; status: "waiting" | "answered" | "consumed" | "cancelled";
   created_at: string; answered_at: string | null;
 }

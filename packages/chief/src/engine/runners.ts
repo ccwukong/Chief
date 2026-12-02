@@ -1,5 +1,6 @@
+import type { FolderChanges } from "../worktree.ts";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { getAdapter, resolveServers } from "../adapters/index.ts";
@@ -19,6 +20,10 @@ import { agentContract, answerPrompt, compensationContract, extractJson, proseOf
 import { budgetBlocked, buildScope, event, fail, getRun, openGate, record, refreshTotals, render, renderAny, setStatus, shouldStop, type Ctx } from "./context.ts";
 
 import { agentFolder } from "../paths.ts";
+import { worktreeChanges } from "../worktree.ts";
+import { keepChanged, keptDir, snapshot } from "../files.ts";
+import { requestReview } from "../routed.ts";
+import { describeWindow, inWindow, nextWindowStart, windowNow } from "../util/window.ts";
 
 type Mode = "forward" | "compensate";
 
@@ -35,6 +40,21 @@ export function scriptHash(path: string, sb: any): string | null {
   return createHash("sha256").update(readFileSync(path)).update(JSON.stringify({ network: !!sb?.network, write: sb?.write ?? [], env: sb?.env ?? [] })).digest("hex");
 }
 
+/**
+ * 19.3: a command's approval is for its text, its sandbox and (20.10) the content of every file it names in its folder,
+ * so `python3 fetch.py` asks again when fetch.py changes, as a script step always did.
+ */
+export function commandHash(command: string, sb: any, folder?: string): string {
+  const h = createHash("sha256").update(`check:${command}`).update(JSON.stringify({ network: !!sb?.network, write: sb?.write ?? [], env: sb?.env ?? [] }));
+  if (folder) {
+    for (const word of new Set(command.split(/\s+/).map((w) => w.replace(/^['"]|['"]$/g, "")).filter(Boolean))) {
+      const path = expandPath(word, folder);
+      try { if (statSync(path).isFile()) h.update(`\0${word}\0`).update(readFileSync(path)); } catch { /* not a file here */ }
+    }
+  }
+  return h.digest("hex");
+}
+
 /** Scripts that widen the sandbox, with the hash an approval must match. */
 export function widenedScripts(wf: Workflow, baseDir: string) {
   const out: { key: string; nodeId: string; path: string; sandbox: any; hash: string | null }[] = [];
@@ -43,8 +63,18 @@ export function widenedScripts(wf: Workflow, baseDir: string) {
     const path = expandPath(run, baseDir);
     out.push({ key, nodeId, path, sandbox: sb, hash: scriptHash(path, sb) });
   };
+  // 20.1: a trigger that widens the sandbox is approved like a check. 20.10: the files a command names are read from the
+  // folder it runs in: the repository for a workflow with a fixed \`repo.path\` (its runs work in a copy of it), else the folder.
+  const t: any = (wf as any).trigger;
+  const repoPath = typeof (wf as any).repo?.path === "string" && !(wf as any).repo.path.includes("{{") ? expandPath((wf as any).repo.path, baseDir) : null;
+  const stepFolder = (n: any) => (n.cwd ? expandPath(n.cwd, repoPath ?? baseDir) : repoPath ?? baseDir);
+  for (const { node: g } of leafSteps(wf)) {
+    if (g.type === "gate" && g.via === "command" && g.command && isWidened(g.sandbox)) out.push({ key: `${g.id}#approver`, nodeId: g.id, path: `approver command: ${g.command}`, sandbox: g.sandbox, hash: commandHash(g.command, g.sandbox, repoPath ?? baseDir) });
+  }
+  if (t && isWidened(t.sandbox)) out.push({ key: "trigger", nodeId: "trigger", path: `trigger: ${t.command}`, sandbox: t.sandbox, hash: commandHash(t.command, t.sandbox, baseDir) });
   for (const { top, node: n } of leafSteps(wf)) {
     if (n.type === "script") add(n.id, top.id, n.run, n.sandbox);
+    if (n.type === "check" && isWidened(n.sandbox)) out.push({ key: n.id, nodeId: top.id, path: `check: ${n.command}`, sandbox: n.sandbox, hash: commandHash(n.command, n.sandbox, stepFolder(n)) });
     if (n.compensate?.run) add(`${n.id}#compensate`, top.id, n.compensate.run, n.compensate.sandbox ?? n.sandbox);
   }
   return out;
@@ -108,6 +138,41 @@ function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
 }
 
 /** Earlier results appended to an agent prompt unasked (`context`); steps share results, not sessions. */
+/**
+ * 20.8: with `learn: true`, what the takeaways of the workflow's last three completed runs say to carry forward: the
+ * general ideas (each with when it applies), the things to remember, and the standing instructions for this step.
+ */
+function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[] } {
+  if (ctx.def.learn !== true) return { text: "", runs: [] };
+  const run = getRun(ctx);
+  const picked = ctx.store.listTakeaways({ workflow: ctx.def.name, limit: 20, offset: 0 })
+    .filter((t) => t.status === "ready" && t.body && t.run_id !== run.id && ctx.store.getRun(t.run_id)?.status === "completed")
+    .slice(0, 3);
+  const lines: string[] = [];
+  for (const t of picked) {
+    for (const l of t.body!.learn ?? []) lines.push(`- ${l.idea}${l.next ? ` (${l.next})` : ""}`);
+    for (const r of t.body!.remember ?? []) lines.push(`- ${r}`);
+    for (const l of t.body!.lessons ?? []) if (!l.step || l.step === node.id) lines.push(`- For this step: ${l.text}`);
+  }
+  const unique = [...new Set(lines)];
+  if (!unique.length) return { text: "", runs: picked.map((t) => t.run_id) };
+  return {
+    text: ["", "", "## What earlier runs of this workflow taught", "", `From the takeaways of run${picked.length === 1 ? "" : "s"} ${picked.map((t) => `#${t.run_id}`).join(", ")}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
+    runs: picked.map((t) => t.run_id),
+  };
+}
+
+/** 20.6: a person's changes in the folder after this step failed, told to the attempt that follows. */
+function personChangesNote(nr: NodeRunRow): string {
+  const c = nr.state?.person_changes as FolderChanges | undefined;
+  if (!c) return "";
+  return [
+    "", "", "## A person changed the folder after this step last failed", "",
+    "After the step failed, a person opened the folder you work in and changed it. Their changes are deliberate: build on them, do not undo them.", "",
+    c.stat, "", "```diff", c.diff + (c.truncated ? "\n… (cut short)" : ""), "```",
+  ].join("\n");
+}
+
 function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed = false): string {
   // `resumed`: a loop step continuing its own session gets only what is new: this round so far, and the other steps' last round.
   const mode: string = resumed ? "resumed" : node.context ?? "previous";
@@ -147,6 +212,8 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed
       block(behind.has(id) ? `Result of step "${id}" (what the gate "${behind.get(id)}" was about; the gate's answer follows)` : `Result of step "${id}"`, scope.nodes[id].output);
       const reply = substantial(scope.nodes[id].reply);
       if (reply) parts.push(`### What step "${id}" wrote besides its result\n${clip(ctx, nr, `text of step "${id}"`, reply)}`);
+      const files = scope.nodes[id].files;
+      if (files?.length) parts.push(`### Files step "${id}" made (kept by Chief; read them there)\n${files.map((f: any) => `- ${f.path}: ${join(keptDir(ctx.runId, scope.nodes[id].node_run_id), f.path)}`).join("\n")}`);
     }
     if (scope.loop) {
       const named = (root: string) => new Set(refs.filter((r) => r.path[0] === root).map((r) => r.path[1]));
@@ -197,12 +264,17 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     // In a loop, resume this same step's session from the round before unless `session: fresh`.
     const before = scope.loop && scope.loop.round > 1 && node.session !== "fresh" && nr.parent_node_run_id != null
       ? ctx.store.latestNodeRun(ctx.runId, node.id, nr.parent_node_run_id, scope.loop.round - 2) : null;
+    // 20.8: told once, in a fresh session; a loop round continuing its session already has it.
+    let learned = { text: "", runs: [] as number[] };
     if (before?.status === "completed" && before.session_id) {
       resume = before.session_id;
-      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${earlierResults(ctx, node, nr, scope, true)}${agentContract(node["output-schema"], servers.length > 0)}`;
-    } else
-    prompt = rendered + (mode === "compensate" ? compensationContract() : earlierResults(ctx, node, nr, scope) + agentContract(node["output-schema"], servers.length > 0));
-    ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), prompt_chars: prompt.length, authored_chars: rendered.length, est_tokens: estimateTokens(prompt), mcp: unrestricted ? "all" : servers.map((s) => s.name), model: node.model ?? null } });
+      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, true)}${agentContract(node["output-schema"], servers.length > 0)}`;
+    } else if (mode === "compensate") prompt = rendered + compensationContract();
+    else {
+      learned = learnedFrom(ctx, node);
+      prompt = rendered + learned.text + personChangesNote(nr) + earlierResults(ctx, node, nr, scope) + agentContract(node["output-schema"], servers.length > 0);
+    }
+    ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), ...(learned.runs.length ? { learned_from: learned.runs } : {}), prompt_chars: prompt.length, authored_chars: rendered.length, est_tokens: estimateTokens(prompt), mcp: unrestricted ? "all" : servers.map((s) => s.name), model: node.model ?? null } });
   }
 
   const cwd = state().cwd ?? agentFolder(node, ctx.baseDir);
@@ -221,7 +293,12 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       shouldStop: () => shouldStop(ctx),
       onSpawn: (child) => ctx.store.updateNodeRun(nr.id, { state: { ...state(), child } }),
       onEvent: (e) => {
-        if (e.type === "init") ctx.store.updateNodeRun(nr.id, { session_id: e.session_id });
+        if (e.type === "init") {
+          ctx.store.updateNodeRun(nr.id, { session_id: e.session_id });
+          // 20.9: what the CLI says it has, kept for Settings. Only from a step Chief added no tool rule to (not
+          // `tools: none`); MCP tools are left out, as each step picks its servers and they are listed elsewhere.
+          if (e.tool_names && node.tools !== "none") ctx.store.setSetting(`tools.${adapterName}`, { tools: e.tool_names.filter((t) => !t.startsWith("mcp__")), permission_mode: e.permission_mode ?? null, autonomy, run_id: ctx.runId, at: new Date().toISOString() });
+        }
         if (e.type === "sent") {
           if (!resume) { const cur = ctx.store.getNodeRun(nr.id)!; ctx.store.updateNodeRun(nr.id, { input: { ...(cur.input ?? {}), prompt_chars: e.prompt.length, est_tokens: estimateTokens(e.prompt) } }); }
           record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: adapterName, cwd, resume: resume ?? null });
@@ -315,7 +392,7 @@ const INTERPRETERS: Record<string, string[]> = { ".py": ["python3"], ".sh": ["/b
 
 export async function runScript(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, approvalKey: string = node.id): Promise<void> {
   const status = sandboxStatus();
-  if (!status.available) return fail(ctx, nr, `script nodes are disabled: ${status.reason}`);
+  if (!status.available) return fail(ctx, nr, `script steps are disabled: ${status.reason}`);
 
   const scriptPath = expandPath(node.run, ctx.baseDir);
   if (!existsSync(scriptPath)) return fail(ctx, nr, `script not found: ${scriptPath}`);
@@ -367,6 +444,52 @@ export async function runScript(ctx: Ctx, node: any, nr: NodeRunRow, scope: any,
   try { output = JSON.parse(r.stdout); } catch { return fail(ctx, nr, `script stdout is not valid JSON: ${r.stdout.trim().slice(0, 200) || "(empty)"}`); }
   if (output && typeof output === "object" && !Array.isArray(output)) recordSideEffects(ctx, nr, output.side_effects);
   setStatus(ctx, nr, "completed", { output });
+}
+
+// ── check (19.3) ──────────────────────────────────────────────────────────
+
+/** A command in the script sandbox; its exit code is the result. A failing command is a result, not a failed step. */
+export async function runCheck(ctx: Ctx, node: any, nr: NodeRunRow, scope: any): Promise<void> {
+  const status = sandboxStatus();
+  if (!status.available) return fail(ctx, nr, `check steps are disabled: ${status.reason}`);
+  const cwd = node.cwd ? expandPath(node.cwd, ctx.baseDir) : ctx.baseDir;
+  if (!existsSync(cwd)) return fail(ctx, nr, `working directory not found: ${cwd}`);
+  const { errors, resolved } = resolveSandbox(node.sandbox, cwd);
+  if (errors.length) return fail(ctx, nr, `sandbox: ${errors.join("; ")}`);
+  if (isWidened(node.sandbox)) {
+    const approved = ctx.store.getApproval(getRun(ctx).workflow_id, node.id);
+    if (approved !== commandHash(node.command, node.sandbox, cwd)) {
+      return fail(ctx, nr, `node "${node.id}" widens the sandbox and ${approved ? "its command, a file it runs or its sandbox settings changed since they were approved" : "has not been approved"}; run \`chief workflow approve ${ctx.def.name}\``);
+    }
+  }
+  if (budgetBlocked(ctx)) return;
+  const input = node.input !== undefined ? renderAny(ctx, nr, node.input, scope) : { inputs: scope.inputs, ...(scope.item !== undefined ? { item: scope.item } : {}) };
+  const gateState = irreversibleGate(ctx, node, nr, { command: node.command, input });
+  if (gateState !== "proceed") return;
+
+  const scratch = scratchDir(ctx.runId, nr.id);
+  const { argv, env } = sandboxed(["/bin/sh", "-c", node.command], resolved, scratch);
+  const timeoutMs = parseDuration(node.timeout, 10 * 60_000);
+  ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), command: node.command, input, sandbox: { network: resolved.network, write: resolved.write, env: resolved.env }, scratch } });
+  setStatus(ctx, nr, "running");
+  record(ctx, nr, "in", "command", node.command, { cwd: resolved.cwd, scratch, sandbox: { network: resolved.network, write: resolved.write, env: resolved.env }, timeout_ms: timeoutMs });
+  record(ctx, nr, "in", "stdin", JSON.stringify(input, null, 2));
+  const r = await runProcess({ argv, cwd: resolved.cwd, env, stdin: JSON.stringify(input), timeoutMs, shouldStop: () => shouldStop(ctx), onSpawn: (child) => ctx.store.updateNodeRun(nr.id, { state: { ...(nr.state ?? {}), child } }), maxOutputBytes: 5 * 1024 * 1024 });
+  if (r.stdout) record(ctx, nr, "out", "stdout", r.stdout);
+  if (r.stderr) record(ctx, nr, "out", "stderr", r.stderr);
+  record(ctx, nr, "out", "exit", String(r.code ?? ""), { code: r.code, signal: r.signal, timed_out: r.timedOut, stopped: r.stopped, output_truncated: r.truncated, spawn_error: r.spawnError ?? null });
+  if (r.stopped === "pause") return setStatus(ctx, nr, "interrupted");
+  if (r.stopped === "cancel") return setStatus(ctx, nr, "cancelled");
+  if (r.spawnError) return fail(ctx, nr, `could not start the check: ${r.spawnError}`);
+  if (r.timedOut) return fail(ctx, nr, `the check did not finish within ${node.timeout ?? "10m"}`);
+  const both = `${r.stdout}${r.stdout && r.stderr ? "\n" : ""}${r.stderr}`.trim();
+  const hint = r.code !== 0 ? violationHint(r.stderr, resolved) : null;
+  // 20.10: a command that prints JSON (an object or a list) gives it as \`value\`, for the steps after it to read by field;
+  // its \`side_effects\` are recorded, as a script step's were.
+  let value: unknown;
+  try { const parsed = JSON.parse(r.stdout); if (parsed && typeof parsed === "object") value = parsed; } catch { /* text, not JSON */ }
+  if (value && !Array.isArray(value)) recordSideEffects(ctx, nr, (value as any).side_effects);
+  setStatus(ctx, nr, "completed", { output: { passed: r.code === 0, exit_code: r.code, output: both.length > 4000 ? `…${both.slice(-4000)}` : both, ...(value !== undefined ? { value } : {}), ...(hint ? { hint } : {}) } });
 }
 
 // ── gate ──────────────────────────────────────────────────────────────────
@@ -521,6 +644,19 @@ export async function runGate(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
       payload = { message: node.message ?? "Choose the items to work on.", items, modes: node.modes ?? ["all", "by-priority", "one-by-one"] };
     } else if (node.kind === "approve") {
       payload = { message: node.message ?? "Approve to continue.", value: node.value === undefined ? null : renderAny(ctx, nr, node.value, scope) };
+      // 19.4: in a run that works in a repository, what the decision rests on is also what the run changed there.
+      const wt = getRun(ctx).worktree;
+      const changes = wt ? await worktreeChanges(wt) : null;
+      if (changes) payload = { ...payload, changes };
+      // 20.2: answered by named approvers elsewhere, checked on a timer by `chief serve` (or `chief gate check`).
+      if (node.via && node.approver) {
+        const approvers = Array.isArray(node.approver) ? node.approver.map(String) : [String(node.approver)];
+        const routed: any = { via: node.via, approvers, every: node.every ?? "5m", next_at: new Date().toISOString(), approved: [],
+          ...(node.pr !== undefined ? { pr: String(render(ctx, nr, node.pr, scope)).trim() } : {}),
+          ...(node.command ? { command: node.command, sandbox: node.sandbox } : {}) };
+        routed.requested = await requestReview(routed);
+        payload = { ...payload, routed };
+      }
       // In a loop, "revise" ends the round, not the run.
       if (scope.loop) payload = { ...payload, revise: true, round: scope.loop.round, "max-rounds": scope.loop["max-rounds"] };
     } else {
@@ -823,8 +959,12 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
   let childId: number | undefined = nr.state?.run_id;
 
   if (childId == null) {
-    const target = ctx.store.getWorkflow(node.workflow);
-    if (!target) return fail(ctx, nr, `workflow "${node.workflow}" not found`);
+    // 19.2: the workflow may be given by a placeholder, resolved now.
+    const name = String(render(ctx, nr, node.workflow, scope)).trim();
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return fail(ctx, nr, `"${node.workflow}" gave "${name}", which is not a workflow name`);
+    if (name === ctx.def.name) return fail(ctx, nr, `"${node.workflow}" gave "${name}": a workflow cannot run itself`);
+    const target = ctx.store.getWorkflow(name);
+    if (!target) return fail(ctx, nr, `workflow "${name}" not found`);
     const inputs = node.inputs === undefined ? {} : renderAny(ctx, nr, node.inputs, scope);
     const key = node.key === undefined ? null : String(render(ctx, nr, node.key, scope)).trim();
     if (key) {
@@ -832,13 +972,13 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
       if (seen) return setStatus(ctx, nr, "completed", { output: { run_id: seen.id, workflow: target.name, started: false, status: seen.status } });
     }
     let child;
-    try { child = startRun(ctx.store, node.workflow, inputs as Record<string, unknown>, null, null, null, null, { callerRunId: ctx.runId, callerNodeRunId: nr.id, detached: !!node.detach, key, queued: !!node.detach }); }
+    try { child = startRun(ctx.store, name, inputs as Record<string, unknown>, null, null, null, null, { callerRunId: ctx.runId, callerNodeRunId: nr.id, detached: !!node.detach, key, queued: !!node.detach }); }
     catch (e: any) { return fail(ctx, nr, String(e?.message ?? e)); }
     childId = child.id;
-    ctx.store.updateNodeRun(nr.id, { state: { ...(nr.state ?? {}), run_id: childId }, input: { ...(nr.input ?? {}), workflow: node.workflow, inputs, ...(key ? { key } : {}) } });
-    event(ctx, "run_called", { node_id: nr.node_id, run_id: childId, workflow: node.workflow, detached: !!node.detach }, nr.id);
+    ctx.store.updateNodeRun(nr.id, { state: { ...(nr.state ?? {}), run_id: childId }, input: { ...(nr.input ?? {}), workflow: name, inputs, ...(key ? { key } : {}) } });
+    event(ctx, "run_called", { node_id: nr.node_id, run_id: childId, workflow: name, detached: !!node.detach }, nr.id);
     // Detached: `chief serve` starts it when it has room.
-    if (node.detach) return setStatus(ctx, reload(), "completed", { output: { run_id: childId, workflow: node.workflow, started: true, status: "pending" } });
+    if (node.detach) return setStatus(ctx, reload(), "completed", { output: { run_id: childId, workflow: name, started: true, status: "pending" } });
     setStatus(ctx, reload(), "running");
   }
 
@@ -860,9 +1000,9 @@ export async function runCall(ctx: Ctx, node: CallNode, nr0: NodeRunRow, scope: 
   refreshTotals(ctx);
   reload();
   if (child.status === "completed") return setStatus(ctx, nr, "completed", { output: runResult(ctx, childId) });
-  if (child.status === "failed") return fail(ctx, nr, `run #${childId} of "${node.workflow}" failed: ${child.error ?? "failed"}`.slice(0, 1000));
+  if (child.status === "failed") return fail(ctx, nr, `run #${childId} of "${nr.input?.workflow ?? node.workflow}" failed: ${child.error ?? "failed"}`.slice(0, 1000));
   if (child.status === "cancelled" || child.status === "reverted") {
-    setStatus(ctx, nr, "cancelled", { error: `run #${childId} of "${node.workflow}" was cancelled` });
+    setStatus(ctx, nr, "cancelled", { error: `run #${childId} of "${nr.input?.workflow ?? node.workflow}" was cancelled` });
     ctx.store.updateRun(ctx.runId, { requested_action: "cancel" });
     return;
   }
@@ -880,7 +1020,10 @@ export const execNode: ExecFn = async (ctx, node, scope, parentId = null, itemIn
   let nr = ctx.store.latestNodeRun(ctx.runId, node.id, parentId, itemIndex);
   if (nr?.status === "failed" && ctx.retryFailed) {
     if (node.type === "for-each" || node.type === "loop" || node.type === "wait" || node.type === "workflow") { setStatus(ctx, nr, "running", { error: null }); nr = ctx.store.getNodeRun(nr.id)!; }
-    else nr = ctx.store.createNodeRun({ run_id: ctx.runId, node_id: node.id, node_type: node.type, attempt: nr.attempt + 1, parent_node_run_id: parentId, item_index: itemIndex, input: nr.input?.item !== undefined ? { item: nr.input.item } : undefined });
+    else {
+      nr = ctx.store.createNodeRun({ run_id: ctx.runId, node_id: node.id, node_type: node.type, attempt: nr.attempt + 1, parent_node_run_id: parentId, item_index: itemIndex, input: nr.input?.item !== undefined ? { item: nr.input.item } : undefined });
+      if (ctx.personChanges) { ctx.store.updateNodeRun(nr.id, { state: { person_changes: ctx.personChanges } }); nr = ctx.store.getNodeRun(nr.id)!; }
+    }
   }
   if (!nr) nr = ctx.store.createNodeRun({ run_id: ctx.runId, node_id: node.id, node_type: node.type, parent_node_run_id: parentId, item_index: itemIndex, input: scope.item !== undefined ? { item: scope.item } : undefined });
   if (TERMINAL_NODE.includes(nr.status) || shouldStop(ctx)) return nr;
@@ -895,13 +1038,50 @@ export const execNode: ExecFn = async (ctx, node, scope, parentId = null, itemIn
       ctx.store.updateNodeRun(nr.id, { state: { ...(nr.state ?? {}), when_passed: true } });
       nr = ctx.store.getNodeRun(nr.id)!;
     }
+    // 20.3: a step held to a window waits for it, parked on a gate the clock answers; a person may run it now or stop.
+    if (node.window && !nr.state?.window_passed) {
+      const g = ctx.store.latestGateFor(nr.id);
+      let now = false;
+      if (g?.reason === "window" && g.status === "waiting") return nr;
+      if (g?.reason === "window" && g.status === "answered") {
+        ctx.store.consumeGate(g.id);
+        if (g.answer?.option === "stop") {
+          setStatus(ctx, nr, "cancelled", { error: "stopped while it waited for its window" });
+          ctx.store.updateRun(ctx.runId, { requested_action: "cancel" });
+          return ctx.store.getNodeRun(nr.id)!;
+        }
+        now = g.answer?.option === "run-now";
+      }
+      if (!now && !inWindow(node.window, windowNow())) {
+        const next = nextWindowStart(node.window, windowNow());
+        openGate(ctx, { nodeRun: nr, kind: "input", reason: "window", payload: { message: `"${node.label ?? node.id}" runs only ${describeWindow(node.window)}. It starts at ${next.toLocaleString()}, unless you run it now.`, next_at: next.toISOString(), options: ["check-now", "run-now", "stop"] } });
+        setStatus(ctx, nr, "waiting_gate");
+        return ctx.store.getNodeRun(nr.id)!;
+      }
+      ctx.store.updateNodeRun(nr.id, { state: { ...(nr.state ?? {}), window_passed: true } });
+      nr = ctx.store.getNodeRun(nr.id)!;
+    }
+    // 19.5: what a step that works in a folder makes there is kept as the run's output.
+    const folder = node.type === "agent" ? agentFolder(node, ctx.baseDir) : node.type === "script" || node.type === "check" ? (node.cwd ? expandPath(node.cwd, ctx.baseDir) : ctx.baseDir) : null;
+    const before = folder && !nr.state?.files ? snapshot(folder) : null;
     if (node.type === "agent") await runAgent(ctx, node, nr, scope);
     else if (node.type === "script") await runScript(ctx, node, nr, scope);
+    else if (node.type === "check") await runCheck(ctx, node, nr, scope);
     else if (node.type === "gate") await runGate(ctx, node, nr, scope);
     else if (node.type === "for-each") await runMap(ctx, node, nr, scope, execNode);
     else if (node.type === "loop") await runLoop(ctx, node, nr, scope, execNode);
     else if (node.type === "wait") await runWait(ctx, node, nr, scope, execNode);
     else if (node.type === "workflow") await runCall(ctx, node, nr, scope);
+    if (folder && before) {
+      const done = ctx.store.getNodeRun(nr.id)!;
+      if (done.status === "completed") {
+        const { files, skipped } = keepChanged(folder, before, ctx.runId, nr.id);
+        if (files.length || skipped.length) {
+          ctx.store.updateNodeRun(nr.id, { state: { ...(done.state ?? {}), files, ...(skipped.length ? { files_skipped: skipped } : {}) } });
+          event(ctx, "files_kept", { node_id: nr.node_id, files: files.map((f) => f.path), skipped }, nr.id);
+        }
+      }
+    }
   } catch (e: any) {
     const cur = ctx.store.getNodeRun(nr.id)!;
     if (!TERMINAL_NODE.includes(cur.status)) fail(ctx, cur, e?.message ?? String(e));
