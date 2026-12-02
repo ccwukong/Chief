@@ -30,8 +30,11 @@ nodes:
   await openInputSetPanel(page);
   await tid(page, "input-set-workflow").selectOption("review");
   await expect(tid(page, "new-run-inputs-field-prlink")).toBeVisible();
-  await expect(tid(page, "new-run-inputs-repo-input")).toHaveValue("my-org/app");
+  // A new set starts empty (15.125); the workflow's own value is named when it is typed (18.6).
+  await expect(tid(page, "new-run-inputs-repo-input")).toHaveValue("");
+  await tid(page, "new-run-inputs-repo-input").fill("my-org/app");
   await expect(tid(page, "new-run-inputs-from-workflow-repo")).toBeVisible();
+  await tid(page, "input-set-save").click();
   await expect(tid(page, "input-set-start")).toBeDisabled();
   await expect(tid(page, "input-set-start")).toHaveAttribute("title", /prlink/);
   await tid(page, "new-run-inputs-prlink-input").fill("https://x/pull/7");

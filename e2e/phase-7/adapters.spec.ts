@@ -80,6 +80,8 @@ nodes:
   expect(call.argv.at(-1)).toBe("-");
   expect(values(call.argv, "-m")).toEqual(["gpt-5-codex"]);
   expect(values(call.argv, "-c").sort()).toEqual(["mcp_servers.context7.enabled=false", "mcp_servers.github.enabled=true", "mcp_servers.old_thing.enabled=false"]);
+  // A step runs with full autonomy by default (18.11): Codex's approve-everything flag, not a sandbox Chief picks.
+  expect(call.argv).toContain("--dangerously-bypass-approvals-and-sandbox");
   expect(call.argv).not.toContain("--sandbox");
   expect(call.prompt).toContain("Output contract");
   expect(call.argv.join(" ")).not.toContain("Summarise");
@@ -100,7 +102,9 @@ edges: [ask -> slow]
   await chief.until(() => chief.calls().length === 3 && show(chief).node_runs[1]?.session_id);
   expect(chief.calls()[1].argv.slice(0, 3)).toEqual(["exec", "resume", first.session]);
   expect(chief.calls()[1].prompt).toContain("The user approved.");
-  expect(chief.calls()[2].argv).toEqual(expect.arrayContaining(["--sandbox", "workspace-write"]));
+  // `tools:` does nothing since 18.11: the step has full autonomy like any other.
+  expect(chief.calls()[2].argv).toContain("--dangerously-bypass-approvals-and-sandbox");
+  expect(chief.calls()[2].argv).not.toContain("--sandbox");
 
   chief.run(["pause", "1"], { env: BOTH });
   await bg.done;
@@ -140,7 +144,7 @@ nodes:
   expect(call.argv).toEqual(expect.arrayContaining(["--output-format", "streaming-json", "--no-auto-update"]));
   expect(values(call.argv, "--model")).toEqual(["grok-build-fast"]);
   expect(values(call.argv, "--cwd")).toEqual([chief.dir]);
-  expect(call.argv).not.toContain("--always-approve");
+  expect(call.argv, "full autonomy by default (18.11)").toContain("--always-approve");
   expect(call.prompt).toContain("You may use only these MCP servers: linear.");
   // The prompt is kept out of the run log.
   const inv = chief.run(["runs", "tail", "1", "--json"]).stdout.trim().split("\n").map((l) => JSON.parse(l)).find((e: any) => e.type === "agent_invocation");
@@ -201,7 +205,9 @@ nodes:
   expect(n).toMatchObject({ status: "completed", output: { summary: "from agy" }, session_id: call.session, usage: { input_tokens: 900, output_tokens: 85, cache_read_tokens: 40, cost_usd: 0, model: "gemini-3.8-flash-low", invocations: 1 } });
   expect(call.argv.slice(0, 5)).toEqual(["--print=", "--input-format", "stream-json", "--output-format", "stream-json"]);
   expect(values(call.argv, "--model")).toEqual(["gemini-3.8-flash-low"]);
-  expect(values(call.argv, "--mode")).toEqual(["plan"]);
+  // 18.11: agy's own mode decides, and full autonomy (the default) approves every tool.
+  expect(call.argv).not.toContain("--mode");
+  expect(call.argv).toContain("--dangerously-skip-permissions");
   expect(call.argv).not.toContain("--conversation");
   expect(call.prompt).toContain("Output contract");
   expect(call.prompt).toContain("You may use only these MCP servers: linear.");
@@ -225,7 +231,8 @@ edges: [ask -> slow]
   await chief.until(() => chief.calls().length === 3 && show(chief).node_runs[1]?.session_id);
   expect(values(chief.calls()[1].argv, "--conversation")).toEqual([first.session]);
   expect(chief.calls()[1].prompt).toContain("The user approved.");
-  expect(values(chief.calls()[2].argv, "--mode")).toEqual(["auto"]);
+  expect(chief.calls()[2].argv).not.toContain("--mode");
+  expect(chief.calls()[2].argv).toContain("--dangerously-skip-permissions");
   chief.run(["pause", "1"], { env: BOTH });
   await bg.done;
   expect(show(chief).node_runs[1]).toMatchObject({ status: "interrupted", session_id: chief.calls()[2].session });
@@ -270,8 +277,9 @@ nodes:
   expect(n.usage.cost_usd).toBeCloseTo(0.003, 6);
   expect(call.argv.slice(0, 3)).toEqual(["run", "--format", "json"]);
   expect(values(call.argv, "-m")).toEqual(["opencode/big-pickle"]);
-  expect(values(call.argv, "--agent")).toEqual(["plan"]);
-  expect(call.argv).not.toContain("--auto");
+  // 18.11: OpenCode's own agent and permissions; full autonomy (the default) adds --auto.
+  expect(call.argv).not.toContain("--agent");
+  expect(call.argv).toContain("--auto");
   expect(call.argv).not.toContain("-s");
   // Every server the node did not ask for is switched off for this run only.
   expect(JSON.parse(call.config_content)).toEqual({ mcp: { broken: { enabled: false }, context7: { enabled: false }, old: { enabled: false } } });

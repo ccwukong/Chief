@@ -322,11 +322,11 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
             onChange={(v) => { setModel(v); void save({ "assistant-model": v }); }} />
           <p className="mt-1 text-sm text-slate-500" data-testid="bot-model-hint">{modelHint}</p>
         </div>
-        <Field label="What it may reach" hint="Read-only can look; it cannot write, edit or run a shell.">
+        <Field label="What it may reach" hint="Read-only can look, in the folder it works in only; it cannot write, edit or run a shell. Claude Code holds it to that folder; the other CLIs are told to, and cannot be held to it.">
           <Select data-testid="setting-bot-tools" value={tools} disabled={!loaded}
             onChange={(e) => { setTools(e.target.value); void save({ "assistant-tools": e.target.value }); }}>
             <option value="none">No tools</option>
-            <option value="read-only">Read-only — read and search</option>
+            <option value="read-only">Read-only — read and search its folder</option>
             <option value="default">All of the CLI's own</option>
           </Select>
         </Field>
@@ -354,6 +354,63 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
 }
 
 /** Agent CLI cards (15.14). A switched-off CLI is offered by no agent picker. */
+/** 18.11: a step's tools and permissions are the agent CLI's; this only says whether Chief gives every approval up front. */
+function AgentPermissions() {
+  const [mode, setMode] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    get<Record<string, unknown>>("/api/settings").then((s) => setMode(s["agent-permissions"] === "agent" ? "agent" : "full")).catch((e) => setError(e.message));
+  }, []);
+  const change = async (value: string) => {
+    setMode(value);
+    setError(null);
+    try { await api("PUT", "/api/settings", { "agent-permissions": value }); } catch (e: any) { setError(e.message); }
+  };
+  return (
+    <div className="mb-3 rounded border border-slate-200 bg-slate-50 p-3" data-testid="agent-permissions">
+      <label className="block min-w-0">
+        <span className="label">Agent permissions<Help id="setting-agent-permissions" /></span>
+        <Select data-testid="setting-agent-permissions" value={mode ?? "full"} disabled={mode === null} onChange={(e) => void change(e.target.value)}>
+          <option value="full">Full autonomy — every approval given (default)</option>
+          <option value="agent">The agent's own rules — anything that would ask is refused</option>
+        </Select>
+      </label>
+      <span className="mt-1 block text-sm text-slate-600" data-testid="agent-permissions-hint">
+        {mode === "agent"
+          ? "Steps run with each CLI's own permission rules. Allow in the CLI what your steps need; a step that is refused fails and names the tool."
+          : "Steps can do whatever the agent CLI can — edit files, run commands, use the web — with nobody asked. Its tools are set up in the CLI itself, not here."}
+      </span>
+      <ErrorBox error={error} testid="agent-permissions-error" />
+    </div>
+  );
+}
+
+/** 18.4: whether steps and Chief bot load the user's own Claude Code settings file (hooks, permissions, env). */
+function ClaudeUserSettings() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    get<Record<string, unknown>>("/api/settings").then((s) => setOn(s["claude-code.user-settings"] !== false)).catch((e) => setError(e.message));
+  }, []);
+  const change = async (value: boolean) => {
+    setOn(value);
+    setError(null);
+    try { await api("PUT", "/api/settings", { "claude-code.user-settings": value }); } catch (e: any) { setError(e.message); }
+  };
+  return (
+    <div className="mt-3" data-testid="claude-user-settings">
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox data-testid="setting-claude-code-user-settings" disabled={on === null} checked={!!on} onCheckedChange={(v) => void change(!!v)} />
+        Use my Claude Code user settings in steps<Help id="setting-claude-code-user-settings" />
+      </label>
+      <span className="mt-1 block text-sm text-slate-600">
+        On: the hooks, permission rules and environment in your own <span className="mono">~/.claude/settings.json</span> apply inside every step and in Chief bot. Off: only the project's and the folder's settings, so a step runs the same on any machine.
+      </span>
+      <ErrorBox error={error} testid="claude-user-settings-error" />
+    </div>
+  );
+}
+
 function Providers({ providers, loading, defaultAdapter, onChange }: { providers: ProviderState[] | null; loading: boolean; defaultAdapter: string; onChange: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -414,6 +471,7 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
       </div>
       <p className="mb-3 text-sm text-slate-600">Chief looks for each of these on your machine and fills in its path. Switch on the ones you want to use; a switched-off CLI is not offered in the designer or as a default.</p>
       <ErrorBox error={error} testid="providers-error" />
+      <AgentPermissions />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="provider-cards">
         {(providers ?? []).map((p) => (
           <div key={p.name} data-testid={`provider-${p.name}`} data-found={p.found} data-enabled={p.enabled}
@@ -450,6 +508,7 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
               </span>
             </label>
             {chosen.found && chosen.version && <p className="mt-2 text-sm text-slate-600">Version {chosen.version}{chosen.ok ? "" : ` · ${chosen.note ?? "needs a newer version"}`}</p>}
+            {chosen.name === "claude-code" && <ClaudeUserSettings />}
             {!chosen.found && <p className="mt-2 text-sm text-slate-600">Until it is found the switch stays off, so no step can ask for it.</p>}
           </div>
         </div>

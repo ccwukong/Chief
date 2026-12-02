@@ -76,9 +76,35 @@ function checkRefs(refs: TemplateRef[], where: string, wf: Workflow, nodeId: str
       if (!wf.nodes.some((n) => n.id === second)) errors.push(`${where}: {{${r.raw}}} refers to unknown node "${second}"`);
       else if (!anc.has(second)) errors.push(`${where}: {{${r.raw}}} refers to "${second}", which does not run before "${nodeId}"`);
       else if (third !== "output" && third !== "reply") errors.push(`${where}: use {{nodes.${second}.output…}} (the step's result) or {{nodes.${second}.reply}} (what it wrote besides the result)`);
+      else if (third === "output") checkContainerField(r, wf.nodes.find((n) => n.id === second), where, errors);
       continue;
     }
     errors.push(`${where}: unknown template root "${root}" in {{${r.raw}}}${root === "input" ? `; write {{inputs${r.raw.slice(5)}}}` : ""}`);
+  }
+}
+
+/**
+ * 18.7. A loop, a wait and a workflow step return a result of a fixed shape, so a field they never return is known
+ * before the run, not when the step that reads it fails after the ones before it were paid for. `skipped` is what any
+ * step with `when` returns when it does not run.
+ */
+const CONTAINER_FIELDS: Record<string, string[]> = {
+  loop: ["rounds", "passed", "accepted", "last", "skipped"],
+  wait: ["passed", "checks", "result", "skipped"],
+  workflow: ["run_id", "workflow", "status", "result", "nodes", "started", "skipped"],
+};
+
+function checkContainerField(r: TemplateRef, node: WorkflowNode | undefined, where: string, errors: string[]) {
+  const fields = node ? CONTAINER_FIELDS[node.type] : undefined;
+  const field = r.path[3];
+  if (!node || !fields || field === undefined) return;
+  if (!fields.includes(field)) {
+    errors.push(`${where}: {{${r.raw}}} reads "${field}", which a ${node.type} step does not return (it returns ${fields.filter((f) => f !== "skipped").join(", ")})`);
+    return;
+  }
+  if (node.type === "loop" && field === "last" && r.path[4] !== undefined) {
+    const steps = (node as any).nodes.map((s: any) => s.id) as string[];
+    if (!steps.includes(r.path[4])) errors.push(`${where}: {{${r.raw}}} reads the last round of "${r.path[4]}", which is not a step of loop "${node.id}" (its steps: ${steps.join(", ")})`);
   }
 }
 
@@ -150,6 +176,26 @@ function contractWarnings(wf: Workflow): string[] {
     if (s && typeof s === "object" && !Array.isArray(s)) schemas.set(n.id, s);
   }
   const out = new Set<string>();
+  // A loop's `last.<step>` is that step's result as it was in the last round (18.7).
+  const loopSteps = new Map<string, Map<string, any>>();
+  for (const n of wf.nodes) {
+    if (n.type !== "loop") continue;
+    loopSteps.set(n.id, new Map((n as any).nodes.filter((s: any) => s.type === "agent" && s["output-schema"] && typeof s["output-schema"] === "object" && !Array.isArray(s["output-schema"])).map((s: any) => [s.id, s["output-schema"]])));
+  }
+  for (const n of wf.nodes) {
+    let refs: TemplateRef[];
+    try { refs = collectRefs(n); } catch { continue; }
+    for (const r of refs) {
+      const [root, id, third, fourth, step, field] = r.path;
+      if (root === "nodes" && third === "output" && fourth === "last" && field !== undefined && loopSteps.get(id)?.has(step)) {
+        const schema = loopSteps.get(id)!.get(step);
+        if (!(field in schema) && field !== "side_effects") {
+          out.add(`node "${n.id}": {{${r.raw}}} reads "${field}" from the last round of "${step}", whose output schema does not name it (it names: ${Object.keys(schema).join(", ")})${field === "output" ? `; {{nodes.${id}.output.last.${step}}} already is that step's result, so leave out ".output"` : ""}`);
+        }
+        continue;
+      }
+    }
+  }
   for (const n of wf.nodes) {
     let refs: TemplateRef[];
     try { refs = collectRefs(n); } catch { continue; }
@@ -288,6 +334,13 @@ export function validateWorkflow(raw: unknown): ValidationResult {
       }
     }
     if (!errors.length) warnings.push(...contractWarnings(wf));
+    // 18.11: a step's tools and permissions are the agent CLI's. The fields still load, so a file from before is not refused.
+    for (const { top, node: x } of leafSteps(wf as Workflow)) {
+      if (x.type !== "agent") continue;
+      // `tools: none` is the step's off switch (18.12); any other value is from before 18.11.
+      const old = ["tools", "allowed-tools", "disallowed-tools", "permission-mode"].filter((k) => x[k] !== undefined && !(k === "tools" && x[k] === "none"));
+      if (old.length) warnings.push(`node "${x.id ?? top.id}": ${old.map((k) => `\`${k}\``).join(", ")} ${old.length > 1 ? "do" : "does"} nothing since 18.11: a step uses the tools and permissions its agent CLI is configured with (Settings › Agent CLIs › Agent permissions); remove ${old.length > 1 ? "them" : "it"}, or write \`tools: none\` to turn the step's built-in tools off`);
+    }
     if (wf.budget?.["warn-usd"] && wf.budget["max-usd"] && wf.budget["warn-usd"] > wf.budget["max-usd"]) {
       warnings.push("budget: warn-usd is above max-usd");
     }

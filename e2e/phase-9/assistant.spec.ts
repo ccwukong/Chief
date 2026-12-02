@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fake, test as base, type Server, roomyLayout } from "../helpers";
+import { expect, fake, ROOT_DIR, test as base, type Server, roomyLayout } from "../helpers";
 
 /** Task 9.64: the floating assistant. One conversation about chief, with the run on show as its context. */
 
@@ -273,7 +273,10 @@ test("E9.65-1 asked with the canvas, the assistant returns a checked workflow as
     const rows = Object.fromEntries((await s.api("GET", "/api/doctor")).body.db.schemas.assistant.map((t: any) => [t.table, t.rows]));
     expect(rows.messages, "the answers, the prompts and the change records, once each").toBe(7 + 7 + 10);
     expect((await s.api("POST", "/api/assistant", { question: "hi", workflow: { definition: "nope" } })).status).toBe(400);
-    expect((await s.api("GET", "/api/meta")).body.api).toBe(16);
+    // The level the server declares, not a number frozen at the release that added this case (18.6).
+    const declared = Number(readFileSync(join(ROOT_DIR, "packages/chief/src/server/app.ts"), "utf8").match(/export const API_LEVEL = (\d+);/)![1]);
+    expect(declared).toBeGreaterThanOrEqual(16);
+    expect((await s.api("GET", "/api/meta")).body.api).toBe(declared);
   } finally { await s.stop(); }
 });
 
@@ -678,7 +681,8 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
   const script = join(dir, "agent-cli.sh");
   writeFileSync(script, [
     "#!/bin/sh",
-    `printf '%s\n' "$@" > ${argvFile}`,
+    // Only the bot's own turn, which carries its tool rules: a version check or a model list must not overwrite it (18.6).
+    `case "$*" in *--allowedTools*) printf '%s\n' "$@" > ${argvFile};; esac`,
     `printf '%s\n' '{"type":"system","subtype":"init","session_id":"s1"}'`,
     `printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'`,
     `printf '%s\n' '{"type":"result","subtype":"success","result":"ok","session_id":"s1","total_cost_usd":0,"usage":{"input_tokens":1,"output_tokens":1}}'`,
@@ -695,7 +699,10 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     expect(argv[at("--model") + 1], "--model is the one chosen in Settings").toBe("sonnet");
     // The `mcp__…` entries are the servers this case also allowed; nothing that writes or runs a command may appear.
     const allowed = argv.slice(at("--allowedTools") + 1, at("--disallowedTools"));
-    expect(allowed.filter((t) => !t.startsWith("mcp__")), "the read tools, in order").toEqual(["Read", "Grep", "Glob"]);
+    // The read tools, in order, held to the folder the bot works in (18.9).
+    const reads = allowed.filter((t) => !t.startsWith("mcp__"));
+    expect(reads.map((t) => t.split("(")[0]), "the read tools, in order").toEqual(expect.arrayContaining(["Read", "Grep", "Glob"]));
+    expect(reads.every((t) => /^(Read|Grep|Glob)\(\/\/.+\/\*\*\)$/.test(t)), reads.join(" ")).toBe(true);
     expect(allowed.filter((t) => /^(Write|Edit|NotebookEdit|Bash)$/.test(t)), "nothing that acts").toEqual([]);
     // With "all" no server is excluded, so nothing is disallowed (scoped sessions are E15.74-1's).
     const disallowed = argv.slice(at("--disallowedTools") + 1).filter((t) => t.startsWith("mcp__"));

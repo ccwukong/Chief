@@ -67,7 +67,8 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
       "It overrides the workflow's choice. The model list and the MCP servers follow the CLI, because they belong to it.",
     ].join("\n"), example: "grok-build" },
   model: { text: "The model this step runs on. The list comes from the agent CLI itself. The first entry lets the CLI use its own default. A cheaper model is a good choice for simple steps.", example: "haiku for a quick summary,\nopus for a careful code review" },
-  tools: { text: "Which of the agent's built-in tools (not MCP) this step may use. \"none\": only the MCP servers ticked above. \"read-only\": may also read files in the working directory. \"default\": everything the CLI offers, including running commands and editing files.", example: "none for a Slack summary;\nread-only to let it read a repository" },
+  tools: { text: "A step uses the agent CLI's own tools and permission rules, as that CLI is configured; Chief does not choose them. The one switch here turns the built-in tools off for this step (files, commands, the web), whatever Agent permissions says: each CLI does the strictest it can, and the line under it says what. MCP servers still follow the list above.", use: "A step summarises Slack messages you do not control: turn its tools off, and give it only the Slack server.", example: "Claude Code: off\nCodex: read only" },
+  "setting-agent-permissions": { text: "How Chief runs every workflow step on the agent CLI. Full autonomy passes the CLI's own approve-everything flag: a step can do whatever the CLI can, with nobody asked. The agent's own rules passes no such flag: the CLI's configuration decides, and anything that would ask is refused. The tools themselves are set up in the CLI.", example: "Claude Code: --dangerously-skip-permissions\nOpenCode: --auto" },
   "output-schema": { text: [
       "Optional. The fields later steps may rely on, as JSON shorthand.",
       "The agent is told the shape and the result is checked against it. A mismatch is sent back for a correction.",
@@ -141,8 +142,8 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
 
   // ── new run ──────────────────────────────────────────────────────────────
   "new-run-inputs": { text: [
-      "The input values this run is given: one field per input the workflow asks for, each already holding the workflow's own value. Change the ones this run differs in, and leave the rest.",
-      "A field marked “workflow default” still holds the value the workflow was saved with.",
+      "The input values this run is given: one field per input the workflow asks for. A new data set starts empty, and a run can start from it once every field has a value in this set: the workflow's own default does not count as one.",
+      "A field holding the same value as the workflow's own default is marked “workflow default”.",
       "The JSON tab shows the same object as text, if you would rather paste or change it there.",
     ].join("\n"), example: "Pull request link: https://github.com/my-org/app/pull/42\n\nAs JSON: { \"prlink\": \"https://github.com/my-org/app/pull/42\" }" },
 
@@ -151,6 +152,7 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
 
   // ── settings ─────────────────────────────────────────────────────────────
   "setting-path-claude-code": { text: "Where the Claude Code program is installed. Leave it empty when `claude` can be started by name from a terminal.", example: "/opt/homebrew/bin/claude" },
+  "setting-claude-code-user-settings": { text: "Whether Claude Code loads your own settings file (~/.claude/settings.json) when Chief runs it: your hooks, permission rules and environment. Switched off, a step loads only the project's and the folder's settings, so it behaves the same for anyone who runs the workflow. Keep it on if your provider, proxy or environment is set there.", use: "A hook of yours rewrites commands or refuses tools inside Chief's steps: switch this off.", example: "Off passes --setting-sources project,local" },
   "setting-path-codex": { text: "Where the Codex program is installed. Leave it empty when `codex` can be started by name from a terminal.", example: "/opt/homebrew/bin/codex" },
   "setting-path-grok-build": { text: "Where the Grok Build program is installed: its command is `grok`. Leave it empty when `grok` can be started by name from a terminal.", example: "~/.grok/bin/grok" },
   "setting-path-antigravity": { text: "Where the Antigravity program is installed: its command is `agy`. Leave it empty when `agy` can be started by name from a terminal.", example: "/opt/homebrew/bin/agy" },

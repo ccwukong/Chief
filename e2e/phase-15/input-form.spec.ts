@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, roomyLayout, test, openInputSetPanel } from "../helpers";
+import { saveAndStartInputSet, expect, fake, roomyLayout, test, openInputSetPanel } from "../helpers";
 
 const tid = (page: Page, id: string) => page.getByTestId(id);
 
@@ -159,19 +159,18 @@ test("E15.120-1 a collection's inputs are a form and a JSON view of one value", 
 
     await expect(tid(page, "new-run-inputs-field-prlink")).toBeVisible();
     await expect(tid(page, "new-run-inputs-field-hours")).toBeVisible();
-    await expect(tid(page, "new-run-inputs-hours-input")).toHaveValue("24");
     await expect(tid(page, "new-run-inputs-field-filters")).toBeVisible();
-    await expect(tid(page, "new-run-inputs-count")).toContainText("3 fields, already filled from the workflow");
-    await expect(tid(page, "new-run-inputs-from-workflow-hours")).toBeVisible();
-    await expect(tid(page, "new-run-inputs-from-workflow-prlink"), "an empty field has no default to be").toHaveCount(0);
+    // A new data set starts empty (15.125): the workflow's own values are not filled in for it (18.6).
+    await expect(tid(page, "new-run-inputs-hours-input")).toHaveValue("");
+    await expect(tid(page, "new-run-inputs-from-workflow-hours"), "an empty field holds no default").toHaveCount(0);
     await expect(tid(page, "new-run-inputs-field-prlink")).toContainText("Pull request link");
     await expect(tid(page, "new-run-inputs-field-prlink")).toContainText("{{inputs.prlink}}");
     await expect(tid(page, "new-run-inputs-field-prlink")).toContainText("The pull request to review");
-
-    await expect(tid(page, "input-set-start")).toBeDisabled();
-    await expect(tid(page, "input-set-start")).toHaveAttribute("title", /Pull request link/);
+    await expect(tid(page, "input-set-start"), "a new form is saved before a run starts from it").toHaveCount(0);
     expect(chief.calls()).toHaveLength(0);
 
+    await tid(page, "new-run-inputs-hours-input").fill("24");
+    await expect(tid(page, "new-run-inputs-from-workflow-hours"), "the workflow's own value is named as such").toBeVisible();
     await tid(page, "new-run-inputs-hours-input").fill("48");
     await expect(tid(page, "new-run-inputs-from-workflow-hours"), "a changed value is no longer the workflow's").toHaveCount(0);
 
@@ -179,7 +178,7 @@ test("E15.120-1 a collection's inputs are a form and a JSON view of one value", 
     const json = tid(page, "new-run-inputs");
     await expect(json).toBeVisible();
     await expect(tid(page, "new-run-inputs-pane-form")).toBeHidden();
-    expect(JSON.parse(await json.inputValue())).toMatchObject({ hours: 48, filters: { label: "docs" } });
+    expect(JSON.parse(await json.inputValue())).toMatchObject({ hours: 48 });
     await json.fill(JSON.stringify({ prlink: "https://x/pull/1", hours: 12, filters: { label: "docs" } }, null, 2));
     await tid(page, "new-run-inputs-view-form").click();
     await expect(tid(page, "new-run-inputs-prlink-input")).toHaveValue("https://x/pull/1");
@@ -198,7 +197,7 @@ test("E15.120-1 a collection's inputs are a form and a JSON view of one value", 
     await tid(page, "new-run-inputs-view-form").click();
     await expect(tid(page, "new-run-inputs-paused")).toContainText("not a valid object");
     await expect(tid(page, "new-run-inputs-prlink-input")).toBeDisabled();
-    await expect(tid(page, "input-set-start")).toBeDisabled();
+    await expect(tid(page, "input-set-save"), "nothing invalid is saved").toBeDisabled();
 
     // A draft survives a reload.
     await tid(page, "new-run-inputs-view-json").click();
@@ -209,10 +208,10 @@ test("E15.120-1 a collection's inputs are a form and a JSON view of one value", 
     await expect(tid(page, "new-run-inputs-prlink-input")).toHaveValue("https://x/pull/3");
 
     await tid(page, "input-set-name").fill("One pull request");
-    await tid(page, "input-set-start").click();
+    await saveAndStartInputSet(page);
     await expect(tid(page, "run-status")).toHaveText("completed", { timeout: 30_000 });
     expect(chief.calls()[0].prompt).toContain("Review https://x/pull/3 over 6h");
-    await expect(tid(page, "run-collection")).toContainText("prepared as “One pull request”");
+    await expect(tid(page, "run-input-set"), "the test id follows the rename to input data sets (15.125)").toContainText("prepared as “One pull request”");
     await expect(tid(page, "run-input-prlink")).toContainText("https://x/pull/3");
     await expect(tid(page, "run-input-hours")).toContainText("6");
   } finally {
@@ -237,24 +236,22 @@ nodes:
     await page.goto(`${srv.url}/#/runs`);
     await openInputSetPanel(page);
     await tid(page, "input-set-workflow").selectOption("all-defaulted");
-
     for (const path of ["prlink", "hours", "note"]) {
       await expect(tid(page, `new-run-inputs-field-${path}`), `${path} is a field`).toBeVisible();
+      // A new data set starts empty (15.125): a default is not an answer (18.6).
+      await expect(tid(page, `new-run-inputs-${path}-input`), `${path} starts empty`).toHaveValue("");
     }
-    await expect(tid(page, "new-run-inputs-prlink-input")).toHaveValue("https://x/pull/1");
-    await expect(tid(page, "new-run-inputs-hours-input")).toHaveValue("24");
-    await expect(tid(page, "new-run-inputs-note-input")).toHaveValue(/a longer note/);
     const rows = await tid(page, "new-run-inputs-note-input").evaluate((el) => (el as HTMLTextAreaElement).tagName + ":" + (el as HTMLTextAreaElement).rows);
     expect(rows.startsWith("TEXTAREA:")).toBe(true);
     expect(Number(rows.split(":")[1])).toBeGreaterThan(2);
-
-    await expect(tid(page, "new-run-inputs-count")).toContainText("3 fields, already filled from the workflow");
     await expect(tid(page, "new-run-inputs-defaults-toggle")).toHaveCount(0);
     await expect(tid(page, "new-run-inputs-defaults-summary")).toHaveCount(0);
 
+    await tid(page, "new-run-inputs-prlink-input").fill("https://x/pull/1");
+    await tid(page, "new-run-inputs-hours-input").fill("24");
+    await tid(page, "new-run-inputs-note-input").fill("a longer note that runs past the short line");
     for (const path of ["prlink", "hours", "note"]) await expect(tid(page, `new-run-inputs-from-workflow-${path}`)).toBeVisible();
-    await expect(tid(page, "input-set-start")).toBeEnabled();
-    await tid(page, "input-set-start").click();
+    await saveAndStartInputSet(page);
     await expect(tid(page, "run-status")).toHaveText("completed", { timeout: 30_000 });
     expect(chief.calls()[0].prompt).toContain("x https://x/pull/1");
   } finally { await srv.stop(); }
@@ -327,7 +324,13 @@ test("E15.120-3 the switch between the form and the JSON is obvious, and one val
     await tid(page, "new-run-inputs-view-form").click();
     await expect(tid(page, "new-run-inputs-pane-json")).toBeHidden();
     await expect(tid(page, "new-run-inputs-prlink-input")).toHaveValue("https://x/pull/toggle");
-    await tid(page, "input-set-start").click();
+    // Every field needs a value in the set before a run starts from it (0.4.3).
+    await tid(page, "new-run-inputs-hours-input").fill("6");
+    await tid(page, "new-run-inputs-view-json").click();
+    const json = tid(page, "new-run-inputs");
+    await json.fill(JSON.stringify({ ...JSON.parse(await json.inputValue()), filters: { label: "docs" } }, null, 2));
+    await tid(page, "new-run-inputs-view-form").click();
+    await saveAndStartInputSet(page);
     await expect(tid(page, "run-status")).toHaveText("completed", { timeout: 30_000 });
     expect(chief.calls()[0].prompt).toContain("https://x/pull/toggle");
   } finally { await srv.stop(); }
@@ -345,8 +348,9 @@ test("E15.120-2 each workflow's collection has its own fields and its own values
     await tid(page, "input-set-workflow").selectOption("one");
     await expect(tid(page, "new-run-inputs-field-a")).toBeVisible();
     await expect(tid(page, "new-run-inputs-field-b")).toHaveCount(0);
-    await expect(tid(page, "input-set-start")).toBeDisabled();
-    await expect(tid(page, "input-set-start")).toHaveAttribute("title", /First value/);
+    // A new form is saved before a run starts from it (15.125).
+    await expect(tid(page, "input-set-start")).toHaveCount(0);
+    await expect(tid(page, "input-set-save")).toBeVisible();
     await tid(page, "new-run-inputs-a-input").fill("first thing");
 
     await tid(page, "input-set-close").click();
@@ -355,7 +359,10 @@ test("E15.120-2 each workflow's collection has its own fields and its own values
     await expect(tid(page, "new-run-inputs-field-b")).toBeVisible();
     await expect(tid(page, "new-run-inputs-field-a")).toHaveCount(0);
     await expect(tid(page, "new-run-inputs-b-input")).toHaveValue("");
-    await expect(tid(page, "input-set-start")).toBeEnabled();
+    // Saved, the set names what it still needs: an empty field counts, required or not (0.4.3).
+    await tid(page, "input-set-save").click();
+    await expect(tid(page, "input-set-start")).toBeDisabled();
+    await expect(tid(page, "input-set-start")).toHaveAttribute("title", /Second value/);
 
     // 375 px: the panel, the tabs, the editor and the table fit, and nothing scrolls sideways.
     await page.setViewportSize({ width: 375, height: 800 });

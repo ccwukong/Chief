@@ -8,6 +8,69 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-02
+
+### Added
+
+- **A step that cannot do its task fails, and says why.** Every agent may now answer that it is
+  blocked — a tool it needed was refused, a file is missing, the instructions cannot be carried out —
+  and the step fails with its reason, what it needed and the tools the CLI refused. Before, such a step
+  was recorded as completed, and a loop went on to round after round with nothing done.
+- **Use my Claude Code user settings in steps**, a switch in Settings › Agent CLIs › Claude Code. Off,
+  your own hooks, permission rules and environment from `~/.claude/settings.json` do not run inside
+  steps or Chief bot, so a step behaves the same on any machine. On by default.
+- **A release runs the e2e suite first.** The push that raises the version runs the whole suite on
+  macOS, and nothing is tagged, built or published unless it passes. An ordinary push still runs only
+  the quick check.
+- **One switch per step turns its tools off.** `tools: none`, or **Turn off the agent's built-in tools
+  for this step** in the designer: the step gets no files, commands or web, whatever Agent permissions
+  says, while its MCP servers still follow `mcp:`. Fully off on Claude Code; read only on Antigravity,
+  Codex and OpenCode; nothing approved on Grok Build; Hermes keeps the toolsets set up in its own config.
+  The designer says which for the step's CLI.
+- **A study kit**: `docs/task-study-log.csv` to fill in, and `node scripts/task-study.mjs <logs>` to
+  turn everyone's logs into each role's numbers.
+- **`docs/task-study.md`**: how to measure the share of each role's work Chief can carry, and the four
+  measures the work is judged by.
+
+### Changed
+
+- **Chief bot's read-only tools read only its own folder.** On Claude Code, reading and searching are
+  held to the folder the bot works in, and protected paths inside it are denied. Before, read-only
+  meant any file on the machine.
+- **`chief gate answer` takes an approve gate's answer as `{"approved": true}`** — the shape the gate
+  returns — as well as `{"decision": "approve"}`.
+- **A step's tools and permissions are the agent CLI's own, and steps run with full autonomy by
+  default.** A step no longer has `tools`, `allowed-tools`, `disallowed-tools` or `permission-mode`
+  (a file that has them still loads, with a warning that they do nothing). Set the tools up in the CLI
+  itself. **Settings › Agent CLIs › Agent permissions** decides how Chief runs every step: full autonomy
+  (the default) passes the CLI's own approve-everything flag — Claude Code and Antigravity
+  `--dangerously-skip-permissions`, OpenCode `--auto`, Hermes `--yolo`, Codex
+  `--dangerously-bypass-approvals-and-sandbox`, Grok Build `--always-approve` — and the agent's own
+  rules passes none, so the CLI's configuration decides. **This widens what a step can do by default:**
+  before, a step had none of the CLI's built-in tools unless it asked for them. Chief bot keeps its own
+  limits. The designer's Tools dropdown is now a line saying the tools are the CLI's own.
+- The daily examples no longer carry `compensate` blocks, which nothing runs since revert was removed.
+
+### Fixed
+
+- **A step that had to write or run a command no longer has every call refused.** `tools: default` on
+  Claude Code used to leave each tool to a permission prompt nobody can answer in a run; steps now run
+  with full autonomy (above), and Chief bot's "all of the CLI's own" tools are given up front.
+- **`chief workflow validate` catches a placeholder that reads a field a loop, a wait or a workflow step
+  never returns**, and warns when `last.<step>` is followed by a field that step's output schema does not
+  name — such as `.output`, which `last.<step>` already is. Before, the run failed there, after the
+  steps before it had been paid for.
+- **Cancelling a run removes its copy of the repository before `chief cancel` returns.** A run cancelled
+  while it waited at a gate could leave its worktree behind.
+- **`review-board` no longer starts the same review twice.** Its once-only key was the pull request
+  link as the agent wrote it, which can differ between runs; it is now the ticket. It takes a
+  `repository` input, keeps one open pull request per ticket in that repository, and reads its branch
+  with `gh pr view` (found by running it against a real Jira project).
+- **The command line's output is complete when it goes to a pipe.** `chief runs show <id> --json | …`
+  was cut at 64 KiB for a long run, because the program exited before the pipe had taken everything.
+- The help for a new input data set no longer says its fields hold the workflow's values: a new set
+  starts empty. The README no longer documents revert.
+
 ## [0.5.1] — 2026-12-01
 
 ### Added

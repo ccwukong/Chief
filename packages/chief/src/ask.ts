@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { enabledProviders } from "./providers.ts";
 import { getAdapter } from "./adapters/index.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
 import { defaultWorkspace } from "./paths.ts";
+import { secretPaths } from "./sandbox/sandbox.ts";
 import type { Store } from "./store/store.ts";
 import type { BuiltinTools } from "./adapters/types.ts";
 import type { McpServerRow, MessageRow, NodeRunRow, RunRow } from "./store/types.ts";
@@ -67,7 +68,7 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
     let argv: string[] = [];
     const res = await adapter.run({
       prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
-      ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin }; })(),
+      ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
       onEvent: (e) => {
         if (e.type === "sent") { argv = e.argv; store.addMessage(runId, { direction: "in", kind: ASK_KINDS.prompt, content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume } }); }
       },
@@ -368,11 +369,21 @@ export function cancelAssistantAnswer(): boolean {
   return true;
 }
 
+/** The folder the bot works in, both as given and resolved (macOS `/var` is `/private/var`), and the protected paths inside it. */
+export function botReadScope(folder: string): { allow: string[]; deny: string[] } {
+  const given = resolve(folder);
+  let real = given;
+  try { real = realpathSync(given); } catch { /* not there yet: the given path is all there is */ }
+  const allow = [...new Set([given, real])];
+  const deny = secretPaths().filter((p) => allow.some((a) => p === a || p.startsWith(a + sep)));
+  return { allow, deny };
+}
+
 /**
  * The bot's tools and MCP servers, from settings. Defaults are read-only tools and no MCP servers: the bot can rewrite
  * the canvas, so a write-capable bot reading an untrusted file is a prompt-injection path.
  */
-export function assistantTooling(store: Store, folder: string): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string } {
+export function assistantTooling(store: Store, folder: string): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[] } } {
   const tools = store.getSetting<string>("assistant-tools", "read-only");
   const mcp = store.getSetting<string>("assistant-mcp", "none");
   const allServers = store.mcpServers(undefined, resolve(folder));
@@ -383,7 +394,9 @@ export function assistantTooling(store: Store, folder: string): { builtin: Built
     servers: unstructured ? allServers : [],
     allServers,
     unrestricted: unstructured,
-    label: `${builtin === "read-only" ? "read-only tools" : builtin === "default" ? "all its own tools" : "no tools"}${unstructured ? ", every MCP server" : ", no MCP servers"}`,
+    // 18.9: read-only means read-only *here*. Without a scope it was every file on the machine, `~/.ssh` included.
+    ...(builtin === "read-only" ? { readScope: botReadScope(folder) } : {}),
+    label: `${builtin === "read-only" ? "read-only tools in its folder" : builtin === "default" ? "all its own tools" : "no tools"}${unstructured ? ", every MCP server" : ", no MCP servers"}`,
   };
 }
 
@@ -460,7 +473,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   mkdirSync(cwd, { recursive: true });
   const call = (prompt: string, resume: string | null) => adapter.run({
     prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
-    ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin }; })(),
+    ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
     shouldStop: () => (cancelling ? "cancel" : null),
     onEvent: (e) => {
       if (e.type === "sent") store.addAssistantMessage({ role: "prompt", content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume, run_id: runId, workflow: workflowName } });

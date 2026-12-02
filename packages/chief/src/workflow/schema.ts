@@ -51,7 +51,10 @@ const agentFields = {
   "output-schema": z.any().optional(),
   /** Earlier results added to the prompt unasked (default `previous`); one the prompt already refers to is not added twice. */
   context: z.enum(["previous", "all", "none"]).optional(),
-  /** Built-in tools; default `none`. */
+  /**
+   * `none` turns the step's built-in tools off (18.12). Any other value does nothing since 18.11 (the agent CLI's own tools
+   * and permissions apply) and is still read so an older file loads, with a warning.
+   */
   tools: z.union([z.enum(["none", "read-only", "default"]), z.array(z.string())]).optional(),
   "allowed-tools": z.array(z.string()).optional(),
   "disallowed-tools": z.array(z.string()).optional(),
@@ -187,7 +190,6 @@ const inputField = z
   })
   .strict();
 
-export type InputField = z.infer<typeof inputField>;
 
 
 const edge = z.union([
@@ -224,16 +226,12 @@ export const workflowSchema = z
   })
   .strict();
 
-export type AgentNode = z.infer<typeof agentNode>;
-export type ScriptNode = z.infer<typeof scriptNode>;
 export type GateNode = z.infer<typeof gateNode>;
 export type MapNode = z.infer<typeof mapNode>;
 export type LoopNode = z.infer<typeof loopNode>;
 export type WaitNode = z.infer<typeof waitNode>;
 export type CallNode = z.infer<typeof workflowNode>;
-export type InnerNode = z.infer<typeof innerNode>;
 export type WorkflowNode = z.infer<typeof nodeSchema>;
-export type Compensate = z.infer<typeof compensate>;
 export type SandboxSpec = z.infer<typeof sandbox>;
 export interface Workflow extends Omit<z.infer<typeof workflowSchema>, "edges"> {
   edges: { from: string; to: string }[];

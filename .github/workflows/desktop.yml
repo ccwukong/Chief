@@ -126,10 +126,21 @@ jobs:
             echo "${reason}"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The e2e suite, before anything is tagged or built (task 18.5). v0.5.1 shipped with 23 red cases because a release
+  # is a push to `main`, where `ci.yml` runs only the check; now the push that raises the version runs the suite, by
+  # calling `ci.yml` with `e2e: true`, and nothing below starts unless it passed. An ordinary push builds nothing here,
+  # so it still runs no suite.
+  e2e:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      e2e: true
+
   # The tag the release will hang on. Its own job so `contents: write` is given to nothing else.
   tag:
-    needs: version
-    if: needs.version.outputs.build == 'true' && needs.version.outputs.tag_exists == 'false'
+    needs: [version, e2e]
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.tag_exists == 'false' && needs.e2e.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -146,10 +157,11 @@ jobs:
           git push origin "$TAG"
 
   dmg:
-    needs: [version, tag]
+    needs: [version, e2e, tag]
     # `always()` so a skipped tag job (the tag already existed) still lets the build run; the version job
-    # is the one that decides.
-    if: always() && needs.version.outputs.build == 'true' && needs.tag.result != 'failure'
+    # decides whether there is a build, and the suite whether it may happen (18.5): `always()` would otherwise
+    # let a failed suite through, since the tag job it skips is skipped, not failed.
+    if: always() && needs.version.outputs.build == 'true' && needs.e2e.result == 'success' && needs.tag.result != 'failure'
     runs-on: macos-latest
     timeout-minutes: 40
     steps:

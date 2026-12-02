@@ -81,6 +81,8 @@ test("E15.23-3 the Cancel button says Cancelling… and cannot be pressed again 
     await expect(tid(page, "btn-cancel")).toHaveText("Cancelling…");
     await expect(tid(page, "btn-cancel")).toBeDisabled();
   } finally {
+    // The page keeps polling: let go of its requests before the server stops, or one in flight fails the case (18.6).
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await srv.stop();
   }
 });

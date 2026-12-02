@@ -31,7 +31,9 @@ function readJson(path: string): any {
 export class ClaudeCodeAdapter implements AgentAdapter {
   readonly name = "claude-code";
   private bin: string;
-  constructor(bin: string = "claude") { this.bin = bin; }
+  /** 18.4: false leaves out the user's own settings file (hooks, permissions, env), so steps run the same for everyone. */
+  private userSettings: boolean;
+  constructor(bin: string = "claude", opts: { userSettings?: boolean } = {}) { this.bin = bin; this.userSettings = opts.userSettings ?? true; }
 
   /** Never edit `~/.claude.json` directly: the CLI rewrites it on every launch. */
   mcpWrite(req: McpWriteRequest): McpWritePlan {
@@ -205,6 +207,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   buildArgs(req: AgentRequest): string[] {
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--disable-slash-commands", "--permission-prompts", "none"];
+    if (!this.userSettings) args.push("--setting-sources", "project,local");
     if (req.model) args.push("--model", req.model);
     if (req.resumeSessionId) args.push("--resume", req.resumeSessionId);
     if (req.permissionMode) args.push("--permission-mode", req.permissionMode);
@@ -224,7 +227,19 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     }
 
     // Deny list, not `--tools`: `--tools` also removes every MCP server from the session.
-    if (req.builtinTools !== "default") {
+    // `default` is every built-in tool, approved (18.3): a run has nobody to answer a permission prompt, so a tool
+    // left to Claude Code's own prompting is a tool that is denied. The user's own deny rules still apply.
+    // 18.11: a step's built-in tools and permissions are Claude Code's own; Chief adds no rule, only, with full autonomy,
+    // the CLI's approve-everything flag. The MCP rules above still pick the step's servers.
+    if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions"); }
+    else if (req.builtinTools === "default") allowed.push(...ACTING_TOOLS, ...READ_TOOLS);
+    else if (req.builtinTools === "read-only" && req.readScope) {
+      // 18.9: reading only under the given folders. The bare tool names are neither allowed nor denied: a deny rule
+      // outranks every allow rule, so denying `Read` would take the scoped ones away too. `//` starts an absolute path.
+      for (const dir of req.readScope.allow) for (const t of READ_TOOLS) allowed.push(`${t}(/${dir}/**)`);
+      for (const p of req.readScope.deny) for (const t of READ_TOOLS) disallowed.push(`${t}(/${p})`, `${t}(/${p}/**)`);
+      disallowed.push(...ACTING_TOOLS);
+    } else {
       const keep = req.builtinTools === "none" ? [] : req.builtinTools === "read-only" ? READ_TOOLS : req.builtinTools;
       allowed.push(...keep);
       disallowed.push(...[...ACTING_TOOLS, ...READ_TOOLS].filter((t) => !keep.includes(t)));

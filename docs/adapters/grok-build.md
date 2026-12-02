@@ -46,8 +46,9 @@ grok --output-format streaming-json --no-auto-update --cwd <cwd> \
   shell, so nothing in it is interpreted, but very large prompts are bounded by the operating
   system's argument limit (about 1 MB on macOS).
 - `--no-auto-update` keeps a run from stopping to replace the program it is running.
-- `--always-approve` (auto-approve tool executions) is added only for nodes with `tools: default` or
-  a tool list.
+- `--always-approve` (auto-approve tool executions) is added for every step with full autonomy (the
+  setting `agent-permissions`, default; 18.11) and for none with the agent's own rules. A step with its
+  tools off (`tools: none`, 18.12) never gets it, so its tool calls are not approved.
 - `grok version` is what `chief doctor` reads; `grok models` fills the model dropdown.
 
 ## Output stream

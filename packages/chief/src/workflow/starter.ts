@@ -3,7 +3,7 @@ import { defaultWorkspace, expandDir } from "../paths.ts";
 import type { Store } from "../store/store.ts";
 import { validateWorkflow } from "./load.ts";
 
-/** First-run sample workflow (15.127). `mcp: []` and `tools: "none"` so it runs on a fresh install with no MCP setup. */
+/** First-run sample workflow (15.127). `mcp: []` so it runs on a fresh install with no MCP setup. */
 export const STARTER_WORKFLOW_NAME = "trip-planner";
 
 export const STARTER_WORKFLOW = {
@@ -48,7 +48,6 @@ export const STARTER_WORKFLOW = {
       type: "agent",
       position: { x: 260, y: 40 },
       mcp: [],
-      tools: "none",
       prompt: [
         "Propose 5 memorable highlights for a {{inputs.days}}-day trip to {{inputs.destination}} with a {{inputs.vibe}} vibe.",
         "For each highlight, include a short title, neighborhood or area, why it stands out, and best time of day.",
@@ -75,7 +74,6 @@ export const STARTER_WORKFLOW = {
       type: "agent",
       position: { x: 260, y: 340 },
       mcp: [],
-      tools: "none",
       context: "all",
       prompt: [
         "Write a crisp, practical {{inputs.days}}-day itinerary for {{inputs.destination}} ({{inputs.vibe}} vibe)",

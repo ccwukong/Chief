@@ -35,7 +35,6 @@ nodes:
         type: agent
         session: fresh
         mcp: [atlassian]
-        tools: [Bash, Read, Grep, Glob]
         prompt: |
           Review the pull request {{inputs.pr}} for the Jira ticket {{inputs.ticket}}. Its branch is
           checked out here. Read the ticket for what was asked, read the whole change (`gh pr diff`),
@@ -53,7 +52,6 @@ nodes:
       - id: fix
         type: agent
         when: "{{round.review.output.needs-fixes}}"
-        tools: default
         timeout: 1h
         prompt: |
           The pull request {{inputs.pr}} was reviewed. Its branch is checked out here.
@@ -73,7 +71,6 @@ nodes:
       type: agent
       model: haiku
       mcp: []
-      tools: [Bash]
       prompt: |
         Run `gh pr view {{inputs.pr}} --json reviews,reviewDecision,state,mergeable`.
         `enough` is true when at least {{inputs.approvals}} different people have approved the pull
@@ -83,7 +80,6 @@ nodes:
   - id: merge
     type: agent
     mcp: []
-    tools: [Bash]
     prompt: |
       Merge the pull request {{inputs.pr}} with `gh pr merge`, using the repository's usual method.
       If it cannot be merged (a conflict, a failing required check), do not force anything: say why.
@@ -104,7 +100,6 @@ nodes:
     when: "{{inputs.deploy}}"
     irreversible: true
     mcp: []
-    tools: [Bash]
     prompt: |
       Deploy what was merged by {{inputs.pr}} to production the way this repository documents it
       (read its README and release notes first). Report what you ran and what it answered.

@@ -56,10 +56,6 @@ nodes:
 
         Report every write you performed in side_effects.
       output-schema: { result: string }
-      compensate:
-        prompt: |
-          Undo these side effects where possible, using how_to_undo as a guide:
-          {{output.side_effects}}
 
   - id: feedback
     type: gate

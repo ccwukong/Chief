@@ -133,6 +133,11 @@ export function rerunRun(store: Store, runId: number, from?: string | null): Run
 
 /** Worktree removals in flight; `driveRun` awaits them so `chief run` does not exit with one half done. */
 const cleanups = new Set<Promise<void>>();
+/** 18.8: a command that cancels a parked run returns only once its copy of the repository is gone. */
+export async function settleCleanups(): Promise<void> {
+  await Promise.allSettled([...cleanups]);
+}
+
 function dropWorktree(store: Store, runId: number) {
   const run = store.getRun(runId);
   if (!run?.worktree || (run.definition as Workflow)?.repo?.keep) return;
@@ -354,7 +359,7 @@ function validateAnswer(gate: GateRow, a: any): string | null {
   } else if (gate.kind === "approve") {
     // "revise" is offered only where there is a next round to send it to.
     const offered = gate.payload?.revise ? ["approve", "revise", "reject"] : ["approve", "reject"];
-    if (!offered.includes(a.decision)) return `\`decision\` must be ${offered.map((d) => `"${d}"`).join(" or ")}`;
+    if (!offered.includes(a.decision)) return `\`decision\` must be ${offered.map((d) => `"${d}"`).join(" or ")}, or give \`approved\`: true or false (chief gate approve / reject do the same)`;
     if (a.decision === "revise" && !String(a.text ?? "").trim()) return "say what should change: `text` is what the next round is given";
   } else {
     const options: string[] = gate.payload.options ?? [];
@@ -369,6 +374,11 @@ export function answerGate(store: Store, gateId: number, answer: any): { gate: G
   const gate = store.getGate(gateId);
   if (!gate) throw new EngineError(`gate ${gateId} not found`);
   if (gate.status !== "waiting") throw new EngineError(`gate ${gateId} is ${gate.status === "consumed" ? "already answered" : gate.status}`);
+  // 18.10: an approve gate's result is `{approved, value, text}`, so that shape is accepted as an answer too.
+  if (gate.kind === "approve" && answer && typeof answer === "object" && !Array.isArray(answer) && answer.decision === undefined && typeof answer.approved === "boolean") {
+    const { approved, ...rest } = answer;
+    answer = { ...rest, decision: approved ? "approve" : "reject" };
+  }
   const problem = validateAnswer(gate, answer);
   if (problem) throw new EngineError(`invalid answer for ${gate.kind} gate: ${problem}`);
   store.answerGate(gateId, answer);

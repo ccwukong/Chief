@@ -8,7 +8,7 @@
 
 ```sh
 agy --print= --input-format stream-json --output-format stream-json \
-  [--model <model>] [--conversation <id>] --mode plan|auto
+  [--model <model>] [--conversation <id>] [--dangerously-skip-permissions]
 ```
 
 stdin carries one line: `{"event":"user","message":{"role":"user","content":"<prompt>"}}`.
@@ -20,11 +20,11 @@ stdin carries one line: `{"event":"user","message":{"role":"user","content":"<pr
   `stream input message is missing the "event" field`.
 - `--model` takes an id from `agy models`. An unknown model fails at once with exit 1 and an
   `ERROR` result that lists the available models.
-- **Built-in tools → `--mode`.** `tools: none` and `tools: read-only` give `--mode plan` ("research and
-  plan without making changes"). `tools: default` or a tool list gives `--mode auto`, which approves
-  file edits and safe commands and still asks before irreversible actions. Headless runs without
-  `--mode` use Auto where it is available, so Chief always passes `--mode`. agy has no switch that
-  turns off its read tools, so `none` is not stricter than `read-only`.
+- **Built-in tools are agy's own** (18.11). Chief no longer passes `--mode`: agy's own mode applies (Auto
+  where it is available, headless). With full autonomy (the setting `agent-permissions`, default) Chief
+  adds `--dangerously-skip-permissions` ("auto-approve all tool permission requests without
+  prompting"); with the agent's own rules it adds nothing. A step with its tools off (`tools: none`,
+  18.12) gets `--mode plan`: it reads and plans, and makes no edits and runs no commands.
 
 ## Output stream (observed)
 
@@ -65,8 +65,8 @@ node in the prompt which servers it may use, or that it may use none.
 
 ## Not verified
 
-- **Whether `--mode plan` lets the agent call MCP tools.** If plan mode blocks MCP calls that
-  write, a node with the default `tools: none` cannot post or write through MCP. Checking it needs
+- **Whether `--mode plan` lets the agent call MCP tools.** Chief passes it for a step with its tools off
+  (18.12). If plan mode blocks MCP calls that write, such a step cannot post or write through MCP either. Checking it needs
   a server in the real `~/.gemini/config/mcp_config.json`: agy's sign-in is tied to `HOME`, so a
   throw-away home cannot be used.
 - The behaviour on SIGINT (pause). The fake CLI covers Chief's side.

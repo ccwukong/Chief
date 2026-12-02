@@ -245,6 +245,8 @@ test("E15.15-1 with no agent CLI the app says so, counts it, and cannot start a 
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "new-run-no-agent")).toContainText("No agent CLI is installed");
     await openInputSetPanel(page);
+    // A set can still be prepared; Start run is on the saved set (15.125), and it is disabled (18.6).
+    await tid(page, "input-set-save").click();
     await expect(tid(page, "input-set-start")).toBeDisabled();
     await expect(tid(page, "input-set-start")).toHaveAttribute("title", /No agent CLI is installed/);
     await page.goto(`${srv.url}/#/settings`);
@@ -302,6 +304,7 @@ test("E15.15-2 with every agent CLI switched off the warning names them and says
     await expect(page).toHaveURL(/#\/settings$/);
     await page.goto(`${srv.url}/#/runs`);
     await openInputSetPanel(page);
+    await tid(page, "input-set-save").click();
     await expect(tid(page, "input-set-start")).toBeDisabled();
     await expect(tid(page, "input-set-start")).toHaveAttribute("title", /Every agent CLI is switched off/);
     await expect(tid(page, "new-run-no-agent")).toContainText("Every agent CLI is switched off");
@@ -310,8 +313,9 @@ test("E15.15-2 with every agent CLI switched off the warning names them and says
     await srv.api("PUT", "/api/settings", { "claude-code.enabled": true });
     await page.reload();
     await expect(tid(page, "no-agent-cli")).toHaveCount(0);
-// The reload closed the editor; reopen it.
-    await openInputSetPanel(page);
+// The reload closed the editor; reopen the set saved above.
+    await tid(page, "runs-tab-input-sets").click();
+    await tid(page, "input-set-row-1").click();
     await expect(tid(page, "input-set-start")).toBeEnabled();
   } finally {
     await srv.stop();

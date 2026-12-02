@@ -8,16 +8,18 @@ with `agent: opencode`. Set `opencode.path` if the binary is not on PATH.
 
 ```sh
 [OPENCODE_CONFIG_CONTENT='{"mcp":{…}}'] opencode run --format json \
-  [-m <provider/model>] [-s <session-id>] (--agent plan | --auto)
+  [-m <provider/model>] [-s <session-id>] [--auto]
 ```
 
 - **The prompt goes on stdin**: `opencode run` reads the message from stdin when none is given on
   the command line. Checked.
 - `-m` takes `provider/model`, as `opencode models` lists them.
-- **Built-in tools.** `tools: none` and `tools: read-only` run OpenCode's `plan` agent, which cannot
-  edit files. `tools: default` or a tool list runs the default (build) agent with `--auto`, which
-  approves every permission the config does not deny. Like agy, `none` is not stricter than
-  `read-only`.
+- **Built-in tools are OpenCode's own** (18.11). A step runs OpenCode's default agent with its own
+  permission config. With full autonomy (the setting `agent-permissions`, default) Chief adds `--auto`,
+  which approves every permission the config does not deny; with the agent's own rules it adds nothing.
+  What OpenCode does headless with a permission it would ask about, without `--auto`, has not been
+  checked. A step with its tools off (`tools: none`, 18.12) runs the `plan` agent, which reads and
+  cannot edit, without `--auto`.
 
 ## Output stream (observed)
 

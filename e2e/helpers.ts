@@ -233,8 +233,20 @@ export async function gotoRuns(page: import("@playwright/test").Page, url: strin
  * document — so a case that comes back with `page.goto` finds the tab it left (15.126). Clicking the tab first is
  * idempotent and says what the case needs.
  */
+/**
+ * Save the new input data set in the open panel, then start a run from it. A new form has only **Save data set**;
+ * **Start run** is on the saved set (15.125), and only once every field has a value in the set (0.4.3).
+ */
+export async function saveAndStartInputSet(page: Page) {
+  await page.getByTestId("input-set-save").click();
+  await expect(page.getByTestId("input-set-save")).toHaveCount(0);
+  await expect(page.getByTestId("input-set-start")).toBeEnabled();
+  await page.getByTestId("input-set-start").click();
+}
+
 export async function openInputSetPanel(page: Page) {
-  const collections = page.getByTestId("runs-tab-input-sets");
-  if (await collections.count()) await collections.click();
+  // Wait for the tab rather than ask whether it is there yet: right after a navigation `count()` is 0, the click was
+  // skipped, and the case then waited for a button on the hidden tab (18.6).
+  await page.getByTestId("runs-tab-input-sets").click();
   await page.getByTestId("new-run-new").click();
 }

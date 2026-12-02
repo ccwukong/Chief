@@ -155,17 +155,30 @@ connection.
 ## What it may reach
 
 chief bot is an **agent**, not a prompt form: it has the CLI's own tools and, optionally, its MCP servers.
-What it gets is a setting, and the panel says which one is in force ("read-only tools, no MCP servers")
-beside the folder it works in.
+What it gets is a setting, and the panel says which one is in force ("read-only tools in its folder, no
+MCP servers") beside the folder it works in.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `assistant-tools` | `read-only` | `none`; `read-only` (read and search); `default` (everything the CLI offers, including writing and a shell) |
+| `assistant-tools` | `read-only` | `none`; `read-only` (read and search **in its folder only**); `default` (everything the CLI offers, including writing and a shell, anywhere) |
 | `assistant-mcp` | `none` | `none`, or `all` — every server the chosen CLI is connected to in that folder |
+
+These are the bot's own limits, and they stay when workflow steps run with the agent CLI's own tools
+and full autonomy (18.11): the bot is a part of Chief that reads run records and rewrites workflows, not
+a step a person designed, so Chief keeps choosing what it may reach.
 
 The defaults are conservative on purpose. The bot can rewrite the canvas, and a write-capable agent reading
 an untrusted file is how a workflow gets rewritten by something it was asked to read. The folder is the
 canvas's `base_dir`, else the run's, else chief's workspace.
+
+**Read-only means read-only in that folder** (18.9). Before, it meant every file on the machine: with its
+default tools the bot read a file outside its folder and confirmed that `~/.ssh/config` exists. A run's
+page hands the bot that run's record, which can hold text other people wrote in Slack or Jira, so a
+bot that can read anywhere is one instruction away from reading a secret into a change it proposes. On
+Claude Code the reads are held to the folder by path rules, and the protected paths of the script sandbox
+(credentials, the CLIs' own folders, Chief's home) are denied where they lie inside it; see
+[the adapter notes](adapters/claude-code.md#built-in-tools). The other CLIs cannot limit reading by path,
+so for them read-only is what their own read-only mode allows, and Settings says so.
 
 Chief never speaks MCP itself and holds no MCP configuration: the server list is read from the CLI before a
 run, and the CLI's own settings decide what it may call.

@@ -53,7 +53,9 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
    the request names something wider. Record every run in the "Phase results" table of
    `docs/e2e-test-plan.md` (date, what was run, pass/fail counts), and say in the report which cases
    were run and that the rest were not. CI is where the suite runs on its own: on a pull request — and
-   only there, unless a manual start asks for it with `-f e2e=true` (15.52).
+   only there, unless a manual start asks for it with `-f e2e=true` (15.52) — and before a release: the
+   push that raises the version in `packages/desktop/package.json` runs it, and nothing is tagged, built or
+   published unless it passes (18.5).
 
    **Starting a workflow by hand is not a way round this.** `gh workflow run ci` is the recovery for a
    dropped push event (15.30); it runs the fast gate, and the macOS suite only when the dispatch says
@@ -118,7 +120,8 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
   cannot be enforced; a lint rule can. Prefer adding the rule to writing the comment.
 - **`npm run lint` runs with `--max-warnings 0`** and CI (`.github/workflows/ci.yml`) runs typecheck and
   lint on every push and pull request, and the e2e suite on a pull request or by hand (a merge onto
-  `main` need not re-run what the pull request already proved). A warning is a failure.
+  `main` need not re-run what the pull request already proved), and before every release (18.5). A
+  warning is a failure.
 - **The rules above are enforced, not requested.** [docs/guardrails.md](docs/guardrails.md) lists every
   rule with its reason and its fix, and [docs/design-system.md](docs/design-system.md) is the UI/UX
   design system standard (layout, side panels, button taxonomy, theme tokens) for every page. `npm run check` runs typecheck, ESLint and
@@ -162,8 +165,8 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
 - **There are no Save buttons.** Every change in the web UI saves itself: designer changes
   (canvas, panel, model, name, budget, inputs) are stored at once as the working copy and become
   the workflow as soon as they form a valid one; settings save per field. Do not add a Save,
-  Apply or Validate button. Buttons are for actions (Run, Start run, answering a gate, Import,
-  Revert) and for the one security confirmation (approving wider sandbox permissions).
+  Apply or Validate button. Buttons are for actions (Run, Start run, answering a gate, Import)
+  and for the one security confirmation (approving wider sandbox permissions).
 
   **One exception, asked for on 2026-11-25: creating a new thing is an explicit act.** A panel that
   is a *form not yet stored* has **Save** as its one button (`Save data set` today); a panel opened on
@@ -233,6 +236,14 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
 - **Node data reaches scripts through stdin only**, never through the command line.
 - **Environment variables are allowlisted**, not inherited.
 - **A node that reported side effects is never retried automatically.**
+- **A step's tools and permissions belong to the agent CLI** (18.11). chief keeps no tool list, allow or
+  deny rule or permission mode for a workflow step: the CLI's own configuration has them. chief decides one
+  thing, for every step (setting `agent-permissions`): full autonomy, passing the CLI's own
+  approve-everything flag (the default), or the CLI's own rules, passing nothing. The one exception is a
+  per-step off switch, `tools: none` (18.12, asked the same day): no built-in tools for that step, as far as
+  its CLI allows. Do not bring back any other per-step tool setting or a tool editor: decided by the user on 2026-12-02, *"chief uses whatever the
+  underlying agent has, but it doesn't manage that for the underlying agents"*. Chief bot and chief's
+  own short agent calls are chief's features and keep their own limits.
 - **chief never speaks MCP itself and holds no MCP configuration of its own.** The servers are
   whatever the agent CLI is connected to, read from the CLI before each run. By default an agent node
   may use all of them and the agent decides; a node can be restricted to some or to none. MCP servers

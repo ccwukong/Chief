@@ -62,22 +62,20 @@ function Sparkle() {
   );
 }
 
-function RailItem({ text, icon, href, testid, captionTestid, collapsed, active, pressed, title, onClick, ...rest }: {
-  text: string; icon: ReactNode; href?: string; testid: string; captionTestid: string; collapsed: boolean;
+function RailItem({ text, icon, href, testid, captionTestid, active, pressed, title, onClick, ...rest }: {
+  text: string; icon: ReactNode; href?: string; testid: string; captionTestid: string;
   active: boolean; pressed?: boolean; title?: string; onClick?: () => void;
   "aria-current"?: "page"; "aria-controls"?: string;
 }) {
   const inner = (
     <>
-      <span className={collapsed ? ICON_BOX : "contents"}>{icon}</span>
-      {collapsed
-        ? <span data-testid={captionTestid} className={cn("hidden md:block", CAPTION)}>{text}</span>
-        : <span className="truncate">{text}</span>}
+      <span className={ICON_BOX}>{icon}</span>
+      <span data-testid={captionTestid} className={cn("hidden md:block", CAPTION)}>{text}</span>
     </>
   );
   const className = cn(
     "group flex items-center rounded-md text-sm font-medium transition-colors",
-    collapsed ? NAV_ITEM_COMPACT : "gap-3 px-3 py-2",
+    NAV_ITEM_COMPACT,
     active ? SELECTED : "text-slate-700 hover:bg-slate-100",
   );
   return href
@@ -114,8 +112,6 @@ export function App() {
     void get("/api/gates").then((gs: any[]) => setWaiting(gs.filter((g) => g.reason !== "wait"))).catch(() => {}); }, []);
   usePolling(loadGates, 2500);
 
-  /** The rail is always the icon column with captions; it does not expand. */
-  const collapsed = true;
   const width = useWindowWidth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useDraft("ui:assistant-open", false);
@@ -137,8 +133,6 @@ export function App() {
   const gatesHref = waiting.length ? `#/runs/${waiting[0].run_id}` : noAgent ? "#/settings" : "#/runs";
   const gatesText = noAgent && !waiting.length ? "No agent CLI configured" : `${waiting.length} gate${waiting.length === 1 ? "" : "s"} waiting`;
   const gatesTone = noAgent && !waiting.length ? "bg-red-100 text-red-900" : waiting.length ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-500";
-  /** Visually hidden on wide windows, still read by screen readers and tests. */
-  const label = collapsed ? "md:sr-only" : "";
 
 
   /** Drawn once: in the header on wide windows, in a row of its own on narrow ones. */
@@ -163,34 +157,34 @@ export function App() {
       </header>
       {menuOpen && <div data-testid="nav-backdrop" className="fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setMenuOpen(false)} />}
 
-      <aside id="sidenav" data-testid="sidenav" data-collapsed={collapsed} data-open={menuOpen}
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-surface transition-transform md:static md:z-auto md:translate-x-0 md:transition-[width] ${menuOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"} ${collapsed ? "md:w-[72px]" : "md:w-52"}`}>
-        <div className={`flex items-center justify-between gap-2 py-3 pl-5 pr-3 ${collapsed ? "md:flex-col md:px-0" : ""}`}>
+      <aside id="sidenav" data-testid="sidenav" data-collapsed="true" data-open={menuOpen}
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-surface transition-transform md:static md:z-auto md:translate-x-0 md:transition-[width] ${menuOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"} md:w-[72px]`}>
+        <div className="flex items-center justify-between gap-2 py-3 pl-5 pr-3 md:flex-col md:px-0">
           <a href="#/runs" className="flex items-center gap-2 py-1 text-lg font-bold tracking-tight" data-testid="brand" title="Chief">
-            <img src="/logo.svg" alt="" data-testid="brand-logo" className="h-7 w-7 shrink-0 rounded-md" /><span className={label}>Chief</span>
+            <img src="/logo.svg" alt="" data-testid="brand-logo" className="h-7 w-7 shrink-0 rounded-md" /><span className="md:sr-only">Chief</span>
           </a>
           <Button variant="outline" className="p-1.5 md:hidden" data-testid="nav-close" aria-label="Close the navigation" title="Close the navigation" onClick={() => setMenuOpen(false)}>
             <Icon name="close" className="h-4 w-4" />
           </Button>
         </div>
-        <nav className={cn("flex flex-col gap-1", collapsed ? "md:px-1.5" : "px-3")} aria-label="Main">
+        <nav className={"flex flex-col gap-1 md:px-1.5"} aria-label="Main">
           <Separator className={RAIL_RULE} data-testid="rail-rule-top" />
           {NAV.map(([key, text]) => {
             const here = key === "workflows" ? isWorkflowTab(page) : page === key;
             return (
               <RailItem key={key} text={text} icon={<Icon name={key === "workflows" ? "designer" : key} className="h-[18px] w-[18px]" />}
-                href={`#/${key === "workflows" ? (here ? page : isWorkflowTab(lastTab) ? lastTab : "runs") : key}`} testid={`nav-${key}`} collapsed={collapsed} captionTestid={`nav-${key}-caption`}
+                href={`#/${key === "workflows" ? (here ? page : isWorkflowTab(lastTab) ? lastTab : "runs") : key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
                 active={here && !assistantOpen} aria-current={here && !assistantOpen ? "page" : undefined}
                 onClick={() => { if (assistantOpen) setAssistantOpen(false); }} />
             );
           })}
           {/* chief bot: a toggle, not a page. */}
-          <RailItem text="Chief" icon={<Sparkle />} testid="nav-assistant" collapsed={collapsed}
+          <RailItem text="Chief" icon={<Sparkle />} testid="nav-assistant"
             captionTestid="nav-assistant-caption" active={assistantOpen} pressed={assistantOpen} aria-controls="assistant-panel"
             title="Chief bot" onClick={() => setAssistantOpen(!assistantOpen)} />
           <Separator className={RAIL_RULE} data-testid="rail-rule-settings" />
           <RailItem text={SETTINGS[1]} icon={<Icon name="settings" className="h-[18px] w-[18px]" />}
-            href={`#/${SETTINGS[0]}`} testid={`nav-${SETTINGS[0]}`} collapsed={collapsed} captionTestid={`nav-${SETTINGS[0]}-caption`}
+            href={`#/${SETTINGS[0]}`} testid={`nav-${SETTINGS[0]}`} captionTestid={`nav-${SETTINGS[0]}-caption`}
             active={page === SETTINGS[0] && !assistantOpen} aria-current={page === SETTINGS[0] && !assistantOpen ? "page" : undefined}
             onClick={() => { if (assistantOpen) setAssistantOpen(false); }} />
         </nav>

@@ -33,6 +33,15 @@ on:
         description: "Also run the macOS e2e suite (a pull request runs it regardless; a manual start does not, unless this is true)"
         type: boolean
         default: false
+  # A release calls this workflow before it is tagged (task 18.5): `desktop.yml` runs it with `e2e: true` when the
+  # version in `packages/desktop/package.json` goes up, and the tag, the `.dmg` and the release wait for it. That is the
+  # one push to `main` that runs the suite — the push that decides to ship — and an ordinary push still does not (15.52).
+  workflow_call:
+    inputs:
+      e2e:
+        description: "Also run the macOS e2e suite"
+        type: boolean
+        default: false
 
 jobs:
   # TypeScript, ESLint (--max-warnings 0: it owns the boundary, timer and TODO rules) and the rules
@@ -59,7 +68,7 @@ jobs:
   # The e2e suite. macOS, because the script sandbox, the desktop app and several cases that depend on
   # them are macOS-only; running it on Linux reported 51 failures that were all "no script sandbox".
   #
-  # **Only on a pull request, or when started by hand.** `main` takes squash and merge (15.50), so the
+  # **Only on a pull request, when started by hand, or when a release calls it (18.5).** `main` takes squash and merge (15.50), so the
   # content a merge puts on `main` is byte-for-byte what the pull request already tested here; running the
   # suite again on the push spends a macOS runner to re-prove it. And a direct force push to `main` — how
   # the maintainer's own work lands — is not a moment to start a 12-minute suite behind their back

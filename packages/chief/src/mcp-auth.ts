@@ -155,8 +155,3 @@ export function mcpAuthState(id: string): AuthFlow | null {
   const f = flows.get(id);
   return f ? view(f) : null;
 }
-
-export function mcpAuthList(): AuthFlow[] {
-  prune();
-  return [...flows.values()].map(view).sort((a, b) => b.startedAt - a.startedAt);
-}

@@ -14,6 +14,7 @@
  *   tokens        {in, out}
  *   write_file    {path, content}  simulate a tool writing a file
  *   tools         [{name, input, result, is_error}]  tool calls made before the reply
+ *   denials       [tool name, …]  reported as the result's `permission_denials`, as Claude Code does
  *   by_start      [turn, turn, …]  the turn to play for the 1st, 2nd, … session started with this
  *                 prompt (the last one repeats): a step that fails once and works when retried
  * Without a directive the reply is {"ok": true, "side_effects": []}, unless FAKE_CLAUDE_RULES
@@ -146,7 +147,7 @@ save();
 emit({ type: "system", subtype: "init", session_id: session.id, model, tools: ["ToolSearch"], mcp_servers: [], permissionMode: "default" });
 
 const usage = () => ({ input_tokens: turn.tokens?.in ?? 100, output_tokens: turn.tokens?.out ?? 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
-const result = (extra: object) => emit({ type: "result", session_id: session.id, usage: usage(), modelUsage: { [model]: {} }, permission_denials: [], num_turns: 1, ...extra });
+const result = (extra: object) => emit({ type: "result", session_id: session.id, usage: usage(), modelUsage: { [model]: {} }, permission_denials: (turn.denials ?? []).map((name: string, i: number) => ({ tool_name: name, tool_use_id: `toolu_denied_${i}`, tool_input: {} })), num_turns: 1, ...extra });
 
 if (turn.crash_times && starts <= turn.crash_times) { console.error("fake-claude: simulated crash"); logEnd("crash"); await exitAfterFlush(1); }
 

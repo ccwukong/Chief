@@ -52,6 +52,8 @@ export class HermesAdapter implements AgentAdapter {
     const args = ["--format", "stream-json"];
     if (req.resumeSessionId) args.push("--resume", req.resumeSessionId);
     if (req.model) args.push("-m", req.model);
+    // 18.11: a step with full autonomy gets Hermes's own bypass of its dangerous-command approvals.
+    if (req.builtinTools === "agent" && req.autonomy !== "agent") args.push("--yolo");
     return args;
   }
 

@@ -52,7 +52,11 @@ export class CodexAdapter implements AgentAdapter {
     if (req.resumeSessionId) args.push("resume", req.resumeSessionId);
     args.push("--json", "--skip-git-repo-check");
     if (req.model) args.push("-m", req.model);
-    if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--sandbox", "workspace-write");
+    // 18.11: a step's permissions are Codex's own; `full` is its approve-everything flag, which also leaves its sandbox.
+    if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--dangerously-bypass-approvals-and-sandbox"); }
+    else if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--sandbox", "workspace-write");
+    // 18.12: tools off is as close as Codex comes: its read-only sandbox, named so the user's config cannot widen it.
+    else if (req.builtinTools === "none") args.push("--sandbox", "read-only");
     const chosen = new Set(req.servers.map((s) => s.name));
     for (const s of req.allServers) {
       const key = `mcp_servers.${s.config?.cli_name ?? s.name}.enabled`;

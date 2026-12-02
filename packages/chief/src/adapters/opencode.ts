@@ -78,7 +78,9 @@ export class OpenCodeAdapter implements AgentAdapter {
     const args = ["run", "--format", "json"];
     if (req.model) args.push("-m", req.model);
     if (req.resumeSessionId) args.push("-s", req.resumeSessionId);
-    if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--auto");
+    // 18.11: a step runs OpenCode's own agent and permissions; `full` adds --auto (approve what the config does not deny).
+    if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--auto"); }
+    else if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--auto");
     else args.push("--agent", "plan");
     return args;
   }

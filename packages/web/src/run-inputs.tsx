@@ -44,8 +44,6 @@ export function getPath(obj: unknown, dotted: string): { found: boolean; value?:
   return { found: true, value: cur };
 }
 
-export const hasPath = (obj: unknown, dotted: string) => getPath(obj, dotted).found;
-
 /** Immutable. */
 export function setInputPath(obj: unknown, dotted: string, value: unknown): Obj {
   const segs = dotted.split(".").filter(Boolean);
@@ -56,20 +54,6 @@ export function setInputPath(obj: unknown, dotted: string, value: unknown): Obj 
     cur = cur[seg] as Obj;
   }
   cur[segs[segs.length - 1]] = value;
-  return root;
-}
-
-/** Immutable; an emptied section is left in place. */
-export function deleteInputPath(obj: unknown, dotted: string): Obj {
-  const segs = dotted.split(".").filter(Boolean);
-  const root: Obj = isObject(obj) ? { ...obj } : {};
-  let cur: Obj = root;
-  for (const seg of segs.slice(0, -1)) {
-    if (!isObject(cur[seg])) return root;
-    cur[seg] = { ...(cur[seg] as Obj) };
-    cur = cur[seg] as Obj;
-  }
-  delete cur[segs[segs.length - 1]];
   return root;
 }
 
@@ -124,10 +108,6 @@ export function templateFromFields(fields: InputField[]): Obj {
 
 export function templateText(fields: InputField[]): string {
   return fields.length ? pretty(templateFromFields(fields)) : "";
-}
-
-export function blankInputs(fields: InputField[], given: unknown): string[] {
-  return fields.filter((f) => { const r = getPath(given, f.path); return r.found && r.value === ""; }).map((f) => f.path);
 }
 
 /** A workflow default is not an answer; `0` and `false` count, an empty text does not. */

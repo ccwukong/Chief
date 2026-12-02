@@ -409,8 +409,9 @@ test("E15.126-1 right side-panels are horizontally resizable on every page and k
     expect(await panelWidth("input-set-panel")).toBe(600);
 
     await page.setViewportSize({ width: 375, height: 800 });
-    expect(await panelWidth("input-set-panel")).toBeLessThanOrEqual(375);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    // The clamp follows the window's resize event and a re-render: wait for it rather than read at once (18.6).
+    await expect.poll(() => panelWidth("input-set-panel")).toBeLessThanOrEqual(375);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     await page.keyboard.press("Escape");
 
     // 2. New workflow panel on Designer.

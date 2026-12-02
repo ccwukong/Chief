@@ -96,7 +96,9 @@ edges: [planner -> runner]
 The designer's Workflow tab edits these as a structured **input field list** (with a JSON view of the
 defaults beside it): change the values there, then press **Run**, which starts at once with them. From
 the Runs page, you can prepare reusable **input data sets** using a **Form | JSON** switch in a
-resizable right side-panel and start runs from them; from the command line a run can also give its own
+resizable right side-panel and start runs from them: a new set starts empty, is stored when you press
+**Save data set**, and can start a run once every field has a value in the set (a workflow default does
+not count); from the command line a run can also give its own
 values, `{"planner": {"prlink": "https://github.com/my-org/app/pull/42"}}`, which are laid over the
 workflow's level by level, so `runner.mode` keeps `dry` here.
 The inputs belong to the run, not to one block: any block may read any section. Sections per
@@ -211,9 +213,8 @@ Run the agent CLI with a prompt.
 | `agent` | Adapter for this node, overriding the workflow default |
 | `context` | What the step is told about earlier steps without your prompt asking for it: `previous` (default: the results of the steps directly before it), `all` (every earlier step), `none`. See "How steps share what they found" |
 | `output-schema` | Shape the result must have, see below |
-| `tools` | Built-in tools of the CLI: `none` (default), `read-only`, `default`, or a list such as `[Bash, Read]`. How each CLI applies this is in "Agent CLIs" below |
-| `allowed-tools`, `disallowed-tools` | Extra tool rules passed to Claude Code, for example `disallowed-tools: [mcp__claude_ai_Slack__slack_send_message]` |
-| `permission-mode` | Claude Code permission mode |
+| `tools` | `none` turns the step's built-in tools off (18.12); see "Tools and permissions" below. Any other value is from before 18.11 and does nothing |
+| `allowed-tools`, `disallowed-tools`, `permission-mode` | **No longer used** (since 18.11). A step uses the built-in tools and permission rules its agent CLI is configured with. A file that still has them loads, and `validate` warns that they do nothing |
 | `cwd` | Working directory (default: the directory of the workflow file) |
 | `timeout` | For example `10m`. Default 30 minutes |
 | `irreversible` | `true` if the node does something that cannot be undone. Chief asks before running it; `confirm: false` skips that question |
@@ -228,17 +229,55 @@ tells it to ask first. You do not need to repeat any of that in your prompt.
 otherwise. They behave the same towards Chief (sessions, gates, pause and resume) and differ
 in what the CLI itself allows:
 
-| `agent` | CLI | `mcp:` restriction | `tools: none` / `read-only` | `tools: default` or a list | Cost reported |
-|---|---|---|---|---|---|
-| `claude-code` | `claude` | Other servers hidden | No built-in tools / read tools only | All tools | Yes |
-| `codex` | `codex` | Other servers switched off for the run | Read-only sandbox | `--sandbox workspace-write` | Tokens only |
-| `grok-build` | `grok` | Told in the prompt only | No auto-approval | `--always-approve` | Yes, unverified |
-| `antigravity` | `agy` | Told in the prompt only | `--mode plan` | `--mode auto` | Tokens only |
-| `opencode` | `opencode` | Other servers switched off for the run | `plan` agent | `--auto` | Yes |
-| `hermes` | `hermes` | Told in the prompt only | Toolsets from its own config (no per-run "none") | Same | Tokens only |
+| `agent` | CLI | `mcp:` restriction | Full autonomy passes | Cost reported |
+|---|---|---|---|---|
+| `claude-code` | `claude` | Other servers hidden | `--dangerously-skip-permissions` | Yes |
+| `codex` | `codex` | Other servers switched off for the run | `--dangerously-bypass-approvals-and-sandbox` | Tokens only |
+| `grok-build` | `grok` | Told in the prompt only | `--always-approve` (unverified) | Yes, unverified |
+| `antigravity` | `agy` | Told in the prompt only | `--dangerously-skip-permissions` | Tokens only |
+| `opencode` | `opencode` | Other servers switched off for the run | `--auto` | Yes |
+| `hermes` | `hermes` | Told in the prompt only | `--yolo` | Tokens only |
 
-`allowed-tools`, `disallowed-tools` and `permission-mode` apply to Claude Code only. Where the
-restriction is only told in the prompt, an agent could still call another server it is connected
+### Tools and permissions
+
+A step's built-in tools (reading and editing files, running commands, the web) and the rules about them
+**belong to the agent CLI**, the same way its MCP servers do: you set them up in the CLI itself
+(Claude Code's `permissions` in `~/.claude/settings.json`, Codex's `config.toml`, OpenCode's
+`permission` in `opencode.json`, …), and Chief does not choose them for a step. Chief only decides one
+thing, for every step, in **Settings › Agent CLIs › Agent permissions** (setting `agent-permissions`):
+
+- **Full autonomy** (`full`, the default): Chief passes the CLI's own approve-everything flag (the table
+  above). A step can do whatever the CLI can — edit files, run commands, use the web — with nobody asked.
+  A CLI's own deny rules may still apply, depending on the CLI.
+- **The agent's own rules** (`agent`): Chief passes none of those flags, so the CLI's configuration
+  decides. A run has nobody to answer a permission question, so anything that would ask is refused;
+  allow in the CLI what your steps need.
+
+**One switch per step turns the built-in tools off**: `tools: none`, or **Turn off the agent's built-in
+tools for this step** in the designer. That step gets no files, commands or web, whatever Agent
+permissions says; its MCP servers still follow `mcp:`, so a Slack summary can have `mcp: [slack]` and
+its tools off. Each CLI does the strictest it can, and the designer says which for the step's CLI:
+
+| CLI | Tools off means |
+|---|---|
+| Claude Code | **Off**: every built-in tool is denied |
+| Antigravity | **Read only**: `--mode plan`, no edits and no commands |
+| Codex | **Read only**: `--sandbox read-only` |
+| OpenCode | **Read only**: its `plan` agent, which cannot edit |
+| Grok Build | **Nothing approved**: no `--always-approve`, so its tool calls are not approved (unverified) |
+| Hermes | Hermes keeps the toolsets set up in its own config: it has no switch for one run |
+
+Full autonomy runs unattended steps with every approval given. If a step reads text you do not control
+(Slack, a pull request, a web page), turn its tools off if it does not need them, and consider the
+agent's own rules, gates before writes, and
+`irreversible` on steps that cannot be undone. Chief bot and Chief's own short agent calls (an `ask`
+gate's questions, takeaways) keep their own limits either way.
+
+Steps load your own Claude Code settings (`~/.claude/settings.json`: your hooks, permission rules and
+environment) unless **Use my Claude Code user settings in steps** is switched off in Settings › Agent
+CLIs › Claude Code (setting `claude-code.user-settings`).
+
+Where the MCP restriction is only told in the prompt, an agent could still call another server it is connected
 to; use one of the other CLIs for steps where that matters. Budgets limit only the CLIs that report
 cost. Details per CLI are in [docs/adapters/](adapters/).
 
@@ -409,6 +448,10 @@ Stop and ask.
 | `select` | A choice from a list | `from` (the list), `modes`, `message` | `{ selected, unselected, mode }` |
 | `approve` | Yes or no, optionally editing the value | `value`, `message` | `{ approved, value, text }`. A rejection cancels the run. Inside a `loop` there is a third answer, **Ask for changes** (see "Loops") |
 | `input` | Free text and optionally one of several options | `summary`, `options`, `message` | `{ text, option }` |
+
+From the command line an approve gate is answered with `chief gate approve <id>` / `chief gate reject
+<id>`, or with `chief gate answer <id>` and either `{"decision": "approve"}` or the shape the gate
+returns, `{"approved": true}` (`false` rejects; `text` and `value` go along as they are).
 
 ### Gates described in plain words (`ask`)
 
@@ -633,8 +676,11 @@ give one. The copy is removed when the run completes or is cancelled and kept wh
 failed run can be resumed where it stopped; `keep: true` always keeps it. The branch and every commit
 on it stay in the repository either way. `path` is written out; it cannot be a placeholder.
 
-Steps that need `git` or the GitHub CLI are agent steps with `tools: default` (or a list with
-`Bash`). A script step is sandboxed to its folder and cannot commit from a worktree.
+Steps that change the code, or need `git` or the GitHub CLI, are agent steps: with full autonomy (the
+default) they can edit and commit; with the agent's own rules, the CLI must allow editing files and the
+commands they run (see "Tools and permissions"). A step whose CLI refuses fails with `blocked` and the
+tools that were refused (see "When a step fails"). A script step is sandboxed to its folder and cannot
+commit from a worktree.
 
 ## Many runs at once
 
@@ -679,6 +725,15 @@ Switch it off for everything in Settings, for one workflow with `takeaway: false
 with `CHIEF_TAKEAWAYS=off`. It uses Chief bot's agent CLI and model.
 
 ## When a step fails
+
+A step fails when its agent CLI or script fails, when its result does not match its `output-schema`
+after a repair, and when the agent says it **could not do the task**. Every agent is told it may
+answer `{"status": "blocked", "reason": "…", "needed": "…"}` instead of a result — a tool it needed was
+refused, a file is missing, the instructions cannot be carried out — and the step then fails with that
+reason, what it needed, and the tools the CLI reports it refused. A loop stops there instead of going
+on to another round with nothing, and the steps after it do not run on an empty result. Allow what it
+needed in the agent CLI's own settings, or run with full autonomy (see "Tools and permissions"), then
+resume.
 
 A failed run can be resumed: completed steps keep their results, and only the failed step and the
 steps after it run again. Before resuming you can change the **model** and the **prompt** of any

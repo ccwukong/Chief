@@ -7,8 +7,6 @@ import { ADAPTER_NAMES, adapterBin, adapterFromEnv, getAdapterByBin } from "./ad
 import type { Store } from "./store/store.ts";
 import { which } from "./util/proc.ts";
 
-const foundLast = (store: Store): string[] => store.getSetting<string[]>("providers.found", []);
-
 /** What to look up on PATH when the stored path has gone. */
 const BARE_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
 
@@ -38,8 +36,6 @@ export function providerLocated(store: Store, name: string): boolean {
   const bin = adapterBin(store, name);
   return existsSync(bin) || !!which(bin);
 }
-
-export const providerFound = (store: Store, name: string): boolean => foundLast(store).includes(name);
 
 export const enabledProviders = (store: Store): string[] => ADAPTER_NAMES.filter((n) => !providerChosenOff(store, n));
 

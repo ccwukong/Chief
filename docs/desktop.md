@@ -112,8 +112,11 @@ almost nothing:
 3. does a release exist for `v<version>` yet?
 
 If the manifest's version is **higher** than the highest tag, that commit is a release: the workflow
-creates the tag `v<version>` on it, builds the app, verifies the `.dmg`, and publishes a release titled
-`chief <version>` whose notes are the version's own section of `CHANGELOG.md`. So shipping a version is
+first runs the whole e2e suite on macOS (it calls `ci.yml` with `e2e: true`, task 18.5), and only when
+that passes creates the tag `v<version>` on it, builds the app, verifies the `.dmg`, and publishes a
+release titled `chief <version>` whose notes are the version's own section of `CHANGELOG.md`. A red case
+stops the release before anything is tagged; fix it and push again. This is the one push to `main` that
+runs the suite: v0.5.1 shipped with 23 red cases because none did. So shipping a version is
 two steps, both ordinary git:
 
 ```sh

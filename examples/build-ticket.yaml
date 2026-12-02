@@ -24,7 +24,6 @@ nodes:
   - id: develop
     type: agent
     mcp: [atlassian]
-    tools: default
     timeout: 2h
     prompt: |
       Implement the Jira ticket {{inputs.ticket}} in this repository. You are on its own branch.

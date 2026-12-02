@@ -2,7 +2,7 @@
 // Must be the first import: it filters the `node:sqlite` warning before the store loads.
 import "./node-warnings.ts";
 import { writeFileSync } from "node:fs";
-import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "./engine/engine.ts";
+import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, settleCleanups, startRun } from "./engine/engine.ts";
 import { defaultWorkspace, expandDir } from "./paths.ts";
 import { addSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull } from "./ops.ts";
 import { askAboutRun } from "./ask.ts";
@@ -421,6 +421,8 @@ async function main(): Promise<number> {
       const id = num(sub, "run id");
       requestCancel(store, id);
       await waitWhile(store, id, (r) => r.status === "running");
+      // Cancelling a parked run starts its worktree removal here; the process must not exit before it is done (18.8).
+      await settleCleanups();
       const run = store.getRun(id)!;
       emit({ id, status: run.status }, () => `run ${id} is ${run.status}`);
       return 0;
@@ -537,12 +539,24 @@ async function main(): Promise<number> {
   throw new EngineError(`unknown command: ${args._.join(" ")}\n\n${HELP}`);
 }
 
+/**
+ * 18.15: exit only once what was printed has reached the pipe. `process.exit` drops whatever a pipe has not taken yet,
+ * so `chief runs show <id> --json | …` was cut at 64 KiB for a long run. Writes are ordered: an empty write's callback
+ * runs after everything written before it.
+ */
+function exitAfterFlush(code: number): void {
+  let pending = 2;
+  const done = () => { if (--pending === 0) process.exit(code); };
+  process.stdout.write("", done);
+  process.stderr.write("", done);
+}
+
 main().then(
-  (code) => process.exit(code),
+  (code) => exitAfterFlush(code),
   (e) => {
     const message = e instanceof EngineError ? e.message : e?.stack ?? String(e);
     if (asJson) process.stdout.write(JSON.stringify({ error: e?.message ?? String(e) }) + "\n");
     else process.stderr.write(`chief: ${message}\n`);
-    process.exit(e instanceof EngineError ? 1 : 70);
+    exitAfterFlush(e instanceof EngineError ? 1 : 70);
   },
 );

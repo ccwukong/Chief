@@ -52,24 +52,6 @@ export function cleanNode(n: any, inner = false): any {
   return out;
 }
 
-export interface Widening { node_id: string; what: string }
-
-const describe = (sb: any) => [sb?.network ? "network access" : null, sb?.write?.length ? `write to ${sb.write.join(", ")}` : null, sb?.env?.length ? `environment variables ${sb.env.join(", ")}` : null].filter(Boolean).join("; ");
-
-/** Script nodes (including map inner nodes and script compensations) that ask for more than the default sandbox. */
-export function widenings(nodes: any[]): Widening[] {
-  const out: Widening[] = [];
-  for (const top of nodes) {
-    const flat = (x: any): any[] => (x?.type === "for-each" ? [x.node] : x?.type === "loop" ? (x.nodes ?? []).flatMap(flat) : x?.type === "wait" ? [x.check] : [x]);
-    for (const n of flat(top)) {
-      if (!n) continue;
-      if (n.type === "script" && isWidened(n.sandbox)) out.push({ node_id: top.id, what: describe(n.sandbox) });
-      if (n.compensate?.run && isWidened(n.compensate.sandbox ?? n.sandbox) && !(n.type === "script" && !n.compensate.sandbox)) out.push({ node_id: `${top.id} (compensation)`, what: describe(n.compensate.sandbox ?? n.sandbox) });
-    }
-  }
-  return out;
-}
-
 export function newNode(kind: string, server: string | null, taken: Set<string>): NodeDef {
   const base = kind === "agent" ? (server ?? "agent") : kind;
   let id = base, i = 2;

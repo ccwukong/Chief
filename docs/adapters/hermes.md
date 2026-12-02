@@ -14,7 +14,7 @@ The adapter is `packages/chief/src/adapters/hermes.ts`. Select it with `agent: h
 
 ```sh
 hermes chat -q "<prompt>" --format stream-json \
-  [--resume <session-id>] [-m <model>]
+  [--resume <session-id>] [-m <model>] [--yolo]
 ```
 
 - **The prompt is an argument**, as the CLI documents for `-q`. Chief passes it as one argv entry
@@ -83,21 +83,25 @@ disables *all* customizations including MCP servers and requires an explicit mod
 the node in the prompt which servers it may use, or that it may use none. A Hermes step could still
 call any server that CLI is connected to.
 
-## Built-in tools: a documented limitation
+## Built-in tools
 
-Chief's default for an agent step is `tools: none`. **Hermes cannot be told that per run.** The
+**A step's toolsets are Hermes's own** (18.11): the adapter passes no `-t`, so a step runs with whatever
+toolsets the installation enables. With full autonomy (the setting `agent-permissions`, default) Chief adds
+`--yolo` ("bypass all dangerous command approval prompts"); with the agent's own rules it adds nothing.
+A step with its tools off (`tools: none`, 18.12) gets no `--yolo`; Hermes still keeps the toolsets set up
+in its own config, since it has no switch for one run.
+
+Before 18.11 Chief's default for an agent step was `tools: none`, and **Hermes could not be told that per
+run.** The
 documented `-t/--toolsets` only *enables* a comma-separated set; which toolsets exist is a property
 of the installation's `~/.hermes/config.yaml` (`hermes tools`), and there is no documented way to
 enable none and no read-only mode (the nearest is `--safe-mode`, which also drops the user's config,
 its MCP servers and its rule files, and requires `--model`).
 
-So the adapter passes **no `-t` at all**, and `tools: none`, `read-only`, `default` and a tool list
-all behave the same: **a Hermes step runs with whatever toolsets that installation has enabled**,
+So the adapter passes **no `-t` at all**, and before 18.11 `tools: none`, `read-only`, `default` and a tool
+list all behaved the same: **a Hermes step runs with whatever toolsets that installation has enabled**,
 including shell access if Hermes has it. Passing `-t` with the names Chief uses for Claude Code
-would be a lie. This is a documented limitation rather than a silent grant: it is in
-[README "Limits worth knowing"](../../README.md#limits-worth-knowing) and in the workflow guide's
-adapter table. Use Claude Code, Codex or OpenCode for steps where the absence of built-in tools is a
-security requirement.
+would be a lie. Since 18.11 every adapter works this way: a step's tools are the CLI's own.
 
 ## Not verified
 

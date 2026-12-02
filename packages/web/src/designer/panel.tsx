@@ -90,6 +90,17 @@ interface ModelChoice { value: string; label: string; description?: string }
 const modelCache = new Map<string, Promise<{ models: ModelChoice[]; note?: string }>>();
 
 /** Models offered by the node's agent CLI, via /api/models. */
+/** 18.12: what "tools off" comes to on each agent CLI: the strictest each one offers. */
+const TOOLS_OFF: Record<string, string> = {
+  "claude-code": "Claude Code: off. Every built-in tool is denied; only the MCP servers above are left.",
+  antigravity: "Antigravity: read only. It plans and reads, and makes no edits and runs no commands.",
+  codex: "Codex: read only. Its read-only sandbox: it can read, and cannot write.",
+  opencode: "OpenCode: read only. Its plan agent: it can read, and cannot edit.",
+  "grok-build": "Grok Build: nothing approved. Its tool calls are not approved, so they do not run.",
+  hermes: "Hermes keeps the toolsets set up in its own config: it has no switch for one run.",
+  default: "The strictest mode this agent CLI offers.",
+};
+
 export function ModelSelect({ adapter, value, onChange, testid, saySource = true }: {
   adapter: string; value: string | undefined; onChange: (v: string) => void; testid: string;
   /** Off where the caller already names the CLI. */
@@ -178,9 +189,25 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
         </Field>
         <ModelSelect testid={`${p}model`} adapter={node.agent ?? adapter} value={node.model} onChange={(v) => change({ model: v || undefined })} />
         <Field label="Tools" help="tools">
-          <Select data-testid={`${p}tools`}  value={Array.isArray(node.tools) ? "none" : node.tools ?? "none"} onChange={(e) => change({ tools: e.target.value === "none" ? undefined : e.target.value })}>
-            <option value="none">none</option><option value="read-only">read-only</option><option value="default">default</option>
-          </Select>
+          {/* 18.11: a step's tools and permissions are the agent CLI's own. 18.12: one switch turns them off for this step. */}
+          <p className="text-sm text-slate-600" data-testid={`${p}tools`}>
+            The agent CLI's own, as it is configured. Chief runs it with or without approvals: Settings › Agent CLIs.
+          </p>
+          <label className="mt-1 flex items-center gap-2 text-sm">
+            <Checkbox data-testid={`${p}tools-off`} checked={node.tools === "none"}
+              onCheckedChange={(v) => change({ tools: v ? "none" : undefined })} />
+            Turn off the agent's built-in tools for this step
+          </label>
+          {node.tools === "none" && (
+            <p className="mt-1 text-xs text-slate-600" data-testid={`${p}tools-off-means`}>{TOOLS_OFF[node.agent ?? adapter] ?? TOOLS_OFF.default}</p>
+          )}
+          {["tools", "allowed-tools", "disallowed-tools", "permission-mode"].some((k) => node[k] !== undefined && !(k === "tools" && node[k] === "none")) && (
+            <p className="mt-1 text-xs text-amber-800" data-testid={`${p}tools-old`}>
+              This step still sets {["tools", "allowed-tools", "disallowed-tools", "permission-mode"].filter((k) => node[k] !== undefined && !(k === "tools" && node[k] === "none")).join(", ")}, which does nothing now.{" "}
+              <Button variant="link" size="sm" className="h-auto px-0 text-xs" type="button" data-testid={`${p}tools-old-remove`}
+                onClick={() => change({ tools: undefined, "allowed-tools": undefined, "disallowed-tools": undefined, "permission-mode": undefined })}>Remove it</Button>
+            </p>
+          )}
         </Field>
       </div>
       <Field label="Output schema (JSON shorthand)" help="output-schema" hint='e.g. {"summary": "string", "items": [{"title": "string"}]}'>

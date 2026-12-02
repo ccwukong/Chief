@@ -35,6 +35,7 @@ export function adapterFromEnv(name: string): boolean {
 }
 
 export function getAdapter(store: Store, name: string): AgentAdapter {
+  if (name === "claude-code") return new ClaudeCodeAdapter(adapterBin(store, name), { userSettings: store.getSetting<boolean>("claude-code.user-settings", true) !== false });
   return getAdapterByBin(name, adapterBin(store, name));
 }
 

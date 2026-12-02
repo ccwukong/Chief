@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel } from "../helpers";
+import { showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -123,8 +123,9 @@ test("E6.3-1 the runs page lists runs with status and opens one", async ({ chief
   await expect(tid(page, "run-row-1")).toContainText("completed");
   await expect(tid(page, "run-row-2")).toContainText("gated");
   await expect(tid(page, "run-row-2")).toContainText("waiting gate");
-  // Cost is hidden (15.24); Tokens (15.33) and the tick column (15.90) make seven columns.
-  await expect(page.getByTestId("runs-table").locator("thead th")).toHaveCount(7);
+  // Cost is hidden (15.24); Tokens (15.33), the tick column (15.90) and Input data (0.4.5) make eight columns (18.6).
+  await expect(page.getByTestId("runs-table").locator("thead th")).toHaveCount(8);
+  await expect(page.getByTestId("runs-table").locator("thead")).toContainText("Input data");
   await expect(page.getByTestId("runs-table").locator("thead")).toContainText("Tokens");
   await expect(page.getByTestId("runs-table")).not.toContainText("Cost");
   await expect(page.getByTestId("runs-table")).not.toContainText("$");
@@ -149,7 +150,7 @@ edges: [first -> second]
   await tid(page, "input-set-workflow").selectOption("live");
   await tid(page, "new-run-inputs-view-json").click();
   await tid(page, "new-run-inputs").fill('{"who": "ana"}');
-  await tid(page, "input-set-start").click();
+  await saveAndStartInputSet(page);
   await expect(tid(page, "run-title")).toContainText("Run #1 · live");
   await page.evaluate(() => { (window as any).__notReloaded = true; });
 
@@ -412,7 +413,8 @@ test("E6.5-3 edges and panel edits end up in the saved definition", async ({ chi
   // The model is a dropdown filled from the agent CLI, not free text.
   await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
   await tid(page, "node-model").selectOption("sonnet");
-  await tid(page, "node-tools").selectOption("read-only");
+  // A step's tools are the agent CLI's own since 18.11: the panel says so and offers no choice.
+  await expect(tid(page, "node-tools")).toContainText("The agent CLI's own");
   await tid(page, "node-output-schema").fill('{"summary": "string", "items": [{"title": "string"}]}');
   await tid(page, "node-irreversible").check();
   await tid(page, "node-confirm").uncheck();
@@ -442,7 +444,7 @@ test("E6.5-3 edges and panel edits end up in the saved definition", async ({ chi
   expect(def.edges).toEqual([{ from: "plan", to: "choose" }]);
   const [plan, choose] = def.nodes;
   expect(plan).toMatchObject({
-    id: "plan", type: "agent", prompt: "Summarise my Slack for {{inputs.who}}.", mcp: ["slack", "github-custom"], model: "sonnet", tools: "read-only",
+    id: "plan", type: "agent", prompt: "Summarise my Slack for {{inputs.who}}.", mcp: ["slack", "github-custom"], model: "sonnet",
     "output-schema": { summary: "string", items: [{ title: "string" }] }, irreversible: true, confirm: false,
   });
   expect(choose).toMatchObject({ id: "choose", type: "gate", kind: "select", from: "{{nodes.plan.output.items}}", message: "Which ones?" });

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, fake, ROOT_DIR, test } from "../helpers";
 
-const SCHEMAS = ["agent", "assistant", "collection", "draft", "run", "system", "workflow"];
+const SCHEMAS = ["agent", "assistant", "digest", "draft", "input_set", "run", "system", "workflow"];
 const sqlite = (db: string, sql: string) => {
   const r = spawnSync("/usr/bin/sqlite3", [db, sql], { encoding: "utf8" });
   expect(r.status, r.stderr).toBe(0);
@@ -39,7 +39,8 @@ edges: [a -> s, s -> g]
   const db = join(chief.home, "chief.db");
   const tables = sqlite(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").split("\n");
   expect(tables).toEqual([
-    "agent__mcp_reads", "agent__mcp_servers", "assistant__messages", "assistant__threads", "collection__collections", "draft__entries",
+    "agent__mcp_reads", "agent__mcp_servers", "assistant__messages", "assistant__threads", "digest__patterns", "digest__takeaways", "draft__entries",
+    "input_set__sets",
     "run__events", "run__gates", "run__messages", "run__node_runs", "run__runs", "run__side_effects",
     "system__migrations", "system__settings",
     "workflow__definitions", "workflow__schedules", "workflow__script_approvals",
@@ -52,9 +53,9 @@ edges: [a -> s, s -> g]
   expect(Object.keys(doc.db.schemas).sort()).toEqual(SCHEMAS);
   expect(doc.db.schemas.run.map((t: any) => t.table)).toEqual(["events", "gates", "messages", "node_runs", "runs", "side_effects"]);
   expect(doc.db.schemas.workflow).toEqual([{ table: "definitions", rows: 1 }, { table: "schedules", rows: 1 }, { table: "script_approvals", rows: 1 }]);
-  expect(doc.db.schemas.collection).toEqual([{ table: "collections", rows: 0 }]);
+  expect(doc.db.schemas.input_set).toEqual([{ table: "sets", rows: 0 }]);
   expect(doc.db.schemas.run.find((t: any) => t.table === "runs").rows).toBe(1);
-  expect(chief.run(["doctor"]).stdout).toMatch(/schemas\s+agent \(2\), assistant \(2\), collection \(1\), draft \(1\), run \(6\), system \(2\), workflow \(3\)/);
+  expect(chief.run(["doctor"]).stdout).toMatch(/schemas\s+agent \(2\), assistant \(2\), digest \(2\), draft \(1\), input_set \(1\), run \(6\), system \(2\), workflow \(3\)/);
 
   // Only the store imports SQLite; the check is on imports, since other files mention the module in comments.
   const inside = (dir: string): string[] => {

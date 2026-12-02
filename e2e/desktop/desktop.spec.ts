@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { join } from "node:path";
-import { CLI, FAKE_CLAUDE, fake, openInputSetPanel } from "../helpers";
+import { CLI, FAKE_CLAUDE, fake, openInputSetPanel, saveAndStartInputSet } from "../helpers";
 import { expect, test, APP_DIR, ELECTRON_BIN, ROOT_DIR, VERSION } from "./helpers";
 /** Phase 10: the macOS desktop app. Cases launch the built app and run serially in one worker, sharing the build. */
 test.describe.configure({ mode: "serial" });
@@ -63,7 +63,8 @@ test("E10.2-1 one sidecar per app, on a port from its own stdout, over SSE", asy
   await openInputSetPanel(d.page);
   await d.page.getByTestId("input-set-workflow").selectOption("one");
   await d.page.evaluate(() => { (window as any).__notReloaded = true; });
-  await d.page.getByTestId("input-set-start").click();
+  // A new set is saved before a run starts from it (15.125, 18.6).
+  await saveAndStartInputSet(d.page);
   await expect(d.page.getByTestId("run-title")).toContainText("Run #1 · one");
   // The row's test id is by node-run id; `data-node-id` is the workflow's own step id (the tab carries it too).
   await expect(d.page.locator('[data-testid^="node-run-"][data-node-id="a"]'), "the step's row follows the run without a reload").toHaveAttribute("data-status", "running");
@@ -191,6 +192,8 @@ test("E10.4-2 exporting a workflow asks where to save the file", async ({ deskto
   const d = await desktop.launch();
   await d.page.goto(d.url + "/#/designer");
   await d.page.getByTestId("btn-import").click();
+  // The dialog opens on From templates since 0.5.1; the YAML box is the other tab (18.6).
+  await d.page.getByTestId("import-tab-yaml").click();
   await d.page.getByTestId("import-yaml").fill("name: exported\nnodes:\n  - { id: only, type: agent, prompt: x }\n");
   await d.page.getByTestId("import-load").click();
   await d.page.getByTestId("btn-export").click();

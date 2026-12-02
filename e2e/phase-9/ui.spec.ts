@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns } from "../helpers";
+import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -280,12 +280,13 @@ test("E9.3-3 a collection being prepared, settings and import text survive a ref
   await tid(page, "new-run-inputs").fill('{"who": "the whole team"}');
   await refresh(page);
   await openInputSetPanel(page);
-  await expect(tid(page, "input-set-name")).toHaveValue("The whole team");
+  // A new form's draft is kept per workflow (15.129), so it comes back once beta is chosen again (18.6).
   await tid(page, "input-set-workflow").selectOption("beta");
+  await expect(tid(page, "input-set-name")).toHaveValue("The whole team");
   await tid(page, "new-run-inputs-view-json").click();
   await expect(tid(page, "new-run-inputs")).toHaveValue('{"who": "the whole team"}');
 
-  await tid(page, "input-set-start").click();
+  await saveAndStartInputSet(page);
   await expect(tid(page, "run-status")).toHaveText("completed");
   expect(chief.calls()[0].prompt).toContain("hello the whole team");
   // Starting a run leaves the page on its Runs tab; the collection is on the other one.
@@ -690,8 +691,9 @@ test("E9.10-1 there is no Save button: a workflow built in the designer exists a
   await expect.poll(async () => (await node()).model).toBe("haiku");
   await tid(page, "node-mcp-atlassian").check();
   await expect.poll(async () => (await node()).mcp).toEqual(["slack", "atlassian"]);
-  await tid(page, "node-tools").selectOption("read-only");
-  await expect.poll(async () => (await node()).tools).toBe("read-only");
+  // 18.11: nothing to choose for tools; the step stores none.
+  await expect(tid(page, "node-tools")).toContainText("The agent CLI's own");
+  expect((await node()).tools).toBeUndefined();
   await wfTab(page);
   await tid(page, "wf-inputs").fill('{"who": "you"}');
   await expect.poll(async () => (await srv.api("GET", "/api/workflows/auto")).body.definition.inputs).toEqual({ who: "you" });
@@ -788,10 +790,19 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await tid(page, "help-wf-inputs").click();
   await page.mouse.move(5, 300);
   await expect(text("wf-inputs")).toHaveCount(0);
-  // Agent CLI has no "?", so the tab from Working directory reaches its dropdown, then the next "?".
+  // Agent CLI has no "?", so the tab reaches its dropdown, then the next "?". Between Working directory and it sit the
+  // Repository fields of 17.7, each with its own "?" (18.6: this case predates them).
   await tid(page, "wf-base-dir").focus();
-  await page.keyboard.press("Tab");
+  const passed: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
+    if (at === "wf-agent") break;
+    passed.push(String(at));
+  }
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("wf-agent");
+  expect(passed.every((id) => ["help-wf-repo", "wf-repo-path", "help-wf-repo-branch", "wf-repo-branch"].includes(id)), passed.join(", ")).toBe(true);
+  expect(passed[0], "the Repository field's own help comes first").toBe("help-wf-repo");
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("help-wf-inputs");
   await expect(tid(page, "help-wf-agent")).toHaveCount(0);
@@ -820,7 +831,7 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await shows("prompt", "What the agent should do");
   await shows("mcp", "Default: every server that CLI is connected to");
   await shows("model", "The list comes from the agent CLI itself");
-  await shows("tools", "read-only");
+  await shows("tools", "Chief does not choose them");
   await shows("output-schema", '"summary": "string"');
   await expect(tid(page, "help-compensate-prompt")).toHaveCount(0);
   await expect(tid(page, "help-node-id")).toHaveCount(0);
@@ -850,7 +861,11 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
 
   await tid(page, "workflows-tab-runs").click();
   await openInputSetPanel(page);
-  await shows("new-run-inputs", "What this run is about");
+  // A new data set starts empty since 15.125, and the help says so (18.6).
+  await shows("new-run-inputs", "A new data set starts empty");
+  // The panel is a modal side panel since 15.125: close it before leaving the page.
+  await page.keyboard.press("Escape");
+  await expect(tid(page, "input-set-panel")).toHaveCount(0);
   await tid(page, "nav-settings").click();
   await shows("setting-workspace-dir", "one subfolder per workflow");
   // The path tooltip belongs to the open CLI's card and names that CLI's own program.
@@ -1170,7 +1185,7 @@ test("E9.18-1 everything clickable shows the hand cursor", async ({ chief, boot,
   expect(await cursor("palette-agent")).toBe("grab");
   expect(await cursor("palette-mcp-slack")).toBe("default");
   await drop(page, "palette-agent", 320, 160);
-  for (const id of ["node-delete", "node-mcp-all", "node-model", "node-tools", "node-irreversible", "help-prompt"]) expect(await cursor(id), id).toBe("pointer");
+  for (const id of ["node-delete", "node-mcp-all", "node-model", "node-irreversible", "help-prompt"]) expect(await cursor(id), id).toBe("pointer");
   expect(await cursorOf('label:has([data-testid="node-mcp-all"])')).toBe("pointer");
   expect(await cursor("node-prompt")).toBe("text");
 
@@ -1178,7 +1193,8 @@ test("E9.18-1 everything clickable shows the hand cursor", async ({ chief, boot,
   // New input data set is on the Input data tab.
   await tid(page, "runs-tab-input-sets").click();
   for (const id of ["new-run-new", "workflow-panel-all", "runs-tab-runs"]) expect(await cursor(id), id).toBe("pointer");
-  await gotoRuns(page, srv.url);
+  // A hash change does not reload the page, which stays on the tab it shows (18.6): open the runs by their tab.
+  await tid(page, "runs-tab-runs").click();
   await expect(tid(page, "run-row-1")).toBeVisible();
   expect(await cursor("run-row-1")).toBe("pointer");
   await tid(page, "run-row-1").click();
@@ -1668,7 +1684,10 @@ test("E9.29-1 a button shows a spinner instead of its label while its action is 
   await page.goto(srv.url + "/#/runs");
   await openInputSetPanel(page);
   await expect(tid(page, "input-set-workflow")).toHaveValue("done");
+  // Start run is on the saved set (15.125): save the new one first (18.6).
+  await tid(page, "input-set-save").click();
   const start = tid(page, "input-set-start");
+  await expect(start).toBeEnabled();
 
   let release!: () => void;
   await page.route("**/api/runs", async (route) => {
@@ -1686,8 +1705,11 @@ test("E9.29-1 a button shows a spinner instead of its label while its action is 
   const busy = (await start.boundingBox())!;
   expect(Math.abs(busy.width - idle.width)).toBeLessThan(1);
   expect(Math.abs(busy.height - idle.height)).toBeLessThan(1);
+  // Start run saves the set before it starts the run, so the run request may not have arrived yet (18.6).
+  await expect.poll(() => typeof release).toBe("function");
   release();
-  await expect(tid(page, "new-run-error")).toHaveText("the server said no");
+  // The panel's error box is `input-set-error` since the panel replaced the old form (15.125).
+  await expect(tid(page, "input-set-error")).toHaveText("the server said no");
   await expect(start).not.toHaveAttribute("aria-busy", /./);
   await expect(start.getByText("Start run")).not.toHaveCSS("visibility", "hidden");
   await expect(start.getByTestId("spinner")).toHaveCount(0);
@@ -3148,22 +3170,24 @@ test("E15.49-1 a workflow that asks for nothing still starts, and every action i
 
   await expect(tid(page, "new-run-new")).toBeVisible();
   await tid(page, "new-run-new").click();
-  const start = (await tid(page, "input-set-start").boundingBox())!;
+  // A new form's one action is Save data set (15.125); it sits in the panel's foot, after the fields (18.6).
+  const save = (await tid(page, "input-set-save").boundingBox())!;
   const firstField = (await tid(page, "input-set-name").boundingBox())!;
-  expect(start.y, "the action is in the panel, after the fields").toBeGreaterThan(firstField.y);
+  expect(save.y, "the action is in the panel, after the fields").toBeGreaterThan(firstField.y);
 
   await tid(page, "input-set-workflow").selectOption("takes-none");
   await expect(tid(page, "new-run-inputs-no-fields")).toContainText("asks for no fields");
   await expect(tid(page, "new-run-inputs-form")).toHaveAttribute("data-fields", "0");
-  await expect(tid(page, "input-set-start")).toBeEnabled();
-  await tid(page, "input-set-start").click();
+  await saveAndStartInputSet(page);
   await expect(tid(page, "run-status")).toHaveText("completed", { timeout: 30_000 });
 
   await page.goto(srv.url + "/#/runs");
   await tid(page, "runs-tab-input-sets").click();
   await tid(page, "new-run-new").click();
   await tid(page, "input-set-workflow").selectOption("takes-inputs");
-  await expect(tid(page, "new-run-inputs-who-input")).toHaveValue("nobody");
+  await expect(tid(page, "new-run-inputs-who-input"), "a new set starts empty (15.125)").toHaveValue("");
+  await tid(page, "new-run-inputs-who-input").fill("nobody");
+  await tid(page, "input-set-save").click();
   await expect(tid(page, "input-set-start")).toBeEnabled();
 
   await page.setViewportSize({ width: 375, height: 800 });
@@ -3185,17 +3209,19 @@ test("E15.116-1 the inputs are asked as fields from the workflow's shape, and fo
     const open = tid(page, "new-run-inputs-field-collect-evidence.colleague_name");
     await expect(open).toBeVisible();
     await expect(tid(page, "new-run-inputs-section-collect-evidence")).toBeVisible();
-    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("peer");
+    // A new set starts empty (15.125); the workflow's own value is named once it is typed (18.6).
+    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("");
+    await tid(page, "new-run-inputs-collect-evidence.relationship-input").fill("peer");
     await expect(tid(page, "new-run-inputs-from-workflow-collect-evidence.relationship")).toBeVisible();
 
     await tid(page, "new-run-inputs-view-json").click();
     const box = tid(page, "new-run-inputs");
-    expect(JSON.parse(await box.inputValue())).toEqual({ "collect-evidence": { colleague_name: "", relationship: "peer" } });
+    expect(JSON.parse(await box.inputValue())).toEqual({ "collect-evidence": { relationship: "peer" } });
     await box.fill(JSON.stringify({ "collect-evidence": { colleague_name: "Dana", relationship: "peer" } }, null, 2));
     await tid(page, "new-run-inputs-view-form").click();
     await expect(tid(page, "new-run-inputs-collect-evidence.colleague_name-input")).toHaveValue("Dana");
     await expect(open).toBeVisible();
-    await tid(page, "input-set-start").click();
+    await saveAndStartInputSet(page);
     await expect(tid(page, "run-status")).toHaveText("completed", { timeout: 30_000 });
     expect(chief.calls()[0].prompt).toContain("about Dana");
 
@@ -3206,21 +3232,22 @@ test("E15.116-1 the inputs are asked as fields from the workflow's shape, and fo
     await openInputSetPanel(page);
     await tid(page, "input-set-workflow").selectOption("nested");
     await expect(tid(page, "new-run-inputs-collect-evidence.colleague_name-input")).toHaveValue("");
-    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("peer");
+    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input"), "a new set starts empty again").toHaveValue("");
 
     await tid(page, "input-set-workflow").selectOption("plain");
     await expect(tid(page, "new-run-inputs-form")).toHaveAttribute("data-fields", "0");
     await tid(page, "input-set-workflow").selectOption("nested");
-    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("peer");
+    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("");
 
     await tid(page, "new-run-inputs-collect-evidence.colleague_name-input").fill("Sam");
     await tid(page, "input-set-workflow").selectOption("plain");
     await tid(page, "input-set-workflow").selectOption("nested");
     await expect(tid(page, "new-run-inputs-collect-evidence.colleague_name-input")).toHaveValue("Sam");
 
-    await tid(page, "new-run-inputs-shape").click();
+    // The control is "Clear the values" since 15.125: it empties every field rather than refilling the workflow's (18.6).
+    await tid(page, "input-set-inputs-shape").click();
     await expect(tid(page, "new-run-inputs-collect-evidence.colleague_name-input")).toHaveValue("");
-    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("peer");
+    await expect(tid(page, "new-run-inputs-collect-evidence.relationship-input")).toHaveValue("");
   } finally {
     await srv.stop();
   }

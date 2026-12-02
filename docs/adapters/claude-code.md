@@ -9,7 +9,8 @@ The adapter is `packages/chief/src/adapters/claude-code.ts`; minimum supported v
 ```sh
 claude -p --output-format stream-json --verbose \
   --disable-slash-commands --permission-prompts none \
-  [--model <alias|id>] [--resume <session-id>] [--permission-mode <mode>] \
+  [--setting-sources project,local] [--dangerously-skip-permissions] \
+  [--model <alias|id>] [--resume <session-id>] \
   [--allowedTools <…>] [--disallowedTools <…>] \
   [--strict-mcp-config --mcp-config '<json>']
 ```
@@ -19,6 +20,12 @@ claude -p --output-format stream-json --verbose \
 - `--permission-prompts none`: anything that would prompt is denied automatically. Denied calls are
   listed in the result's `permission_denials`.
 - `--disable-slash-commands` keeps skills out of the session.
+- `--setting-sources project,local` is passed when the setting `claude-code.user-settings` is false
+  (Settings › Agent CLIs › Claude Code, task 18.4). The user's own `~/.claude/settings.json` — their
+  hooks, permission rules and environment — is then not loaded for steps or Chief bot, so a step runs the
+  same for anyone. It is on by default because some people keep their provider, proxy or environment
+  there. Found 2026-12-02: a user-level hook rewrote the commands inside a step. `--bare` would do more
+  but skips the keychain (see below).
 - Sessions are stored per working directory, so a resume must use the same `cwd` as the first call.
   Chief stores the node's `cwd` on the node run.
 
@@ -125,14 +132,40 @@ error; this only applies to the node's own servers.
 MCP server from the session (`mcp_servers: []` in the init line), so a node could never reach its
 connectors. This was found by the real-CLI e2e case E2.2-5, not by the first spike.
 
-Chief hides built-in tools with `--disallowedTools` instead. The node's `tools` field maps to:
+**A workflow step passes no built-in tool rule at all since 18.11**: its tools and permissions are Claude
+Code's own, from its settings files. With full autonomy (the setting `agent-permissions`, default) Chief
+adds `--dangerously-skip-permissions`; with the agent's own rules it adds nothing, and anything that would
+ask is refused under `--permission-prompts none` (the refusal is in `permission_denials`, and the step
+fails with `blocked`). The step's MCP servers are still scoped with `--allowedTools` / `--disallowedTools
+mcp__<prefix>` as above.
+
+A step with its tools off (`tools: none`, 18.12) gets the `none` row of the table below and no
+`--dangerously-skip-permissions`: every built-in tool denied, its MCP servers still scoped.
+
+The table below is also what **Chief bot and Chief's own short calls** use (an `ask` gate's questions,
+takeaways, compaction, Refine), which keep their own limits. Chief hides built-in tools with
+`--disallowedTools` instead of `--tools`; the request's tool set maps to:
 
 | `tools:` | Hidden | Allowed without prompting |
 |---|---|---|
 | `none` (default) | acting tools and read tools | none |
 | `read-only` | acting tools | `Read`, `Grep`, `Glob` |
-| `default` | nothing | nothing extra |
+| `default` | nothing | every built-in tool, acting and read (18.3) |
 | a list | acting and read tools not in the list | the listed tools |
+
+**`default` passes every built-in tool in `--allowedTools`.** Until 18.3 it passed nothing, leaving each
+tool to Claude Code's own prompting — which, under `--permission-prompts none`, is a refusal. A step that
+had to write or run a command was refused every call (found 2026-12-02 in a real run: every Edit and Bash
+call denied, three rounds of a loop paid for, nothing written). The user's own deny rules still apply,
+since a deny rule outranks an allow rule.
+
+**Chief bot's read-only tools are held to its folder** (18.9). For the bot, `read-only` passes
+`Read(//<folder>/**)`, `Grep(//<folder>/**)` and `Glob(//<folder>/**)` instead of the bare names, and
+denies the protected paths that lie inside the folder (`//` starts an absolute path in a permission
+rule). The bare names are neither allowed nor denied: a deny rule outranks every allow rule, so
+denying `Read` would take the folder's rule away too. Verified against the real CLI (haiku,
+2026-12-02): a read and a search outside the folder were denied and listed in `permission_denials`, a
+read inside it worked.
 
 "Acting tools" is a fixed list in the adapter (`Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`,
 `WebSearch`, `Task`, `Workflow`, …). Unknown names in the deny list are ignored by the CLI, and a

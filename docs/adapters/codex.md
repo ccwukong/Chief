@@ -13,7 +13,7 @@ The adapter is `packages/chief/src/adapters/codex.ts`. Select it per workflow or
 
 ```sh
 codex exec [resume <thread-id>] --json --skip-git-repo-check \
-  [-m <model>] [--sandbox workspace-write] \
+  [-m <model>] [--dangerously-bypass-approvals-and-sandbox] \
   [-c mcp_servers.<name>.enabled=<true|false>]... -
 ```
 
@@ -51,9 +51,12 @@ only the node's servers are enabled.
 
 ## Built-in tools
 
-Codex has its own sandbox, read-only by default. A node with `tools: default` or an explicit tool
-list gets `--sandbox workspace-write`; otherwise the default is kept. Chief's `allowed-tools`,
-`disallowed-tools` and `permission-mode` fields are Claude Code concepts and are ignored here.
+A step's tools, approvals and sandbox are Codex's own (18.11). With full autonomy (the setting
+`agent-permissions`, default) Chief passes `--dangerously-bypass-approvals-and-sandbox`, Codex's
+approve-everything flag, which also runs outside its sandbox; with the agent's own rules it passes
+nothing, and Codex's `config.toml` decides (read-only sandbox unless it says otherwise). A step with its
+tools off (`tools: none`, 18.12) gets `--sandbox read-only` and no approve-everything flag, named so the
+config cannot widen it. Unverified, like the rest of this adapter.
 
 ## Not verified
 

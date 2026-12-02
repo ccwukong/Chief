@@ -63,7 +63,9 @@ export class AntigravityAdapter implements AgentAdapter {
     const args = ["--print=", "--input-format", "stream-json", "--output-format", "stream-json"];
     if (req.model) args.push("--model", req.model);
     if (req.resumeSessionId) args.push("--conversation", req.resumeSessionId);
-    args.push("--mode", req.builtinTools === "default" || Array.isArray(req.builtinTools) ? "auto" : "plan");
+    // 18.11: a step gets agy's approve-everything flag, or nothing (agy's own mode and rules decide).
+    if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions"); }
+    else args.push("--mode", req.builtinTools === "default" || Array.isArray(req.builtinTools) ? "auto" : "plan");
     return args;
   }
 

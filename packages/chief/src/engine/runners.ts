@@ -206,7 +206,8 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
   }
 
   const cwd = state().cwd ?? agentFolder(node, ctx.baseDir);
-  const builtin = node.tools ?? "none";
+  // 18.11: a step's tools and permissions are the agent CLI's; Chief only says whether it runs with full autonomy.
+  const autonomy: "full" | "agent" = ctx.store.getSetting<string>("agent-permissions", "full") === "agent" ? "agent" : "full";
 
   for (;;) {
     ctx.store.updateNodeRun(nr.id, { state: { ...state(), cwd, prompt_sent: true } });
@@ -214,8 +215,8 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     reload();
 
     const res = await adapter.run({
-      prompt: prompt!, resumeSessionId: resume, model: node.model, servers, allServers: all, unrestricted, builtinTools: builtin,
-      allowedTools: node["allowed-tools"], disallowedTools: node["disallowed-tools"], permissionMode: node["permission-mode"],
+      // 18.12: `tools: none` is the one switch a step has: no built-in tools, whatever Agent permissions says.
+      prompt: prompt!, resumeSessionId: resume, model: node.model, servers, allServers: all, unrestricted, builtinTools: node.tools === "none" ? "none" : "agent", autonomy,
       cwd, timeoutMs: parseDuration(node.timeout, 30 * 60_000),
       shouldStop: () => shouldStop(ctx),
       onSpawn: (child) => ctx.store.updateNodeRun(nr.id, { state: { ...state(), child } }),
@@ -271,7 +272,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       // Only a server this node was given counts as unavailable.
       const lost = value.status === "mcp_unavailable" && servers.some((s) => sameServer(s, value.server));
       if (value.status === "mcp_unavailable" && !lost) delete value.status;
-      if (mode === "forward" && value.status !== "needs_input" && !lost) {
+      if (mode === "forward" && value.status !== "needs_input" && value.status !== "blocked" && !lost) {
         const issues = validateShorthand(node["output-schema"], value);
         if (issues.length) problem = `the JSON does not match the expected shape (${issues.slice(0, 5).join("; ")})`;
       }
@@ -293,6 +294,12 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     if (mode === "forward") recordSideEffects(ctx, nr, value.side_effects);
     if (value.status === "mcp_unavailable") {
       return fail(ctx, nr, `MCP server "${String(value.server ?? "unknown")}" is not available in ${adapterName}: ${String(value.error ?? "no error message given")}`);
+    }
+    // 18.2: a step that could not do its task is a failure, not a result the next step or round builds on.
+    if (value.status === "blocked") {
+      const denied = [...new Set(res.denials ?? [])];
+      const needed = value.needed ? ` Needed: ${String(value.needed)}.` : "";
+      return fail(ctx, nr, `blocked: ${String(value.reason ?? "the agent could not do the task and gave no reason")}.${needed}${denied.length ? ` ${adapterName} denied: ${denied.join(", ")}.` : ""}`);
     }
     if (mode === "forward" && value.status === "needs_input") {
       openGate(ctx, { nodeRun: nr, kind: "approve", reason: "needs_input", payload: { message: String(value.question ?? "The agent needs your input."), value: value.proposed ?? null } });

@@ -116,7 +116,7 @@ test("E2.2-2 file-configured servers are passed with a generated config in stric
   expect(argv).toContain("--strict-mcp-config");
   expect(JSON.parse(flagValues(argv, "--mcp-config")![0])).toEqual({ mcpServers: { "local-files": def } });
   expect(flagValues(argv, "--allowedTools")).toEqual(["mcp__local-files"]);
-  expect(flagValues(argv, "--disallowedTools")!.filter((t) => t.startsWith("mcp__"))).toEqual([]);
+  expect((flagValues(argv, "--disallowedTools") ?? []).filter((t) => t.startsWith("mcp__"))).toEqual([]);
 });
 
 test("E2.2-3 a node restricted to no MCP servers loads none", ({ chief }) => {
@@ -310,39 +310,44 @@ test("E2.4-2 an effect reported twice is recorded once", ({ chief }) => {
   expect(d.side_effects.map((e: any) => e.kind)).toEqual(["jira_comment", "jira_transition"]);
 });
 
-test("E2.5-1 by default an agent node has no built-in tools beyond tool search", ({ chief }) => {
+test("E2.5-1 a step uses Claude Code's own tools, with full autonomy by default (18.11)", ({ chief }) => {
   one(chief, "tools-default", "prompt: x\nmcp: []");
-  const argv = chief.calls()[0].argv;
+  let argv = chief.calls()[0].argv;
   expect(argv).not.toContain("--tools");
-  expect(flagValues(argv, "--disallowedTools")).toEqual(expect.arrayContaining(["Bash", "Edit", "Write", "WebFetch", "Task", "Read", "Grep", "Glob"]));
-  expect(argv).not.toContain("--allowedTools");
-  // Hiding every built-in tool breaks tool search in the real CLI, so three inert ones stay visible.
-  for (const keep of ["ToolSearch", "ListAgents", "ReportFindings", "TaskStop"]) expect(flagValues(argv, "--disallowedTools")).not.toContain(keep);
+  expect(argv, "every approval given up front").toContain("--dangerously-skip-permissions");
+  // Chief adds no rule about built-in tools: only the MCP servers it was not given are hidden, and here it has none.
+  for (const t of ["Bash", "Edit", "Write", "Read"]) {
+    expect(flagValues(argv, "--allowedTools") ?? [], t).not.toContain(t);
+    expect(flagValues(argv, "--disallowedTools") ?? [], t).not.toContain(t);
+  }
+
+  // The agent's own rules: no approve-everything flag, and still no tool rule of Chief's.
+  expect(chief.run(["settings", "set", "agent-permissions", '"agent"']).code).toBe(0);
+  one(chief, "tools-agent", "prompt: x\nmcp: []");
+  argv = chief.calls().at(-1)!.argv;
+  expect(argv).not.toContain("--dangerously-skip-permissions");
+  expect(argv).toEqual(expect.arrayContaining(["--permission-prompts", "none"]));
+  expect(flagValues(argv, "--disallowedTools") ?? []).not.toContain("Bash");
 });
 
-test("E2.5-2 the tools field maps to the built-in tool set", ({ chief }) => {
-  one(chief, "ro", "prompt: x\nmcp: []\ntools: read-only");
-  let argv = chief.calls().at(-1)!.argv;
-  expect(flagValues(argv, "--allowedTools")).toEqual(["Read", "Grep", "Glob"]);
-  expect(flagValues(argv, "--disallowedTools")).toEqual(expect.arrayContaining(["Bash", "Edit", "Write"]));
-  expect(flagValues(argv, "--disallowedTools")).not.toEqual(expect.arrayContaining(["Read"]));
-
-  one(chief, "full", "prompt: x\nmcp: []\ntools: default");
-  argv = chief.calls().at(-1)!.argv;
-  expect(argv).not.toContain("--disallowedTools");
-  expect(argv).not.toContain("--allowedTools");
-
-  one(chief, "listed", "prompt: x\nmcp: []\ntools: [Bash, Read]");
-  argv = chief.calls().at(-1)!.argv;
-  expect(flagValues(argv, "--allowedTools")).toEqual(["Bash", "Read"]);
-  const hidden = flagValues(argv, "--disallowedTools")!;
-  expect(hidden).toEqual(expect.arrayContaining(["Edit", "Write", "Grep", "Glob"]));
-  expect(hidden).not.toContain("Bash");
-  expect(hidden).not.toContain("Read");
+test("E2.5-2 a step's tools field no longer reaches the CLI, and validating it says so (18.11)", ({ chief }) => {
+  // `tools: none` is the step's off switch since 18.12 (E18.12-1); every other value does nothing.
+  for (const [name, tools] of [["ro", "read-only"], ["full", "default"], ["listed", "[Bash, Read]"]]) {
+    const imported = chief.importWorkflow(`name: ${name}\nnodes:\n  - { id: a, type: agent, mcp: [], tools: ${tools}, prompt: 'x ${fake({ output: { ok: true } })}' }\n`);
+    expect(imported.code, "an older file still loads").toBe(0);
+    expect(imported.stdout + imported.stderr).toContain("`tools` does nothing since 18.11");
+    expect(chief.run(["run", name]).code).toBe(0);
+    const argv = chief.calls().at(-1)!.argv;
+    expect(argv, name).toContain("--dangerously-skip-permissions");
+    for (const t of ["Bash", "Read", "Edit"]) {
+      expect(flagValues(argv, "--allowedTools") ?? [], `${name}: ${t}`).not.toContain(t);
+      expect(flagValues(argv, "--disallowedTools") ?? [], `${name}: ${t}`).not.toContain(t);
+    }
+  }
   for (const call of chief.calls()) expect(call.argv).not.toContain("--tools");
 });
 
-test("E2.5-3 per-node tool rules, permission mode, model and cwd are passed through", ({ chief }) => {
+test("E2.5-3 a step's model and cwd are passed through; its old tool rules and permission mode are not (18.11)", ({ chief }) => {
   mkdirSync(join(chief.dir, "repo"));
   one(chief, "pass", [
     "prompt: x", "mcp: [slack]", "model: opus", "cwd: repo", "permission-mode: acceptEdits",
@@ -350,9 +355,12 @@ test("E2.5-3 per-node tool rules, permission mode, model and cwd are passed thro
   ].join("\n"));
   const call = chief.calls()[0];
   expect(flagValues(call.argv, "--model")).toEqual(["opus"]);
-  expect(flagValues(call.argv, "--permission-mode")).toEqual(["acceptEdits"]);
-  expect(flagValues(call.argv, "--allowedTools")).toEqual(expect.arrayContaining(["Bash(git status)", "mcp__claude_ai_Slack"]));
-  expect(flagValues(call.argv, "--disallowedTools")).toContain("mcp__claude_ai_Slack__slack_send_message");
+  expect(call.argv, "the CLI's own permissions apply").not.toContain("--permission-mode");
+  expect(flagValues(call.argv, "--allowedTools"), "only the step's MCP server").toEqual(["mcp__claude_ai_Slack"]);
+  expect(flagValues(call.argv, "--disallowedTools") ?? []).not.toContain("mcp__claude_ai_Slack__slack_send_message");
   expect(realpathSync(call.cwd)).toBe(realpathSync(join(chief.dir, "repo")));
   expect(call.argv).toEqual(expect.arrayContaining(["--permission-prompts", "none", "--disable-slash-commands"]));
+  const v = chief.run(["workflow", "validate", "pass", "--json"]).json();
+  expect(v.warnings.join("\n")).toContain("`allowed-tools`, `disallowed-tools`, `permission-mode` do nothing since 18.11");
 });
+

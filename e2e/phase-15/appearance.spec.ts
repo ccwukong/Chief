@@ -461,11 +461,15 @@ test("E15.79-1 every card has its inside margin, and no rail caption is clipped 
     for (const path of ["/#/runs", "/#/runs/1/full", "/#/settings", "/#/schedules"]) {
       await page.goto(srv.url + path);
       await expect(tid(page, "sidenav")).toBeVisible();
-      // The Runs page's card is the input data set editor on its Input data tab.
-      if (path === "/#/runs") await openInputSetPanel(page);
+      // The Runs page's editor is a right side panel since 15.125, not a card (18.6): its body has the same margin.
+      if (path === "/#/runs") {
+        await openInputSetPanel(page);
+        const body = await tid(page, "input-set-panel").locator(":scope > div.overflow-y-auto").evaluate((e) => getComputedStyle(e).paddingLeft);
+        expect(body, "the panel's body has inside margin").toBe("16px");
+      }
       const pads = await page.locator("[class*='bg-card']").evaluateAll((els) =>
         els.map((e) => { const cs = getComputedStyle(e); return `${cs.paddingTop} ${cs.paddingLeft}`; }));
-      expect(pads.length, `${path} has a card`).toBeGreaterThan(0);
+      if (path !== "/#/runs") expect(pads.length, `${path} has a card`).toBeGreaterThan(0);
       for (const p of pads) expect(p, `a card on ${path} has inside margin`).toBe("16px 16px");
     }
 
@@ -594,7 +598,8 @@ test("E15.83-1 a button is shadcn's button: its fill, its radius and its focus r
   const read = () => page.evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
     // By test id: `main button` would match a transparent, rounded-full "?" tooltip first.
-    const b = document.querySelector<HTMLElement>("[data-testid='new-run-start']")!;
+    // The new set's one filled button is Save data set since 15.125 (18.6).
+    const b = document.querySelector<HTMLElement>("[data-testid='input-set-save']")!;
     const bs = getComputedStyle(b);
     return {
       primary: cs.getPropertyValue("--primary").trim(), ring: cs.getPropertyValue("--ring").trim(),

@@ -10,7 +10,11 @@ export type AgentEvent =
   | { type: "tool_result"; is_error: boolean; content?: string }
   | { type: "result"; is_error: boolean; cost_usd: number };
 
-export type BuiltinTools = "none" | "read-only" | "default" | string[];
+/**
+ * `agent` (18.11): Chief adds no rule about built-in tools; the CLI's own configuration decides. That is how a workflow
+ * step runs. The other values are for Chief's own agent calls and Chief bot, which keep their limits.
+ */
+export type BuiltinTools = "agent" | "none" | "read-only" | "default" | string[];
 
 export interface AgentRequest {
   prompt: string;
@@ -23,6 +27,16 @@ export interface AgentRequest {
   /** Every server known for this adapter (the rest are hidden from the node). */
   allServers: McpServerRow[];
   builtinTools: BuiltinTools;
+  /**
+   * 18.9: with read-only tools, where reading is allowed (`allow`: folders) and where it is not (`deny`: protected
+   * paths inside them). Only Claude Code can limit reads by path; the other adapters ignore it.
+   */
+  readScope?: { allow: string[]; deny: string[] };
+  /**
+   * 18.11, with `builtinTools: "agent"`: `full` passes the CLI's own approve-everything flag (setting `agent-permissions`,
+   * the default), `agent` passes none, so the CLI's configuration and its own approvals decide.
+   */
+  autonomy?: "full" | "agent";
   allowedTools?: string[];
   disallowedTools?: string[];
   permissionMode?: string;

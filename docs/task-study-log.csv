@@ -1,0 +1,3 @@
+date,person,role,task,label,how_often,tools,minutes,chief_today,why_not
+2026-12-07,example-em,engineering manager,morning triage of Slack and Jira,do for me,daily,"Slack, Jira",25,partly,needs my approval in Slack not in Chief
+2026-12-07,example-em,engineering manager,1:1 prep: what did my report ship this sprint,ask,weekly,"Jira, GitHub",15,no,a question answered now is not a workflow

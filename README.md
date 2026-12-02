@@ -46,8 +46,9 @@ needs nothing in the engine.
 - **Chief owns** the workflow, the run, a full record of every run, the questions to you (gates),
   token and cost accounting, and pause, resume and cancel.
 - **The agent CLI owns** model access, connections to other services through MCP servers (Slack,
-  GitHub, Jira, Google Drive, …) and running tools. Chief has no MCP configuration of its own: it
-  uses the servers your CLI is connected to and only tells the CLI which of them a step may use.
+  GitHub, Jira, Google Drive, …), its built-in tools and the rules about them. Chief has no MCP or tool
+  configuration of its own: it uses what your CLI is set up with, tells the CLI which MCP servers a step
+  may use, and runs it with full autonomy or with the CLI's own rules (Settings › Agent CLIs).
 - **Everything is local.** One process and one SQLite file. No cloud service, no account.
 
 | Design a workflow | Answer a gate while it runs |
@@ -286,8 +287,11 @@ with the team and estimated (`feature-to-jira`, also in the
 pull request in its own copy of the repository (`build-ticket`); a pull request reviewed and fixed in
 rounds, merged and closed (`review-pr`); and a scheduled workflow that picks up whatever is waiting
 for review (`review-board`). They use only general steps (loop, wait, workflow, `when`, `repo`), so the same
-shape fits other processes; they have not been run against real services, so read the prompts and
-set `repo.path` before trusting them.
+shape fits other processes. Against real services so far: the three daily triages and
+`feature-to-jira` (as templates, up to the gate before their first write), and `review-board` (against
+a real Jira project, with a stand-in for the reviews it starts, which found and fixed its once-only
+key). `build-ticket` and `review-pr` write to a Jira ticket and have not run for real yet, so read the
+prompts and set `repo.path` before trusting them.
 
 ## Workflow templates
 
@@ -332,11 +336,11 @@ services each step may use, any script — because using it is your own responsi
   ["One workflow, several agent CLIs"](docs/workflow-guide.md#one-workflow-several-agent-clis).
 - **Runs.** A collapsible **Workflows** column on the left filters the page by workflow (with counts
   and quick links to open a workflow in the designer or create a new one). The page has two tabs:
-  **Input data** (default) and **Runs**. Under **Input data**, you prepare named **input data sets**
-  for a workflow over time in a horizontally resizable right side-panel with a **Form | JSON** switch:
-  a new form stores nothing until you press **Save data set**, after which edits save themselves and
-  the action becomes **Start run** (a run that lacks a required or referenced input is refused before
-  it starts). Under **Runs**, click a run in the list and it opens in a horizontally resizable panel
+  **Runs** (the default) and **Input data**. Under **Input data**, you prepare named **input data
+  sets** for a workflow over time in a horizontally resizable right side-panel with a **Form | JSON**
+  switch: a new set starts empty and stores nothing until you press **Save data set**, after which
+  edits save themselves and the action becomes **Start run**, available once every field has a value in
+  the set (the workflow's own default does not count). Under **Runs**, click a run in the list and it opens in a horizontally resizable panel
   beside the list, so the list stays: another row or the arrow keys change the run, Escape closes it,
   and **Open full page** shows the run alone. **Run again** on a run starts a new run of the same
   workflow with the same inputs, for the next round of something like a pull request review. The run
@@ -411,6 +415,7 @@ chief run daily-slack                          # runs until the first gate
 chief gate list                                # what is waiting for you
 chief gate show 1
 chief gate answer 1 '{"mode":"one-by-one","selected":[0,2]}'
+chief gate answer 2 '{"approved":true}'          # an approve gate; or chief gate approve 2
 chief runs show 1                              # steps, tokens, cost, side effects
 chief runs replay 1                            # everything that was sent and received, in order
 ```
@@ -507,15 +512,25 @@ The record contains whatever the agents read (for example Slack messages). It st
 
 ## Safety model
 
-- **Agents can be scoped per step.** By default a step may use all MCP servers the agent CLI is
+- **A step runs with full autonomy by default.** Its built-in tools and permission rules are the agent
+  CLI's own, set up in that CLI, and Chief passes the CLI's approve-everything flag, so a step can edit
+  files, run commands and use the web with nobody asked. **Settings › Agent CLIs › Agent permissions**
+  switches every step to the CLI's own rules instead, where anything that would ask is refused.
+- **One switch turns a step's tools off.** `tools: none` (a checkbox in the designer) gives that step no
+  files, commands or web, whatever Agent permissions says: use it for a step that reads text you do not
+  control (Slack, pull requests, web pages). It is fully off on Claude Code, read only on Antigravity,
+  Codex and OpenCode, nothing approved on Grok Build; Hermes keeps the toolsets set up in its own config.
+- **MCP servers can be scoped per step.** By default a step may use all MCP servers the agent CLI is
   connected to; listing servers in its `mcp:` field hides every other one from it (Grok Build,
-  Antigravity and Hermes can only be told which ones to use, see "Limits worth knowing"). By default
-  it has none of the CLI's built-in tools (no shell, no file writes); Antigravity and OpenCode keep
-  their read tools and run in their planning mode, which changes nothing, and **Hermes runs with
-  whatever toolsets its own configuration enables** (Hermes has no per-run switch to turn them off;
-  see "Limits worth knowing").
+  Antigravity and Hermes can only be told which ones to use, see "Limits worth knowing").
 - **Agents ask before writing** when the prompt tells them to: the agent returns a question, Chief
   opens a gate, and your answer resumes the same agent session.
+- **A step that cannot do its task fails.** An agent whose tools were refused, or that cannot carry out
+  its instructions, answers `blocked` with the reason; the step fails with it and the refused tools, and
+  nothing after it runs on an empty result.
+- **Chief bot reads only its own folder.** With its default read-only tools on Claude Code, reading and
+  searching are limited to the folder it works in, and protected paths inside it (credentials, the
+  CLIs' own folders, Chief's home) are denied. The other CLIs cannot limit reading by path.
 - **Steps marked `irreversible`** need your confirmation before they run.
 - **Script steps always run in a sandbox.** No network, and file operations only in the step's
   working directory and a scratch directory, unless the step widens this and you approve it.
@@ -534,13 +549,13 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **Grok Build, Antigravity and Hermes scope MCP servers by instruction only.** Their CLIs cannot hide a
   configured server for one run, so the step is told which servers it may use.
   Claude Code, Codex and OpenCode hide the other servers.
-- **Hermes cannot be told to use no built-in tools.** Its documented `-t/--toolsets` only enables
-  toolsets, and the enabled set is a property of its own `~/.hermes/config.yaml`; there is no
-  per-run "none" and no read-only mode. A Hermes step therefore runs with whatever toolsets Hermes
-  has enabled, including shell access if it has it. Use another CLI for steps where that matters.
-- **Revert is best effort.** It runs the compensation each step declares. Effects marked
-  irreversible, effects of steps without a compensation, and compensations that fail are listed for
-  you to handle by hand.
+- **With the agent's own rules, each CLI decides what it does with a question it cannot ask.** Claude
+  Code refuses it; how OpenCode, Antigravity, Codex, Grok Build and Hermes behave headless without their
+  approve-everything flag has not been checked by Chief. Full autonomy, the default, does not depend
+  on it.
+- **Writes are recorded, not undone.** Every write a step reports is kept in the run's record as a side
+  effect, and a step marked `irreversible` asks before it runs; Chief has no revert (it was removed in
+  0.4.3), so undoing a write is yours to do from that record.
 - **Cost is what the CLI reports.** Claude Code and OpenCode report cost per call. Codex,
   Antigravity and Hermes report tokens only, so budgets do not limit those three. Grok Build's stream
   is read for tokens and cost, but that adapter is unverified: do not rely on a budget to stop it.
@@ -556,7 +571,9 @@ The record contains whatever the agents read (for example Slack messages). It st
 ## Development
 
 See [AGENTS.md](AGENTS.md) for the development standard, [docs/dev-plan.md](docs/dev-plan.md) for
-the plan and status, and [docs/e2e-test-plan.md](docs/e2e-test-plan.md) for the test cases.
+the plan and status, and [docs/e2e-test-plan.md](docs/e2e-test-plan.md) for the test cases. What to
+build next is decided by measuring how much of each role's work Chief can carry:
+[docs/task-study.md](docs/task-study.md) is the method and the measures the work is judged by.
 
 ```sh
 npm run dev          # the server, restarted when its source changes (rebuild the UI with npm run build:web)

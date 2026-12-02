@@ -3,7 +3,8 @@
 # Give it a schedule (Workflows › Schedules, for example every ten minutes on working days:
 # `*/10 8-19 * * 1-5`). Each run asks Jira for the tickets in the review status and starts `review-pr` for
 # the ones it has not started yet — whoever moved them there, an agent or a person. It keeps only its last
-# five runs, so looking every ten minutes does not fill the list.
+# five runs, so looking every ten minutes does not fill the list. Set `repository` to the repository
+# `review-pr` works on: a ticket whose pull request is elsewhere is left out.
 name: review-board
 description: Start a review for every ticket that is waiting for one.
 agent: claude-code
@@ -11,9 +12,11 @@ takeaway: false
 keep-runs: 5
 inputs:
   project: ""
+  repository: ""
   review-status: Dev Review
 input-fields:
   - { path: project, label: Jira project key, type: text, required: true }
+  - { path: repository, label: "The GitHub repository review-pr works on (owner/name)", type: text, required: true }
   - { path: review-status, label: Jira status that means "ready for review", type: text }
 
 nodes:
@@ -23,8 +26,12 @@ nodes:
     model: haiku
     prompt: |
       Read only. In the Jira project {{inputs.project}}, list the tickets whose status is
-      "{{inputs.review-status}}". For each, find the pull request link in its comments or description
-      and the name of that pull request's branch. Leave out a ticket that has no pull request link.
+      "{{inputs.review-status}}". For each, find the pull request links in its comments or description
+      and keep only those in the GitHub repository {{inputs.repository}}. If it links more than one
+      there, keep the most recent open one. Read that pull request's branch with
+      `gh pr view <link> --json headRefName,state`. Leave out a ticket with no pull request in
+      {{inputs.repository}}, or whose pull request is not open, or whose branch you could not read:
+      `pr` is exactly one link and `branch` is never empty.
       `deploy` is true for a ticket labelled `auto-deploy`.
     output-schema:
       tickets: [{ key: string, pr: string, branch: string, deploy: boolean }]
@@ -36,7 +43,8 @@ nodes:
       type: workflow
       workflow: review-pr
       detach: true
-      key: "review-{{item.pr}}"
+      # The ticket, not the link: the link is written by the agent and may differ between runs (found 2026-12-02).
+      key: "review-{{item.key}}"
       inputs: { ticket: "{{item.key}}", pr: "{{item.pr}}", branch: "{{item.branch}}", deploy: "{{item.deploy}}" }
 
 edges:

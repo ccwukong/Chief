@@ -41,7 +41,9 @@ test("E0.3-1 Grok Build adapter notes exist", () => {
 test("E0.4-1 --help lists the commands", ({ chief }) => {
   const r = chief.run(["--help"]);
   expect(r.code).toBe(0);
-  for (const c of ["doctor", "mcp", "models", "workflow", "run", "runs", "gate", "revert", "settings"]) expect(r.stdout).toContain(c);
+  for (const c of ["doctor", "mcp", "models", "workflow", "run", "runs", "gate", "settings"]) expect(r.stdout).toContain(c);
+  // Revert was dropped in 0.4.3 (18.6).
+  expect(r.stdout).not.toMatch(/\brevert\b/);
 });
 
 test("E0.4-2 unknown command fails with usage", ({ chief }) => {

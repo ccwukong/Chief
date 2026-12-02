@@ -14,7 +14,7 @@ interface Change { workflow: string; before: any; after: any; summary: string[] 
 interface Proposal { name: string; definition: any; steps: number }
 /** A schedule the assistant wrote (15.33). */
 interface Schedule { action: "create" | "update" | "delete"; workflow: string; id: number | null; cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; description: string }
-const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools", default: "all the CLI's tools" };
+const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder", default: "all the CLI's tools" };
 
 interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null } }
 

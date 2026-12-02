@@ -18,7 +18,9 @@ test("E15.10-1 the product is described for agent CLIs, not only coding agents",
   expect(credits).not.toContain("coding-agent");
 
   const readme = read("README.md");
-  const opening = readme.slice(readme.indexOf("\n# chief\n"));
+  // The product is called Chief since 0.4.5 (18.6).
+  const opening = readme.slice(readme.indexOf("\n# Chief\n"));
+  expect(readme.indexOf("\n# Chief\n"), "the README opens with the name").toBeGreaterThanOrEqual(0);
   expect(opening.slice(0, 400)).toContain("AI agents");
   expect(opening.slice(0, 400)).not.toContain("coding agents");
 

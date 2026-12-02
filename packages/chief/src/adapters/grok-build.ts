@@ -59,7 +59,7 @@ export class GrokBuildAdapter implements AgentAdapter {
     if (req.model) args.push("--model", req.model);
     if (req.resumeSessionId) args.push("--resume", req.resumeSessionId);
     // Without --always-approve, tool executions are not auto-approved in headless mode.
-    if (req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--always-approve");
+    if (req.builtinTools === "agent" ? req.autonomy !== "agent" : req.builtinTools === "default" || Array.isArray(req.builtinTools)) args.push("--always-approve");
     return args;
   }
 
