@@ -449,7 +449,7 @@ chief runs replay 1                            # everything that was sent and re
 | `chief pause` / `resume` / `cancel <id>` | Control a run. Resuming a failed run tries its failed steps again |
 | `chief gate list` / `show` / `answer` / `approve` / `reject` | Answer gates |
 | `chief gate check <id>` | Look once for the answer of an approver elsewhere (a GitHub review, or your own command) |
-| `chief schedule add` / `list` / `set` / `rm` / `enable` / `disable` | Cron schedules, without the app (the **Schedules** page does the same; they fire while `chief serve` runs). `--missed catch-up` runs once for a time missed while the Mac slept |
+| `chief schedule add` / `list` / `set` / `rm` / `enable` / `disable` | Cron schedules, without the app (the **Schedules** page does the same; they fire while `chief serve` runs). A new schedule runs once for a time missed while the Mac slept (`--missed skip` lets it pass) |
 | `chief settings get` / `set` | Settings such as `default-budget`, `claude-code.path`, `notify`, `notify-command` |
 | `chief notify` / `approve` / `test` | The notification command: its state, its approval once read, a test event |
 | `chief mcp presets [--adapter <cli>]` | Recommended MCP servers: each one's command or config snippet, printed for you to run |
@@ -589,6 +589,9 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **Schedules need Chief running.** The scheduler is inside `chief serve`; the desktop app keeps it
   running after you close the window (until Quit), and closing a terminal that started `chief serve`
   stops it.
+- **A sleeping Mac runs nothing.** Settings › General › **Keep computer awake** (off by default) stops
+  idle sleep while Chief runs. Closing a laptop's lid still sleeps it; a schedule with **Catch up if
+  missed** then runs once when it wakes.
 
 ## Development
 

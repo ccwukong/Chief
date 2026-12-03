@@ -2,6 +2,7 @@ import { answerGate, startRun } from "../engine/engine.ts";
 import { ensureMcp } from "../ops.ts";
 import { checkRouted } from "../routed.ts";
 import { windowNow } from "../util/window.ts";
+import { notifyCaughtUp } from "../notify.ts";
 
 /** The clock windows are read by; for a wait, the real one (`CHIEF_WINDOW_NOW` only pins windows, in tests). */
 const windowClock = () => windowNow().getTime();
@@ -22,11 +23,12 @@ export function startScheduler(store: Store, launch: (runId: number) => void, no
       // firing, the schedule's creation and seven days ago, whichever is latest. Only the latest: never one per miss.
       let due: string | null = null;
       try {
-        if (s.missed === "catch-up") {
+        if (cronMatches(s.cron, d)) due = key;
+        else if (s.missed === "catch-up") {
           const floors = [d.getTime() - CATCH_UP_WINDOW_MS, Date.parse(s.created_at) - 60_000, fromMinuteKey(s.last_run_at)?.getTime() ?? 0];
           const at = latestOccurrence(s.cron, d, new Date(Math.max(...floors.filter((n) => Number.isFinite(n)))));
           due = at ? minuteKey(at) : null;
-        } else if (cronMatches(s.cron, d)) due = key;
+        }
       } catch { continue; }
       if (!due || due === s.last_run_at) continue;
       const caughtUp = due !== key;
@@ -37,6 +39,8 @@ export function startScheduler(store: Store, launch: (runId: number) => void, no
           if (wf) await ensureMcp(store, wf.definition, wf.base_dir ?? process.cwd());
           const run = startRun(store, s.workflow_name, s.inputs ?? {});
           store.addEvent(run.id, "scheduled", { schedule_id: s.id, cron: s.cron, ...(caughtUp ? { caught_up: true, due } : {}) });
+          // 21.7: a run that starts late says why.
+          if (caughtUp) notifyCaughtUp(store, run.id, s.workflow_name, due);
           launch(run.id);
         } catch (e: any) {
           console.error(`schedule ${s.id} (${s.workflow_name}) could not start: ${e.message}`);

@@ -149,6 +149,7 @@ export function Settings() {
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
         <NotifyCommand f={f} setValue={setValue} />
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call, kept in the Library)</label>
+        <KeepAwake />
       </Card>
 
       <Card className="min-w-0" data-testid="doctor-summary">
@@ -415,6 +416,40 @@ function ClaudeUserSettings() {
         On: the hooks, permission rules and environment in your own <span className="mono">~/.claude/settings.json</span> apply inside every step and in Chief bot. Off: only the project's and the folder's settings, so a step runs the same on any machine.
       </span>
       <ErrorBox error={error} testid="claude-user-settings-error" />
+    </div>
+  );
+}
+
+/** Shape of `GET /api/keep-awake` (the web app may not import the engine). */
+interface KeepAwakeState { on: boolean; holding: boolean; pid: number | null; available: boolean; reason: string | null }
+
+/** 21.6: Keep computer awake, off by default. The server holds the assertion, so the browser and the desktop app share it. */
+function KeepAwake() {
+  const [state, setState] = useState<KeepAwakeState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => get<KeepAwakeState>("/api/keep-awake").then(setState).catch((e) => setError(e.message));
+  useEffect(() => { void load(); }, []);
+  const change = async (on: boolean) => {
+    setState((s) => s && { ...s, on });
+    setError(null);
+    try { await api("PUT", "/api/settings", { "keep-awake": on }); } catch (e: any) { setError(e.message); }
+    await load();
+  };
+  const status = !state ? null
+    : state.holding ? "Keeping this Mac awake now."
+    : state.on ? `On, but not keeping this Mac awake: ${state.reason ?? "starting"}.`
+    : state.available ? "Off: your Mac sleeps as its own settings say." : `Not available here: ${state.reason}.`;
+  return (
+    <div className="mb-4" data-testid="keep-awake">
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox data-testid="setting-keep-awake" disabled={!state || (!state.available && !state.on)} checked={!!state?.on} onCheckedChange={(v) => void change(!!v)} />
+        Keep computer awake
+      </label>
+      <span className="ml-6 mt-1 block text-sm text-slate-600" data-testid="keep-awake-hint">
+        While Chief is running, your Mac does not go to sleep when idle, so schedules start on time and long runs finish. The screen can still turn off. Closing a laptop's lid still puts it to sleep: a schedule with <strong>Catch up if missed</strong> then runs once when it wakes.
+      </span>
+      {status && <span className={`ml-6 mt-1 block text-sm ${state?.holding ? "text-green-800" : "text-slate-500"}`} data-testid="keep-awake-status" data-holding={!!state?.holding}>{status}</span>}
+      <ErrorBox error={error} testid="keep-awake-error" />
     </div>
   );
 }

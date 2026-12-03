@@ -105,8 +105,8 @@ and its body is one JSON object:
 ````
 
 A `chief-schedule` block carries `cron`, `inputs`, `enabled` and, since 21.1, `missed` (`"skip"` or
-`"catch-up"`); the bot is told to use catch-up for something that should not silently go missing, such as a
-digest. Its workflow format includes `max-concurrent` (21.2) for runs that must not overlap.
+`"catch-up"`). Since 21.7 a new schedule catches up unless it says `"skip"`, and the bot is told to say so for
+something only worth running on time, such as a reminder at a set hour. Its workflow format includes `max-concurrent` (21.2) for runs that must not overlap.
 
 The last block of each kind wins, and the blocks are removed from the prose the person reads. There are four
 outcomes, and only three of them change anything.

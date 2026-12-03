@@ -679,7 +679,7 @@ function checkScheduleReply(store: Store, canvasName: string | null, reply: { sc
       const wf = store.getWorkflow(name);
       if (!wf) throw new EngineError(`workflow "${name}" not found`);
       const checked = checkSchedule(store, name, p.cron!, p.inputs ?? {});
-      return { change: { action: "create", workflow: wf.name, id: null, cron: checked.cron, inputs: p.inputs ?? {}, ...(p.missed ? { missed: p.missed } : {}), description: `${cronPhrase(checked.cron)}${p.missed === "catch-up" ? ", catching up if missed" : ""}` }, error: null };
+      return { change: { action: "create", workflow: wf.name, id: null, cron: checked.cron, inputs: p.inputs ?? {}, ...(p.missed ? { missed: p.missed } : {}), description: `${cronPhrase(checked.cron)}${p.missed === "skip" ? "" : ", catching up if missed"}` }, error: null };
     }
     const row = store.schedule(p.id!);
     if (!row) throw new EngineError(`schedule ${p.id} not found`);

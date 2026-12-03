@@ -23,8 +23,9 @@ export function Schedules() {
   const [perPage, setPerPage] = useDraft("schedules:per-page", 25);
   const [workflow, setWorkflow] = useDraft("schedule:new:workflow", "");
   const [cron, setCron] = useDraft("schedule:new:cron", "");
-  // 21.1: run once when Chief is back, for an occurrence missed while the Mac slept or Chief was closed.
-  const [catchUp, setCatchUp] = useDraft("schedule:new:missed", false);
+  // 21.1: run once when Chief is back, for an occurrence missed while the Mac slept or Chief was closed. Ticked for a
+  // new schedule since 21.7; a new draft key, so a stored `false` from before does not keep it unticked.
+  const [catchUp, setCatchUp] = useDraft("schedule:new:catch-up", true);
   // Typed inputs per workflow, so switching workflows keeps each one's (15.121).
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [fields, setFields] = useState<InputField[]>([]);
@@ -67,7 +68,7 @@ export function Schedules() {
     try {
       await api("POST", "/api/schedules", { workflow, cron, inputs: parsed, missed: catchUp ? "catch-up" : "skip" });
       setCron("");
-      setCatchUp(false);
+      setCatchUp(true);
       writeDraft(draftKey(workflow), "");
       setTyped((m) => { const next = { ...m }; delete next[workflow]; return next; });
       setPage(1);

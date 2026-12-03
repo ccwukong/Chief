@@ -951,12 +951,13 @@ Schedules fire while Chief runs. The desktop app keeps running after you close i
 you quit it, so a schedule on your laptop works with no window open; a `chief serve` started in a
 terminal stops with that terminal.
 
-**A time missed while the Mac slept** (21.1). By default a schedule whose time passed while the Mac was
-asleep or Chief was closed lets it pass. Tick **Catch up if missed** (or `chief schedule add … --missed
-catch-up`, `chief schedule set <id> --missed catch-up`, or ask Chief bot) and, when Chief is back, it runs
-**once** for the latest time it missed — however many it missed, and only within the last seven days and
-after the schedule was made. The run's record says it caught up and for which time. Use it for a digest
-or a check that should not silently go missing; leave it off for something only worth doing at its time.
+**A time missed while the Mac slept** (21.1, the default since 21.7). A new schedule has **Catch up if
+missed** ticked: if its time passed while the Mac was asleep or Chief was closed, then when Chief is back it
+runs **once** for the latest time it missed — however many it missed, and only within the last seven days
+and after the schedule was made. Chief notifies you that it is catching up, and the run's record says for
+which time. Untick it (or `chief schedule add … --missed skip`, `chief schedule set <id> --missed skip`, or
+ask Chief bot) for something only worth doing at its time, such as a reminder at a set hour: a time it
+missed then passes. Schedules made before 0.8.0 keep what they had.
 
 A scheduled run stops at its first gate like any other; Chief shows a macOS notification when a
 gate is waiting (setting `notify`).
@@ -971,7 +972,8 @@ as JSON on stdin:
   "node_id": "choose", "title": "daily-slack run 12: select gate (choose)", "url": "http://127.0.0.1:8080/#/runs/12" }
 ```
 
-`event` is `gate_waiting`, `run_failed`, `run_completed` or `test`. So Slack, Telegram, email or ntfy is a
+`event` is `gate_waiting`, `run_failed`, `run_completed`, `run_caught_up` (a schedule starting late, for a
+time it missed while Chief was not running) or `test`. So Slack, Telegram, email or ntfy is a
 script of yours that reads this and sends it; Chief names no channel. `summary` (the gate's question or
 the run's error) is added only with `notify-summary` on, because that text goes wherever your script
 sends it. The command runs in a folder of its own (`.chief-notify` in the workspace); name your script by

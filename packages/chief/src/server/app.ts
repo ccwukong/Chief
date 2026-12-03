@@ -1,5 +1,6 @@
 import { getPreset, listPresets, presetFor, presetRequest } from "../mcp-presets.ts";
 import { approveNotify, notifyState, PROTECTED_SETTINGS, testNotify } from "../notify-command.ts";
+import { applyKeepAwake, checkKeepAwake, KEEP_AWAKE, keepAwakeState } from "./keep-awake.ts";
 import { Hono } from "hono";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -276,9 +277,13 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     // 21.3: an approval is the person's explicit act (POST /api/notify/approve), never a settings write.
     const refused = Object.keys(b ?? {}).filter((k) => PROTECTED_SETTINGS.has(k));
     if (refused.length) throw new EngineError(`${refused.join(", ")} is set only by approving: use Approve in Settings or \`chief notify approve\``);
+    if (KEEP_AWAKE in (b ?? {})) checkKeepAwake(b[KEEP_AWAKE]);
     for (const [k, v] of Object.entries(b)) store.setSetting(k, v);
+    if (KEEP_AWAKE in (b ?? {})) applyKeepAwake(store);
     return c.json(store.allSettings());
   });
+  // 21.6: whether this server is keeping the Mac awake, and why not.
+  app.get("/api/keep-awake", (c) => c.json(keepAwakeState(store)));
 
   // ── notification command (21.3) ─────────────────────────────────────────
   app.get("/api/notify", (c) => c.json(notifyState(store)));

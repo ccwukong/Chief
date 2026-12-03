@@ -36,6 +36,15 @@ export function notifyRunEnded(store: Store, run: { id: number; status: string; 
   }
 }
 
+/** 21.7: a schedule catching up a time it missed starts its run now, late; say so, so the run explains itself. */
+export function notifyCaughtUp(store: Store, runId: number, workflowName: string, due: string) {
+  if (store.getSetting<boolean>("notify", true) === false) return;
+  const when = due.replace("T", " ");
+  const title = `${workflowName} run ${runId}: catching up ${when}, missed while Chief was not running`;
+  show(title, "Catching up a missed schedule", { run: runId, caught_up: due });
+  void sendNotifyCommand(store, { event: "run_caught_up", workflow: workflowName, run_id: runId, gate_id: null, gate_kind: null, node_id: null, title, url: runUrl(runId) });
+}
+
 function show(message: string, subtitle: string, entry: Record<string, unknown>) {
   const log = process.env.CHIEF_NOTIFY_LOG;
   if (log) { appendFileSync(log, JSON.stringify({ ...entry, message }) + "\n"); return; }

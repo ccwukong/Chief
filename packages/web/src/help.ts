@@ -165,9 +165,10 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   "schedule-cron": { text: "When the workflow runs, as a five-field cron expression: minute, hour, day of the month, month, day of the week. Times are local. A star means every value, a range is written 1-5, a list 1,3,5, and a step *\/15. Day of the week counts Sunday as 0 or 7. The row shows what the expression means and when it next fires, so you can check it at a glance.", use: "Every weekday at half past eight, so the review is ready when you sit down: 30 8 * * 1-5.", example: "0 9 * * *      every day at 09:00\n*\/15 * * * *    every 15 minutes\n0 18 * * 5    every Friday at 18:00" },
   "schedule-missed": {
     text: [
-      "Off: a time missed while the Mac slept or Chief was closed just passes.",
-      "On: when Chief is back, the schedule runs once for the latest time it missed.",
+      "On (the default for a new schedule): when Chief is back, it runs once for the latest time it missed.",
       "Only once, however many it missed, and only within the last seven days.",
+      "Off: a time missed while the Mac slept or Chief was closed just passes.",
+      "Untick it for a reminder that is only worth running on time.",
     ].join("\n"),
     example: "A Monday digest that should still arrive if the laptop was shut at 09:00",
   },

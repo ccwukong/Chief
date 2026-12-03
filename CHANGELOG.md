@@ -8,6 +8,25 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-03
+
+### Added
+
+- **Keep computer awake.** Settings › General, off by default, in the app and in the browser alike: while
+  Chief runs, your Mac does not go to sleep when idle, so schedules start on time and long runs finish. The
+  screen can still turn off, and closing a laptop's lid still puts it to sleep; a schedule with **Catch up
+  if missed** then runs once when it wakes.
+- **Chief tells you when a schedule catches up.** A run that starts late, for a time missed while the Mac
+  slept or Chief was closed, shows a notification saying so, and your notify command gets a `run_caught_up`
+  event.
+
+### Changed
+
+- **A new schedule catches up if missed, by default.** **Catch up if missed** starts ticked in Schedules,
+  and `chief schedule add`, the API and Chief bot do the same unless told `skip`. Untick it for something
+  only worth running on time, such as a reminder at a set hour. Schedules you already have keep what they
+  had.
+
 ## [0.7.0] — 2026-12-03
 
 ### Added

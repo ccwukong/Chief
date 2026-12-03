@@ -354,7 +354,7 @@ export function checkMissed(value: unknown): "skip" | "catch-up" {
   throw new EngineError(`missed must be "skip" or "catch-up", not ${JSON.stringify(value)}`);
 }
 
-export function addSchedule(store: Store, workflowName: string, cron: string, inputs: Record<string, unknown> = {}, missed: unknown = "skip") {
+export function addSchedule(store: Store, workflowName: string, cron: string, inputs: Record<string, unknown> = {}, missed: unknown = "catch-up") {
   const checked = checkSchedule(store, workflowName, cron, inputs);
   return store.addSchedule(checked.wf.id, checked.cron, inputs, checkMissed(missed));
 }

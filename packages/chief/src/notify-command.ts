@@ -20,7 +20,7 @@ export const PROTECTED_SETTINGS = new Set([NOTIFY_APPROVAL]);
 const TIMEOUT_MS = Number(process.env.CHIEF_NOTIFY_TIMEOUT_MS) || 30_000;
 
 export interface NotifyEvent {
-  event: "gate_waiting" | "run_failed" | "run_completed" | "test";
+  event: "gate_waiting" | "run_failed" | "run_completed" | "run_caught_up" | "test";
   workflow: string | null;
   run_id: number | null;
   gate_id: number | null;
