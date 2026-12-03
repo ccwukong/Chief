@@ -211,6 +211,17 @@ export const fake = (...turns: object[]) => `<fake>${JSON.stringify({ turns })}<
  * The case for the compact layout (E9.59-1) starts without this.
  */
 export const ROOMY_LAYOUT_KEYS = ["ui:designer-panel-open", "ui:designer-blocks-open", "ui:designer-sidenav-open"];
+/**
+ * Opens the designer's side panel if it is closed. It waits for the workflow to load first: the panel may open by
+ * itself as it loads, and a toggle pressed before that would close it again. Only a toggle that says the panel is
+ * closed is pressed.
+ */
+export async function openDesignerPanel(page: Page) {
+  await expect(page.getByTestId("designer-status")).toBeVisible();
+  const closed = page.locator('[data-testid="panel-toggle"][aria-expanded="false"]');
+  if (await closed.isVisible()) await closed.click();
+}
+
 export async function roomyLayout(srv: Server) {
   await srv.api("PUT", "/api/drafts/" + encodeURIComponent("ui:designer-panel-open"), { value: { compact: true, wide: true }, seq: 1 });
   await srv.api("PUT", "/api/drafts/" + encodeURIComponent("ui:designer-blocks-open"), { value: { compact: true, wide: true }, seq: 1 });

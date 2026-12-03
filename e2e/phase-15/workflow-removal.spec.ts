@@ -1,4 +1,4 @@
-import { expect, test } from "../helpers";
+import { expect, openDesignerPanel, test } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Task 15.2: delete a workflow that has never run; archive one that has. */
@@ -6,7 +6,7 @@ const tid = (page: Page, id: string) => page.getByTestId(id);
 
 /** The workflow's actions live in the side panel, closed by default on a wide window. */
 async function openWorkflowTab(page: Page) {
-  if (!(await tid(page, "wf-settings").isVisible().catch(() => false))) await tid(page, "panel-toggle").click();
+  await openDesignerPanel(page);
   await expect(tid(page, "wf-settings")).toBeVisible();
 }
 

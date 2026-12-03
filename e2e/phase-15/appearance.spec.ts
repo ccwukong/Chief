@@ -1,4 +1,4 @@
-import { expect, fake, gotoRuns, ROOT_DIR, test, type Server, openInputSetPanel } from "../helpers";
+import { expect, fake, gotoRuns, ROOT_DIR, test, type Server, openDesignerPanel, openInputSetPanel } from "../helpers";
 import type { Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -770,11 +770,12 @@ test("E15.86-1 the validation marks and the link are the theme's own, in both th
       await srv.api("PUT", "/api/settings", { theme });
       await page.goto(`${srv.url}/#/designer/probe`);
       // The workflow settings panel starts closed on a wide window.
-      if (!(await tid(page, "wf-name").isVisible().catch(() => false))) await tid(page, "panel-toggle").click();
+      await openDesignerPanel(page);
       await tid(page, "wf-name").fill("");
       await expect(tid(page, "wf-name")).toHaveAttribute("aria-invalid", "true");
+      // The border eases to its new colour, so it is read once it has arrived.
+      await expect.poll(async () => (await read()).inputBorderEqualsDestructive, { message: `${theme}: the border is --destructive` }).toBe(true);
       const m = await read();
-      expect(m.inputBorderEqualsDestructive, `${theme}: the border is --destructive`).toBe(true);
       // The ring's colour format differs by engine, so the width, spread and alpha are asserted.
       expect(m.shadow, `${theme}: a 3 px ring`).toContain("0px 0px 0px 3px");
       expect(m.shadow, `${theme}: translucent (${m.shadow})`).toMatch(/\/ 0\.[24]\)/);

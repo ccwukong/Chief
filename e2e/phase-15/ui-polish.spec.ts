@@ -1,4 +1,4 @@
-import { expect, fake, test, gotoRuns } from "../helpers";
+import { expect, fake, gotoRuns, openDesignerPanel, test } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Tasks 15.85–15.97, 15.109: dismissals, navigation and deletes are bare glyph buttons; confirmations carry the weight. */
@@ -209,7 +209,7 @@ test("E15.109-1 every delete in the designer is the bin: a step and a connection
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/designer/two`);
     await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
-    if (!(await tid(page, "wf-settings").isVisible().catch(() => false))) await tid(page, "panel-toggle").click();
+    await openDesignerPanel(page);
 
     await tid(page, "flow-node-a").click();
     await expect(tid(page, "node-delete")).toBeVisible();

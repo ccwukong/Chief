@@ -1,4 +1,4 @@
-import { expect, test } from "../helpers";
+import { expect, openDesignerPanel, test } from "../helpers";
 import type { Page } from "@playwright/test";
 
 // Tasks 15.100 and 15.108.
@@ -8,7 +8,7 @@ const flowNode = (page: Page, id: string) => page.getByTestId(`flow-node-${id}`)
 
 /** The panel is closed on a wide window until it is asked for, and the workflow's actions live in it. */
 async function openPanel(page: Page) {
-  if (!(await tid(page, "wf-settings").isVisible().catch(() => false))) await tid(page, "panel-toggle").click();
+  await openDesignerPanel(page);
   await expect(tid(page, "wf-settings")).toBeVisible();
 }
 
