@@ -168,6 +168,8 @@ function DesignerInner({ name }: { name: string | null }) {
   const [exported, setExported] = useState<string | null>(null);
   const keySeq = useRef(0);
   const loadedName = useRef<string | null>(null);
+  // The saved workflow being fetched: the empty-canvas hint is not shown for it while it is on its way.
+  const [loadingName, setLoadingName] = useState<string | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
 
   const scriptsEnabled = meta ? !!meta.sandbox?.available : true;
@@ -251,6 +253,7 @@ function DesignerInner({ name }: { name: string | null }) {
     }
     if (name === loadedName.current) return;
     loadedName.current = name;
+    setLoadingName(name);
     get(`/api/workflows/${encodeURIComponent(name)}`).then((w) => {
       pendingDraft.current = draft;
       markSaved(w.name);
@@ -259,7 +262,7 @@ function DesignerInner({ name }: { name: string | null }) {
       setIsArchived(!!w.archived);
       setRunCount(w.runs ?? 0);
       loadDefinition(w.definition, w.base_dir);
-    }).catch((e) => setError(e.message));
+    }).catch((e) => setError(e.message)).finally(() => setLoadingName((cur) => (cur === name ? null : cur)));
   }, [name, loadDefinition]);
 
   // On wide windows the designer's bar is portalled into the app's top row. That row is one line high, so the bar
@@ -830,7 +833,8 @@ function DesignerInner({ name }: { name: string | null }) {
               </Controls>
             </ReactFlow>
           </EntryContext.Provider></DefsContext.Provider>
-          {nodes.length === 0 && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400" data-testid="canvas-empty">Drag a building block here.</div>}
+          {nodes.length === 0 && loadingName && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400" data-testid="canvas-loading">Loading {loadingName}…</div>}
+          {nodes.length === 0 && !loadingName && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400" data-testid="canvas-empty">Drag a building block here.</div>}
         </div>
 
         <div data-testid="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabIndex={0}
@@ -1017,7 +1021,7 @@ function DesignerInner({ name }: { name: string | null }) {
           {tab === "step" && (
           <div role="tabpanel" data-testid="step-tab">
           {sel && selected
-            ? <NodePanel node={sel} servers={namesByAgent} scriptsEnabled={scriptsEnabled} adapter={wf.agent || meta?.default_adapter || "claude-code"} adapters={meta?.adapters ?? []} onDelete={() => removeNode(selected)} change={(patch) => setDefs((cur) => ({ ...cur, [selected]: { ...cur[selected], ...patch } as NodeDef }))} />
+            ? <NodePanel node={sel} servers={paletteReady ? namesByAgent : null} scriptsEnabled={scriptsEnabled} adapter={wf.agent || meta?.default_adapter || "claude-code"} adapters={meta?.adapters ?? []} onDelete={() => removeNode(selected)} change={(patch) => setDefs((cur) => ({ ...cur, [selected]: { ...cur[selected], ...patch } as NodeDef }))} />
             : pickedEdge
             ? (
               <div data-testid="edge-panel" className="rounded border-2 border-ring bg-accent p-3 text-sm">

@@ -40,8 +40,8 @@ export function useInputSets(workflow: string) {
  * The workflow column (15.125), modelled on the designer's Building blocks panel. On narrow windows it is always the
  * collapsed strip, done in CSS, not a measured width: waiting for `resize` overflows for a frame (E15.33-2).
  */
-export function WorkflowPanel({ workflows, selected, onSelect, open, setOpen }: {
-  workflows: any[]; selected: string; onSelect: (name: string) => void; open: boolean; setOpen: (v: boolean) => void;
+export function WorkflowPanel({ workflows, loaded = true, selected, onSelect, open, setOpen }: {
+  workflows: any[]; loaded?: boolean; selected: string; onSelect: (name: string) => void; open: boolean; setOpen: (v: boolean) => void;
 }) {
   const strip = (
     <div data-testid="workflows-panel-collapsed" className={`${open ? "flex lg:hidden" : "flex"} min-h-0 w-9 shrink-0 flex-col items-center border-r border-slate-200 bg-surface pt-7`}>
@@ -84,7 +84,7 @@ export function WorkflowPanel({ workflows, selected, onSelect, open, setOpen }: 
           <div className="mb-1.5 mt-4 px-1 text-2xs font-semibold uppercase tracking-wide text-slate-400">Choose one</div>
           <div className="space-y-1.5">
             {workflows.map((w) => card(w.name, w.name, count(w.input_sets ?? 0), `workflow-panel-${w.name}`, selected === w.name))}
-            {workflows.length === 0 && <p className="px-1 py-2 text-xs text-slate-500">No workflows yet. Make one with the button below.</p>}
+            {loaded && workflows.length === 0 && <p className="px-1 py-2 text-xs text-slate-500">No workflows yet. Make one with the button below.</p>}
           </div>
         </div>
         <div className="shrink-0 space-y-1 border-t border-slate-200 p-2">

@@ -101,7 +101,9 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   };
   const [threads, setThreads] = useState<{ id: number; title: string; updated_at: string; current: number; turns: number }[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const loadThreads = () => get("/api/assistant/threads").then(setThreads).catch(() => {});
+  // "No conversations yet" is said only once the list has arrived, not while it is on its way.
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
+  const loadThreads = () => get("/api/assistant/threads").then((t) => { setThreads(t); setThreadsLoaded(true); }).catch(() => {});
   useEffect(() => { void loadThreads(); }, [open]);
   // Document listener, not a full-page overlay: an overlay covered the toggle button so it could not be pressed again.
   useEffect(() => {
@@ -203,7 +205,8 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
             <>
               <div id="assistant-history-list" data-testid="assistant-history-list" role="menu" aria-label="Past conversations"
                 className="absolute right-2 top-full z-20 mt-1 max-h-80 w-72 overflow-auto rounded-md border border-border bg-surface p-1 shadow-lg">
-                {threads.length === 0 && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-empty">No conversations yet.</div>}
+                {!threadsLoaded && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-loading">Loading…</div>}
+                {threadsLoaded && threads.length === 0 && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-empty">No conversations yet.</div>}
                 {threads.map((t) => (
                   <div key={t.id} data-testid={`assistant-thread-${t.id}`} data-current={t.current ? "true" : undefined}
                     className={`flex items-center gap-1 rounded px-1 ${t.current ? "bg-primary/10" : "hover:bg-accent"}`}>

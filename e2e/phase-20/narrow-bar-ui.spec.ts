@@ -11,14 +11,16 @@ test("E20.11-1 at every window width the designer's bar is inside the window, on
       await page.setViewportSize({ width, height: 700 });
       await page.goto(`${srv.url}/#/designer/a-workflow-with-a-longish-name`);
       await expect(tid("designer-status")).toContainText("Saved");
+      // The bar moves between the top row and a row of its own as the width changes; it is measured once it has moved
+      // (a measurement does not wait, and caught it mid-move on a loaded machine).
+      await expect(tid("page-bar").getByTestId("designer-bar"), `the bar is in the top row at ${width} px`).toHaveCount(width >= 1280 ? 1 : 0);
       for (const id of ["wf-picker", "btn-new", "btn-run", "btn-import", "btn-export", "btn-clone"]) {
+        await expect(tid(id)).toBeVisible();
         const box = (await tid(id).boundingBox())!;
         expect(box, `${id} at ${width} px`).not.toBeNull();
         expect(box.y, `${id} at ${width} px: not above the window`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `${id} at ${width} px: not past its right edge`).toBeLessThanOrEqual(width);
       }
-      const inTopRow = await tid("page-bar").getByTestId("designer-bar").count();
-      expect(inTopRow, `the bar is in the top row at ${width} px`).toBe(width >= 1280 ? 1 : 0);
       await tid("btn-import").click();
       await expect(tid("import-tab-yaml")).toBeVisible();
       await page.keyboard.press("Escape");

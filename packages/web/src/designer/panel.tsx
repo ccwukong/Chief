@@ -152,8 +152,10 @@ export function ModelSelect({ adapter, value, onChange, testid, saySource = true
   );
 }
 
-function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]>; p: string; adapter: string; adapters: string[] }) {
-  const servers = byAgent[node.agent ?? adapter] ?? [];
+function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]> | null; p: string; adapter: string; adapters: string[] }) {
+  // `null` until the agent CLIs' server lists have arrived: "reports no servers" is said only once they have.
+  const loading = byAgent === null;
+  const servers = byAgent?.[node.agent ?? adapter] ?? [];
   // No `mcp` list means every connected server; an empty list means none.
   const unrestricted = !Array.isArray(node.mcp);
   const mcp: string[] = node.mcp ?? [];
@@ -170,7 +172,8 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
         {!unrestricted && (
           <div data-testid={`${p}mcp`} className="max-h-36 overflow-auto rounded border border-slate-200 bg-surface p-2 text-sm">
             <div className="mb-1 text-xs text-slate-500">{mcp.length ? "Only the ticked servers:" : "No server ticked: this node uses no MCP server. Tick the ones it may use:"}</div>
-            {all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-none`}>This step's agent CLI ({node.agent ?? adapter}) reports no MCP servers. Add them where that CLI keeps them: {addServersHint(node.agent ?? adapter)}.</span>}
+            {loading && all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-loading`}>Asking {node.agent ?? adapter} which MCP servers it has…</span>}
+            {!loading && all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-none`}>This step's agent CLI ({node.agent ?? adapter}) reports no MCP servers. Add them where that CLI keeps them: {addServersHint(node.agent ?? adapter)}.</span>}
             {all.map((s) => (
               <label key={s} className="flex items-center gap-2"><Checkbox data-testid={`${p}mcp-${s}`} checked={mcp.includes(s)} onCheckedChange={(v) => change({ mcp: v ? [...mcp, s] : mcp.filter((x) => x !== s) })} /> {s}</label>
             ))}
@@ -341,7 +344,7 @@ function GateFields({ node, change, adapter }: { node: any; change: Change; adap
 }
 
 /** Wait step (17.1). */
-function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, p }: { node: any; change: Change; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[]; p: string }) {
+function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, p }: { node: any; change: Change; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; adapters: string[]; p: string }) {
   const check = node.check ?? { type: "agent", prompt: "" };
   const changeCheck: Change = (patch) => change({ check: { ...check, ...patch } });
   return (
@@ -392,7 +395,7 @@ function CallFields({ node, change, p }: { node: any; change: Change; p: string 
 }
 
 /** Loop (16.9): an ordered list of steps, one open at a time. */
-function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
+function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
   const steps: any[] = node.nodes ?? [];
   const [open, setOpen] = useState(0);
   const setSteps = (next: any[]) => change({ nodes: next });
@@ -480,7 +483,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
   );
 }
 
-export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, adapter, adapters }: { node: NodeDef; change: Change; onDelete: () => void; servers: Record<string, string[]>; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
+export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, adapter, adapters }: { node: NodeDef; change: Change; onDelete: () => void; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
   const inner = node.node ?? {};
   const changeInner: Change = (patch) => change({ node: { ...inner, ...patch } });
   return (

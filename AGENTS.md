@@ -120,8 +120,9 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
   cannot be enforced; a lint rule can. Prefer adding the rule to writing the comment.
 - **`npm run lint` runs with `--max-warnings 0`** and CI (`.github/workflows/ci.yml`) runs typecheck and
   lint on every push and pull request, and the e2e suite on a pull request or by hand (a merge onto
-  `main` need not re-run what the pull request already proved), and before every release (18.5). A
-  warning is a failure.
+  `main` need not re-run what the pull request already proved), and before every release (18.5). On CI
+  a failed case runs once more and is reported as flaky if it then passes (20.13); a flaky case is a
+  defect to fix, not a pass to ignore. A warning is a failure.
 - **The rules above are enforced, not requested.** [docs/guardrails.md](docs/guardrails.md) lists every
   rule with its reason and its fix, and [docs/design-system.md](docs/design-system.md) is the UI/UX
   design system standard (layout, side panels, button taxonomy, theme tokens) for every page. `npm run check` runs typecheck, ESLint and

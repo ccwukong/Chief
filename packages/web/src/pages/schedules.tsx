@@ -14,6 +14,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from ".
  */
 export function Schedules() {
   const [workflows, setWorkflows] = useState<any[]>([]);
+  const [workflowsLoaded, setWorkflowsLoaded] = useState(false);
   const [rows, setRows] = useState<any[] | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +31,7 @@ export function Schedules() {
   useEffect(() => {
     get("/api/workflows").then((w) => {
       setWorkflows(w);
+      setWorkflowsLoaded(true);
       setWorkflow((cur) => (cur && w.some((x: any) => x.name === cur) ? cur : w[0]?.name || ""));
     }).catch(() => {});
   }, []);
@@ -109,7 +111,8 @@ export function Schedules() {
           <div className="min-w-[12rem] flex-1">
             <Field label="Workflow">
               <Select data-testid="schedule-workflow"  value={workflow} onChange={(e) => setWorkflow(e.target.value)}>
-                {workflows.length === 0 && <option value="">No workflows yet</option>}
+                {!workflowsLoaded && <option value="">Loading workflows…</option>}
+                {workflowsLoaded && workflows.length === 0 && <option value="">No workflows yet</option>}
                 {workflows.map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
               </Select>
             </Field>

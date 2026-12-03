@@ -27,6 +27,11 @@ export default defineConfig({
   // seconds is the allowance, not the assertion — a case that measures speed says so itself (`Date.now()`
   // in E15.23-1, an explicit `expect.poll` timeout, and so on), so the guarantees are still tested.
   expect: { timeout: 15_000 },
+  // On CI (20.13) a case that fails is run once more, and passes only if the second run passes; the list reporter
+  // names every case that needed it as flaky, so a flaky case is seen and fixed, not hidden. Locally there is no
+  // retry: a case that fails here is a failure. The release gate stopped 0.6.0 four times, each on a different
+  // case that passed here, out of about 580 that passed every time.
+  retries: process.env.CI ? 1 : 0,
   fullyParallel: true,
   workers: 4,
   reporter: [["list"]],

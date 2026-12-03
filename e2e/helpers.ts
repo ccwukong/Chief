@@ -15,7 +15,10 @@ export const CLI = join(ROOT, "packages/chief/src/cli.ts");
  * has no step tabs (the run has not started), so a case may call it unconditionally.
  */
 export async function showStep(page: Page, nodeId: string): Promise<void> {
+  // Wait for the step to be on the page, as a tab or a row, before deciding which: right after a reload neither is
+  // there yet, and a count of zero then skipped the tab and left the page on the diagram (E9.45-1 on CI).
   const tab = page.getByTestId(`node-tab-${nodeId}`);
+  await expect(tab.or(page.locator(`[data-testid^="node-run-"][data-node-id="${nodeId}"]`)).first()).toBeVisible();
   if (await tab.count()) await tab.click();
 }
 
@@ -166,7 +169,8 @@ export const test = base.extend<{ chief: Chief }>({
         proc.stdout!.on("data", (d) => (out += d));
         proc.stderr!.on("data", (d) => (out += d));
         // Thirty seconds is the allowance for a loaded CI runner to start a server, not a measure of how fast it starts.
-        const port = await chief.until(() => Number(out.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1]) || (proc.exitCode !== null ? Promise.reject(new Error("chief serve exited:\n" + out)) : 0), 30_000);
+        const port = await chief.until(() => Number(out.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1]) || (proc.exitCode !== null ? Promise.reject(new Error("chief serve exited:\n" + out)) : 0), 30_000)
+          .catch((e: Error) => { throw e.message.startsWith("chief serve exited") ? e : new Error(`${e.message}: chief serve printed no address. What it printed:\n${out || "(nothing)"}`); });
         const url = `http://127.0.0.1:${port}`;
         return {
           url, port, proc,

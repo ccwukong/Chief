@@ -16,6 +16,7 @@ import { Checkbox } from "../components/ui/checkbox";
  */
 export function Runs({ openId = null }: { openId?: number | null }) {
   const [workflows, setWorkflows] = useState<any[]>([]);
+  const [workflowsLoaded, setWorkflowsLoaded] = useState(false);
   // Filters both lists and is the default workflow of a new input set.
   const [focus, setFocus] = useDraft("runs:workflow", "");
   const [panelOpen, setPanelOpen] = useDraft("runs:workflows-open", true);
@@ -29,6 +30,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
   // Re-read after every change: the workflow column shows input-set counts.
   const refreshWorkflows = useCallback(() => get("/api/workflows").then((w) => {
     setWorkflows(w);
+    setWorkflowsLoaded(true);
     setFocus((cur) => (cur && !w.some((x: any) => x.name === cur) ? "" : cur));
   }).catch(() => {}), [setFocus]);
 
@@ -128,7 +130,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
 
   return (
     <div className="flex h-full min-h-0" data-testid="runs-layout">
-      <WorkflowPanel workflows={workflows} selected={focus} onSelect={setFocus} open={!!panelOpen} setOpen={setPanelOpen} />
+      <WorkflowPanel workflows={workflows} loaded={workflowsLoaded} selected={focus} onSelect={setFocus} open={!!panelOpen} setOpen={setPanelOpen} />
       <div className="page-width min-h-0 min-w-0 flex-1 overflow-y-auto py-6" data-testid="page-column">
         <h1 className="mb-3 text-xl font-semibold">Runs</h1>
         <ErrorBox error={error} />

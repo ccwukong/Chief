@@ -133,10 +133,22 @@ test("E15.12-1 a step with no servers is told where its own CLI keeps them", asy
     "  - { from: personal, to: work }",
     "",
   ].join("\n"));
-  const srv = await chief.serve();
+  // Claude Code really reports none here (an empty `claude mcp list`), and the hint is read once the lists are in:
+  // before that the step only says it is asking (it used to say "reports no servers" while the list was on its way).
+  const srv = await chief.serve({ env: { FAKE_CLAUDE_MCP_LIST: chief.file("no-servers.txt", "") } });
   try {
+    // While the lists are on their way the step says so, and does not claim there are none.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/mcp**", async (route) => { await held; await route.continue(); });
     await page.goto(`${srv.url}/#/designer/hints`);
     await expect(tid(page, "canvas")).toBeVisible();
+    await page.locator('[data-testid="flow-node-work"]').click();
+    await expect(tid(page, "node-mcp-loading")).toContainText("Asking claude-code which MCP servers it has");
+    await expect(tid(page, "node-mcp-none")).toHaveCount(0);
+    release();
+    await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
+    await expect(tid(page, "node-mcp-loading")).toHaveCount(0);
     await page.locator('[data-testid="flow-node-personal"]').click();
     const personal = tid(page, "node-mcp-none");
     await expect(personal).toContainText("antigravity");

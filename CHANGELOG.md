@@ -65,6 +65,10 @@ its own: steps that cannot work fail, tools belong to the agent CLI, and a relea
 
 - **A new Chief bot conversation no longer continues the previous one's session.** When nothing in
   Chief had changed in between, New chat resumed the last conversation's agent session.
+- **Nothing is called empty while it is still loading.** A step no longer says its agent CLI has no MCP
+  servers while the list is on its way, and the same goes for Chief bot's past conversations, the workflow
+  picker in Schedules, the workflow column on Runs, a run's record and the designer's canvas: each says it
+  is loading, and says "none" only once the answer is in.
 - **The designer's buttons stay in the window when it is narrow.** Below 1280 px the bar no longer
   sits in the top row, where at 1024 px its buttons wrapped out of the window and could not be pressed.
 

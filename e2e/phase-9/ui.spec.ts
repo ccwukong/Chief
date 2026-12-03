@@ -2986,8 +2986,10 @@ test("E15.42-1 the Refine button carries the AI mark, and the step's Id explains
     await expect(refine).toBeVisible();
     await expect(refine.locator("svg")).toHaveCount(1);
     await expect(refine).toContainText("Refine with");
-    const icon = (await refine.locator("svg").boundingBox())!;
-    const whole = (await refine.boundingBox())!;
+    // The validation result arrives after the panel and pushes it down (97 px on CI, between two separate reads), so
+    // it is waited for, and the icon and the button are measured in one frame.
+    await expect(tid(page, "validation")).toBeVisible();
+    const { icon, whole } = await refine.evaluate((el) => ({ icon: el.querySelector("svg")!.getBoundingClientRect().toJSON(), whole: el.getBoundingClientRect().toJSON() }));
     expect(whole.height, "one line tall").toBeLessThan(34);
     const iconMid = icon.y + icon.height / 2, buttonMid = whole.y + whole.height / 2;
     expect(Math.abs(iconMid - buttonMid), "the icon is on the text's line").toBeLessThan(1.5);

@@ -27,6 +27,8 @@ const WHO: Record<string, [string, string]> = {
 /** Plays back a run's stored record in order; nothing is executed again. */
 export function Replay({ runId, count }: { runId: number; count: number }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  // "Nothing recorded yet" only once the record has been read, not while it is on its way.
+  const [loaded, setLoaded] = useState(false);
   const [node, setNode] = useState("");
   const [pos, setPos] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -36,6 +38,7 @@ export function Replay({ runId, count }: { runId: number; count: number }) {
   useEffect(() => {
     let live = true;
     get<Msg[]>(`/api/runs/${runId}/transcript?after=${last.current}`).then((more) => {
+      if (live) setLoaded(true);
       if (!live || !more.length) return;
       last.current = more[more.length - 1].id;
       setMsgs((cur) => [...cur, ...more.filter((m) => !cur.some((c) => c.id === m.id))]);
@@ -91,7 +94,8 @@ export function Replay({ runId, count }: { runId: number; count: number }) {
               {(m.meta?.is_error || /failed|error/.test(m.kind)) && <span className="ml-auto text-red-700">!</span>}
             </Button>
           ))}
-          {shown.length === 0 && <div className="p-3 text-slate-500">Nothing recorded yet.</div>}
+          {!loaded && <div className="p-3 text-slate-500" data-testid="replay-loading">Loading the record…</div>}
+          {loaded && shown.length === 0 && <div className="p-3 text-slate-500">Nothing recorded yet.</div>}
         </div>
         <div className="min-w-0 flex-1">
           {cur && (

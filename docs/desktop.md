@@ -115,7 +115,9 @@ If the manifest's version is **higher** than the highest tag, that commit is a r
 first runs the whole e2e suite on macOS (it calls `ci.yml` with `e2e: true`, task 18.5), and only when
 that passes creates the tag `v<version>` on it, builds the app, verifies the `.dmg`, and publishes a
 release titled `chief <version>` whose notes are the version's own section of `CHANGELOG.md`. A red case
-stops the release before anything is tagged; fix it and push again. This is the one push to `main` that
+stops the release before anything is tagged; fix it and push again. On CI a failed case runs once more
+(20.13): it passes only if that second run passes, and the log names it as flaky so it gets fixed; a case
+that fails twice is red. This is the one push to `main` that
 runs the suite: v0.5.1 shipped with 23 red cases because none did. So shipping a version is
 two steps, both ordinary git:
 
