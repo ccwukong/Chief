@@ -263,7 +263,7 @@ test("E15.15-1 with no agent CLI the app says so, counts it, and cannot start a 
     await expect(tid(page, "input-set-start")).toHaveAttribute("title", /No agent CLI is installed/);
     await page.goto(`${srv.url}/#/settings`);
     await expect(tid(page, "providers")).toBeVisible();
-    for (const a of ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]) {
+    for (const a of ["claude-code", "codex", "grok-build", "antigravity", "opencode"]) {
       await expect(tid(page, `provider-status-${a}`)).toHaveText("CLI not detected");
       await expect(tid(page, `provider-switch-${a}`)).toHaveAttribute("aria-checked", "false");
       expect(await tid(page, `provider-switch-${a}`).isDisabled()).toBe(true);

@@ -32,6 +32,6 @@ test("E15.10-1 the product is described for agent CLIs, not only coding agents",
   const paragraph = what.slice(0, what.indexOf("- **chief owns**"));
   expect(paragraph).toContain("agent CLIs");
   expect(paragraph).toContain("Claude Code");
-  expect(paragraph).toContain("Hermes");
+  expect(paragraph).toContain("OpenCode");
   expect(paragraph).not.toContain("drives coding-agent CLIs");
 });

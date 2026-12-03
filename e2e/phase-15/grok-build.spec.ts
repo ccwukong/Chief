@@ -7,7 +7,7 @@ const read = (file: string) => readFileSync(join(ROOT_DIR, file), "utf8");
 
 test("E15.137-1 the agent is grok-build and its program is grok; the old name is refused by pointing at the new one", ({ chief }) => {
   const names = chief.run(["doctor", "--json"]).json().adapters.map((a: any) => a.name);
-  expect(names).toEqual(["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]);
+  expect(names).toEqual(["claude-code", "codex", "grok-build", "antigravity", "opencode"]);
 
   expect(chief.importWorkflow("name: old-name\nagent: cursor\nnodes:\n  - { id: a, type: agent, prompt: 'hi' }\n").code).toBe(0);
   const run = chief.run(["run", "old-name"]);

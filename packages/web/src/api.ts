@@ -28,7 +28,7 @@ export const usd = (n: number | null | undefined) => `$${(n ?? 0).toFixed(4)}`;
 export const tokenCount = (n: number | null | undefined) => (n ?? 0).toLocaleString("en-US");
 export const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
-export const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
+export const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" };
 export const agentName = (a: string) => AGENT_NAME[a] ?? a;
 /** "A", "A and B", "A, B and C". */
 export function agentList(names: string[]): string {

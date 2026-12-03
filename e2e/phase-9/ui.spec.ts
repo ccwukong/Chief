@@ -635,7 +635,7 @@ test("E9.9-2 a node can use another agent CLI, and its model list follows", asyn
   await tid(page, "node-id").fill("with-grok");
   await tid(page, "node-prompt").fill("one");
   await expect(tid(page, "node-agent")).toHaveValue("");
-  await expect(tid(page, "node-agent").locator("option")).toHaveText(["workflow’s (claude-code)", "claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]);
+  await expect(tid(page, "node-agent").locator("option")).toHaveText(["workflow’s (claude-code)", "claude-code", "codex", "grok-build", "antigravity", "opencode"]);
   await expect(tid(page, "node-model")).toHaveAttribute("data-count", "3");
   expect(await values()).toEqual(["", "opus", "sonnet", "haiku"]);
   await tid(page, "node-model").selectOption("opus");
@@ -872,7 +872,7 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   // The path tooltip belongs to the open CLI's card and names that CLI's own program.
   await expect(tid(page, "providers")).toBeVisible();
   await page.waitForTimeout(1200); // the CLIs are looked for (one `--version` each)
-  const BINARY: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+  const BINARY: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode" };
   for (const adapter of Object.keys(BINARY)) {
     await tid(page, `provider-${adapter}`).click();
     const id = `setting-path-${adapter}`;
@@ -1028,7 +1028,6 @@ test("E9.15-2 an agent CLI that is not installed is shown as such", async ({ boo
   await expect(tid(page, "palette-mcp-agent-grok-build")).toHaveText("Grok Build: no servers (not installed)");
   await expect(tid(page, "palette-mcp-agent-antigravity")).toHaveText("Antigravity: no servers (not installed)");
   await expect(tid(page, "palette-mcp-agent-opencode")).toHaveText("OpenCode: no servers (not installed)");
-  await expect(tid(page, "palette-mcp-agent-hermes")).toHaveText("Hermes: no servers (not installed)");
   expect((await srv.api("GET", "/api/mcp")).body.every((s: any) => s.adapter === "claude-code")).toBe(true);
 });
 
@@ -2435,7 +2434,9 @@ test("E9.47-1 the notification center is a bell in the top right corner that lis
     const r = await srv.api("POST", `/api/gates/${g.id}/answer`, { answer: g.kind === "approve" ? { decision: "approve" } : { text: "no" } });
     expect(r.status, `answer to gate ${g.id}: ${JSON.stringify(r.body)}`).toBe(200);
   }
-  await expect(bell).toHaveAttribute("data-count", "0");
+  // The server first, then the bell: a failure says which side kept the count (it stayed at 2 once, under load).
+  await expect.poll(async () => (await srv.api("GET", "/api/gates")).body.length, { message: "the server still lists waiting gates" }).toBe(0);
+  await expect(bell, "the server has none waiting; the bell did not catch up").toHaveAttribute("data-count", "0");
   await bell.click();
   await expect(tid(page, "notifications-empty")).toHaveText("Nothing is waiting for you.");
 
@@ -3282,7 +3283,7 @@ test("E15.55-1 Settings › MCP servers lists them read-only and shows each CLI'
   await expect(section).toContainText("Chief reads these; adding one runs the CLI's own command");
   await expect(tid(page, "settings-mcp-folder")).not.toHaveCount(0);
 
-  for (const agent of ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"]) {
+  for (const agent of ["claude-code", "codex", "grok-build", "antigravity", "opencode"]) {
     await expect(tid(page, `settings-mcp-agent-${agent}`), agent).toBeVisible();
   }
 

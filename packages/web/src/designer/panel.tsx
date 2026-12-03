@@ -16,7 +16,6 @@ const ADD_SERVERS: Record<string, string> = {
   "grok-build": "the [mcp_servers.*] tables in ~/.grok/config.toml (grok mcp)",
   antigravity: "~/.gemini/config/mcp_config.json",
   opencode: "its own configuration (opencode debug config shows what it resolved)",
-  hermes: "the mcp_servers: key in ~/.hermes/config.yaml (hermes mcp)",
 };
 export const addServersHint = (adapter: string) => ADD_SERVERS[adapter] ?? "the CLI's own configuration";
 
@@ -103,7 +102,6 @@ const TOOLS_OFF: Record<string, string> = {
   codex: "Codex: read only. Its read-only sandbox: it can read, and cannot write.",
   opencode: "OpenCode: read only. Its plan agent: it can read, and cannot edit.",
   "grok-build": "Grok Build: nothing approved. Its tool calls are not approved, so they do not run.",
-  hermes: "Hermes keeps the toolsets set up in its own config: it has no switch for one run.",
   default: "The strictest mode this agent CLI offers.",
 };
 

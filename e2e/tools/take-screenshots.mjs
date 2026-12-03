@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** Binary names for masked paths (`~/.local/bin/claude`). */
-const CLI_BIN = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+const CLI_BIN = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode" };
 const work = resolve(process.argv[2] ?? mkdtempSync(join(tmpdir(), "chief-shots-")));
 const out = join(root, "docs/screenshots");
 const flow = join(work, "flows", "daily-slack");

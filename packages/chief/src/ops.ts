@@ -320,7 +320,7 @@ export async function listModels(store: Store, adapter: string, refresh = false)
 }
 
 const CLI_NAME: Record<string, string> = {
-  "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes",
+  "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode",
 };
 const cliName = (adapter: string, bin: string) => CLI_NAME[adapter] ?? bin;
 
@@ -328,7 +328,6 @@ function signInHint(adapter: string, bin: string): string {
   if (adapter === "grok-build") return `${bin} login`;
   if (adapter === "claude-code") return "claude /login";
   if (adapter === "codex") return "codex login";
-  if (adapter === "hermes") return "hermes login";
   if (adapter === "antigravity") return "agy login";
   if (adapter === "opencode") return "opencode auth login";
   return `${bin} login`;

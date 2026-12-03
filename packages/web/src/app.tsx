@@ -107,9 +107,17 @@ export function App() {
   }, [routeKey]);
   const noAgent = adapters !== null && adapters.length === 0;
 
-  // Polled: a gate can open in a run driven by another process.
+  // Polled: a gate can open in a run driven by another process. Only a newer answer is applied: a slow reply that
+  // arrives after a later one would otherwise put back gates already answered (the bell once stayed at 2).
+  const gatesAsked = useRef(0);
+  const gatesShown = useRef(0);
   const loadGates = useCallback(() => { // Wait steps are parked on the clock, not on a person (17.1).
-    void get("/api/gates").then((gs: any[]) => setWaiting(gs.filter((g) => g.reason !== "wait"))).catch(() => {}); }, []);
+    const n = ++gatesAsked.current;
+    void get("/api/gates").then((gs: any[]) => {
+      if (n < gatesShown.current) return;
+      gatesShown.current = n;
+      setWaiting(gs.filter((g) => g.reason !== "wait"));
+    }).catch(() => {}); }, []);
   usePolling(loadGates, 2500);
 
   const width = useWindowWidth();
@@ -208,7 +216,7 @@ export function App() {
                 installation problem.{" "}
               </> : <>
                 <b>No agent CLI is set up, so Chief cannot run a workflow.</b> A step needs one of the agent CLIs
-                (Claude Code, Codex, Grok Build, Antigravity, OpenCode, Hermes) installed.{" "}
+                (Claude Code, Codex, Grok Build, Antigravity or OpenCode) installed.{" "}
               </>}
               <a data-testid="no-agent-cli-settings" className="underline font-medium" href="#/settings">
                 Open Settings › Agent CLIs

@@ -7,7 +7,6 @@ drives; that is the only thing they are used for, and each belongs to its vendor
 |---|---|---|
 | `claude.svg` | Claude Code | [Simple Icons](https://simpleicons.org) (`claude`), CC0 1.0. The mark is Claude's; the tile around it is ours |
 | `opencode.svg` | OpenCode | Simple Icons (`opencode`), CC0 1.0 |
-| `hermes.png` | Hermes | NousResearch/hermes-agent, the app's own icon (`apps/bootstrap-installer/src-tauri/icons/128x128.png`), MIT |
 | `antigravity.svg` | Google Antigravity | [antigravity.google/press](https://antigravity.google/press/) — the official press kit's "Icon – Full Color" (`antigravity-icon__full-color.svg`), which exists to be used when saying what works with the product |
 | `openai-black.svg`, `openai-white.svg` | Codex (OpenAI) | [OpenAI's brand kit](https://openai.com/brand/), `OpenAI-Logos-2025.zip` → `SVGs/OpenAI-{black,white}-monoblossom.svg`. **Byte-identical copies, no tile and no recolour**, because OpenAI's terms say to use the mark exactly as provided and to acknowledge that it belongs to OpenAI. The kit supplies a black and a white file for exactly this reason: the page shows the white one on the dark theme and the black one on the light theme, and the README uses a `<picture>` with `prefers-color-scheme` so GitHub's dark mode gets the white file too |
 

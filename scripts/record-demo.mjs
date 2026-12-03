@@ -134,7 +134,6 @@ const serverEnv = {
   CHIEF_TAKEAWAYS: "off",
   CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy",
   CHIEF_OPENCODE_BIN: "/nonexistent/opencode",
-  CHIEF_HERMES_BIN: "/nonexistent/hermes",
   FAKE_CLAUDE_STATE: fakeStateDir,
   FAKE_CLAUDE_RULES: rulesPath,
   CHIEF_MCP_POLL_MS: "40",

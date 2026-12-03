@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { EXAMPLES, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_HERMES, FAKE_OPENCODE, ROOT_DIR, test, type Chief } from "../helpers";
+import { EXAMPLES, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOT_DIR, test, type Chief } from "../helpers";
 
 /** Phase 18: what a run, a release and a document promise is true. */
 const show = (chief: Chief, id = 1) => chief.run(["runs", "show", String(id), "--json"]).json();
@@ -289,11 +289,11 @@ test("E18.1-1 the task study says who logs what for how long, how the share is r
 });
 
 /** Every adapter other than Claude Code, pointed at its fake CLI. */
-const FAKES = { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_GROK_BIN: FAKE_GROK, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE, CHIEF_HERMES_BIN: FAKE_HERMES };
+const FAKES = { CHIEF_CODEX_BIN: FAKE_CODEX, CHIEF_GROK_BIN: FAKE_GROK, CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY, CHIEF_OPENCODE_BIN: FAKE_OPENCODE };
 /** Each CLI's own approve-everything flag: what full autonomy passes, and all it passes about tools. */
 const FULL: Record<string, string> = {
   "claude-code": "--dangerously-skip-permissions", antigravity: "--dangerously-skip-permissions", opencode: "--auto",
-  hermes: "--yolo", codex: "--dangerously-bypass-approvals-and-sandbox", "grok-build": "--always-approve",
+  codex: "--dangerously-bypass-approvals-and-sandbox", "grok-build": "--always-approve",
 };
 /** What Chief used to pass from a step's `tools:` and must not any more. */
 const CHOSEN_BY_CHIEF = ["--mode", "--agent", "--sandbox", "--permission-mode", "--tools"];
@@ -428,9 +428,6 @@ test("E18.12-2 the designer has one switch per step that turns its tools off, an
     await expect(page.getByTestId("node-tools-off-means")).toContainText("Claude Code: off");
     await expect(page.getByTestId("node-tools-old"), "the switch is not an old field").toHaveCount(0);
 
-    await page.getByTestId("node-agent").selectOption("hermes");
-    await expect(page.getByTestId("node-tools-off-means")).toContainText("Hermes keeps the toolsets set up in its own config");
-    await expect(page.getByTestId("node-tools-off-means")).not.toContainText(/not possible/i);
 
     await off.click();
     await expect.poll(async () => (await node()).tools).toBeUndefined();

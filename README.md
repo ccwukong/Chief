@@ -7,7 +7,7 @@
 **Automate any workflow with your own AI agents.**
 
 Stop repeating the same prompts every day. **Chief** turns the AI agent subscriptions you already
-pay for — **Claude Code**, **Codex**, **Grok Build**, **Antigravity**, **OpenCode**, or **Hermes** —
+pay for — **Claude Code**, **Codex**, **Grok Build**, **Antigravity** or **OpenCode** —
 into repeatable, scheduled workflows that run locally on your machine and pause at human-in-the-loop
 gates for your approval before acting. No cloud account, no extra API keys, no telemetry.
 
@@ -18,7 +18,6 @@ gates for your approval before acting. No cloud account, no extra API keys, no t
   &nbsp;·&nbsp; <b>Grok Build</b>
   &nbsp;·&nbsp; <img src="docs/logos/antigravity.svg" width="18" height="18" alt="Antigravity"> <b>Antigravity</b>
   &nbsp;·&nbsp; <img src="docs/logos/opencode.svg" width="18" height="18" alt="OpenCode"> <b>OpenCode</b>
-  &nbsp;·&nbsp; <img src="docs/logos/hermes.png" width="18" height="18" alt="Hermes"> <b>Hermes</b>
 </p>
 
 The marks above are the vendors' own, shown to say which CLIs Chief drives — see
@@ -37,10 +36,10 @@ workflow, run on a schedule, and paused for your say before anything leaves your
 - **Issue triage & bug investigation** — Pull new GitHub or Jira tickets on a schedule, inspect each one in parallel against your local repo, and queue proposed fixes for your approval.
 
 Describe the workflow to **Chief bot** or draw it as a graph of steps. Chief runs each step with the
-agent CLI you already use (Claude Code, Antigravity or OpenCode; Codex, Grok Build and Hermes
+agent CLI you already use (Claude Code, Antigravity or OpenCode; Codex and Grok Build
 experimentally), waits at the points where you want a say, records everything that was sent and
 received, and tracks what each step cost. A step is whatever agent CLI
-you point it at: the six adapters today are coding agents plus Hermes Agent, and another adapter
+you point it at: the five adapters today are coding agents, and another adapter
 needs nothing in the engine.
 
 - **Chief owns** the workflow, the run, a full record of every run, the questions to you (gates),
@@ -84,7 +83,7 @@ You need:
 - macOS. Chief is built for macOS only: check steps run in macOS's own sandbox.
 - [Node](https://nodejs.org) 22.18 or newer (Chief runs TypeScript directly and uses the built-in `node:sqlite`).
 - At least one agent CLI, logged in, with the MCP servers you want to use: Claude Code 2.1.300 or
-  newer (the default), Antigravity (`agy`), OpenCode, Hermes (`hermes`), Codex or Grok Build
+  newer (the default), Antigravity (`agy`), OpenCode, Codex or Grok Build
   (`grok`). Pick the
   default in Settings or with `chief settings set default-adapter '"opencode"'`; a workflow or a
   single step can choose another with `agent:`.
@@ -489,8 +488,7 @@ Everything Chief persists is in `~/.chief/`, outside any code checkout — the s
 
 Chief does not configure MCP servers. Add them, remove them and sign in to them in the agent CLI
 itself (Claude Code: `claude mcp` or the connector settings of your claude.ai account; Antigravity:
-`agy mcp`; OpenCode: `opencode mcp` or its `opencode.json`; Hermes: `hermes mcp` or the
-`mcp_servers:` key in `~/.hermes/config.yaml`; Codex: its `config.toml`; Grok Build:
+`agy mcp`; OpenCode: `opencode mcp` or its `opencode.json`; Codex: its `config.toml`; Grok Build:
 `grok mcp` or `~/.grok/config.toml`).
 
 - **Recommended servers** (21.4): Settings › MCP servers › **Show them** lists a few common ones —
@@ -544,10 +542,10 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **One switch turns a step's tools off.** `tools: none` (a checkbox in the designer) gives that step no
   files, commands or web, whatever Agent permissions says: use it for a step that reads text you do not
   control (Slack, pull requests, web pages). It is fully off on Claude Code, read only on Antigravity,
-  Codex and OpenCode, nothing approved on Grok Build; Hermes keeps the toolsets set up in its own config.
+  Codex and OpenCode, nothing approved on Grok Build.
 - **MCP servers can be scoped per step.** By default a step may use all MCP servers the agent CLI is
-  connected to; listing servers in its `mcp:` field hides every other one from it (Grok Build,
-  Antigravity and Hermes can only be told which ones to use, see "Limits worth knowing").
+  connected to; listing servers in its `mcp:` field hides every other one from it (Grok Build
+  and Antigravity can only be told which ones to use, see "Limits worth knowing").
 - **Agents ask before writing** when the prompt tells them to: the agent returns a question, Chief
   opens a gate, and your answer resumes the same agent session.
 - **A step that cannot do its task fails.** An agent whose tools were refused, or that cannot carry out
@@ -568,20 +566,20 @@ The record contains whatever the agents read (for example Slack messages). It st
 
 ## Limits worth knowing
 
-- **Codex, Grok Build and Hermes adapters are unverified.** They were written from the vendors'
+- **Codex and Grok Build adapters are unverified.** They were written from the vendors'
   documentation and tested against stand-in CLIs only. See [docs/adapters/](docs/adapters/).
-- **Grok Build, Antigravity and Hermes scope MCP servers by instruction only.** Their CLIs cannot hide a
+- **Grok Build and Antigravity scope MCP servers by instruction only.** Their CLIs cannot hide a
   configured server for one run, so the step is told which servers it may use.
   Claude Code, Codex and OpenCode hide the other servers.
 - **With the agent's own rules, each CLI decides what it does with a question it cannot ask.** Claude
-  Code refuses it; how OpenCode, Antigravity, Codex, Grok Build and Hermes behave headless without their
+  Code refuses it; how OpenCode, Antigravity, Codex and Grok Build behave headless without their
   approve-everything flag has not been checked by Chief. Full autonomy, the default, does not depend
   on it.
 - **Writes are recorded, not undone.** Every write a step reports is kept in the run's record as a side
   effect, and a step marked `irreversible` asks before it runs; Chief has no revert (it was removed in
   0.4.3), so undoing a write is yours to do from that record.
-- **Cost is what the CLI reports.** Claude Code and OpenCode report cost per call. Codex,
-  Antigravity and Hermes report tokens only, so budgets do not limit those three. Grok Build's stream
+- **Cost is what the CLI reports.** Claude Code and OpenCode report cost per call. Codex and
+  Antigravity report tokens only, so budgets do not limit those two. Grok Build's stream
   is read for tokens and cost, but that adapter is unverified: do not rely on a budget to stop it.
 - **Waiting needs Chief running too.** A `wait` step's next check, a trigger, an approver's answer
   elsewhere, a step's window and a queued run's start all happen inside `chief serve`. The desktop app

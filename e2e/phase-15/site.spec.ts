@@ -11,7 +11,8 @@ test("E15.20-1 this repository still supplies everything the landing page is bui
   expect(existsSync(join(ROOT_DIR, "packages/desktop/package.json")), "the version the button states").toBe(true);
   expect(existsSync(join(ROOT_DIR, "packages/web/public/logo.svg")), "the logo").toBe(true);
   const logos = readdirSync(join(ROOT_DIR, "docs/logos")).filter((n) => /\.(svg|png)$/.test(n));
-  expect(logos.length, "the vendor marks").toBeGreaterThanOrEqual(6);
+  // Claude, OpenAI (dark and light), Antigravity, OpenCode: Hermes's mark went with its adapter (21.5).
+  expect(logos.length, "the vendor marks").toBeGreaterThanOrEqual(5);
   const shots = readdirSync(join(ROOT_DIR, "docs/screenshots")).filter((n) => n.endsWith(".png"));
   expect(shots.length, "the screenshots").toBeGreaterThanOrEqual(6);
   const sources = read("docs/logos/readme.md");

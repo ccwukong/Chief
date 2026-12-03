@@ -8,7 +8,7 @@ import type { Store } from "./store/store.ts";
 import { which } from "./util/proc.ts";
 
 /** What to look up on PATH when the stored path has gone. */
-const BARE_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+const BARE_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode" };
 
 export interface ProviderState {
   name: string;

@@ -4,14 +4,13 @@ import { AntigravityAdapter } from "./antigravity.ts";
 import { ClaudeCodeAdapter } from "./claude-code.ts";
 import { CodexAdapter } from "./codex.ts";
 import { GrokBuildAdapter } from "./grok-build.ts";
-import { HermesAdapter } from "./hermes.ts";
 import { OpenCodeAdapter } from "./opencode.ts";
 import type { AgentAdapter } from "./types.ts";
 
-export const ADAPTER_NAMES = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"] as const;
+export const ADAPTER_NAMES = ["claude-code", "codex", "grok-build", "antigravity", "opencode"] as const;
 
-const ENV_BIN: Record<string, string> = { "claude-code": "CHIEF_CLAUDE_BIN", codex: "CHIEF_CODEX_BIN", "grok-build": "CHIEF_GROK_BIN", antigravity: "CHIEF_ANTIGRAVITY_BIN", opencode: "CHIEF_OPENCODE_BIN", hermes: "CHIEF_HERMES_BIN" };
-const DEFAULT_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode", hermes: "hermes" };
+const ENV_BIN: Record<string, string> = { "claude-code": "CHIEF_CLAUDE_BIN", codex: "CHIEF_CODEX_BIN", "grok-build": "CHIEF_GROK_BIN", antigravity: "CHIEF_ANTIGRAVITY_BIN", opencode: "CHIEF_OPENCODE_BIN" };
+const DEFAULT_BIN: Record<string, string> = { "claude-code": "claude", codex: "codex", "grok-build": "grok", antigravity: "agy", opencode: "opencode" };
 
 /** CLI path for an adapter: the `<adapter>.path` setting, then the env override, then PATH. */
 export function adapterBin(store: Store, name: string): string {
@@ -47,7 +46,6 @@ export function getAdapterByBin(name: string, bin: string): AgentAdapter {
     case "grok-build": return new GrokBuildAdapter(bin);
     case "antigravity": return new AntigravityAdapter(bin);
     case "opencode": return new OpenCodeAdapter(bin);
-    case "hermes": return new HermesAdapter(bin);
     default: throw new Error(unknownAdapter(name));
   }
 }
@@ -57,7 +55,11 @@ export function availableAdapters(): string[] { return [...ADAPTER_NAMES]; }
 /** Renamed adapters, so an old name is told the new one (15.137). */
 const RENAMED: Record<string, string> = { cursor: "grok-build" };
 
+/** Adapters Chief once had: a workflow that still names one is told so, not just "unknown". */
+const REMOVED: Record<string, string> = { hermes: "Chief no longer supports Hermes (removed in 0.7.0): set `agent:` to another agent CLI" };
+
 export function unknownAdapter(name: string): string {
+  if (REMOVED[name]) return `${REMOVED[name]} (available: ${ADAPTER_NAMES.join(", ")})`;
   const now = RENAMED[name];
   return `unknown agent adapter "${name}" (${now ? `it is now "${now}"; ` : ""}available: ${ADAPTER_NAMES.join(", ")})`;
 }

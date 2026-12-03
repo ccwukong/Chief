@@ -26,8 +26,17 @@ landing page and the release notes take it from the same place.
   and Fetch, added in one step through the agent CLI's own command, with the key in a masked field and
   the exact command shown first. Chief keeps no copy of the key. `chief mcp presets` prints them.
 
+### Removed
+
+- **Hermes.** Chief no longer supports Hermes as an agent CLI. Its adapter had only ever been tested
+  against a stand-in, it could not limit its tools or report a cost, and Chief is for the agent
+  subscriptions you already pay for. A workflow that still names `agent: hermes` says so and asks
+  for another agent CLI.
+
 ### Fixed
 
+- **The notification bell no longer shows a count it has already moved past.** A slow reply could arrive
+  after a newer one and put back gates already answered; only a newer reply is applied now.
 - **The designer's buttons stay in the window with Chief bot open.** With the bot's panel beside it, the bar
   ran past the right edge of a 1440 px window; it now moves to its own row whenever the top row is too
   narrow for it, and back when there is room.

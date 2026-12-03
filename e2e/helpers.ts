@@ -50,7 +50,6 @@ export const FAKE_CODEX = join(ROOT, "e2e/fixtures/fake-codex.ts");
 export const FAKE_GROK = join(ROOT, "e2e/fixtures/fake-grok.ts");
 export const FAKE_ANTIGRAVITY = join(ROOT, "e2e/fixtures/fake-antigravity.ts");
 export const FAKE_OPENCODE = join(ROOT, "e2e/fixtures/fake-opencode.ts");
-export const FAKE_HERMES = join(ROOT, "e2e/fixtures/fake-hermes.ts");
 export const EXAMPLES = join(ROOT, "examples");
 
 export interface CliResult { code: number; stdout: string; stderr: string; json: <T = any>() => T }
@@ -113,18 +112,16 @@ export const test = base.extend<{ chief: Chief }>({
       ...(process.env as Record<string, string>),
       CHIEF_HOME: join(base, "home"),
       CHIEF_CLAUDE_BIN: FAKE_CLAUDE,
-      // Codex, Grok Build, Antigravity, OpenCode and Hermes are "not installed" unless a test points these at the fakes.
+      // Codex, Grok Build, Antigravity and OpenCode are "not installed" unless a test points these at the fakes.
       CHIEF_CODEX_BIN: "/nonexistent/codex",
       CHIEF_GROK_BIN: "/nonexistent/grok",
       CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy",
       CHIEF_OPENCODE_BIN: "/nonexistent/opencode",
-      CHIEF_HERMES_BIN: "/nonexistent/hermes",
       // A finished run would otherwise get a takeaway: one more agent call per run, which every case that counts calls
       // would have to know about. The takeaway cases switch it back on.
       CHIEF_TAKEAWAYS: "off",
       CODEX_HOME: join(base, "codex-home"),
       GROK_HOME: join(base, "grok-home"),
-      HERMES_HOME: join(base, "hermes-home"),
       FAKE_AGY_MCP: join(base, "agy-mcp.json"),
       OPENCODE_CONFIG: join(base, "opencode.json"),
       FAKE_CLAUDE_LOG: log,

@@ -73,7 +73,7 @@ Chief bot, where you can keep refining it.
 |---|---|
 | `name` | Required. Unique name of the workflow |
 | `description` | Free text |
-| `agent` | Default adapter for agent nodes: `claude-code` (default), `codex`, `grok-build`, `antigravity`, `opencode`, `hermes`. A node may name its own, and this one overrides the default in Settings: the order is the step's choice, then this, then Settings › Default agent CLI — so one workflow can use different subscriptions for different steps |
+| `agent` | Default adapter for agent nodes: `claude-code` (default), `codex`, `grok-build`, `antigravity`, `opencode`. A node may name its own, and this one overrides the default in Settings: the order is the step's choice, then this, then Settings › Default agent CLI — so one workflow can use different subscriptions for different steps |
 | `budget` | `{ warn-usd, max-usd }`. At `max-usd` the run stops and asks whether to continue |
 | `inputs` | Default values for the run inputs (see below). A run gives its own with `chief run <name> --input key=value` (`a.b=value` for a nested one), `--inputs-json`, or an input data set on the Runs page |
 | `input-fields` | Optional list of declared input fields (`path`, `label`, `type`, `required`, `description`, `options`) so the Runs, Schedules and Design views can ask for inputs as a labelled form alongside JSON |
@@ -253,7 +253,6 @@ in what the CLI itself allows:
 | `grok-build` | `grok` | Told in the prompt only | `--always-approve` (unverified) | Yes, unverified |
 | `antigravity` | `agy` | Told in the prompt only | `--dangerously-skip-permissions` | Tokens only |
 | `opencode` | `opencode` | Other servers switched off for the run | `--auto` | Yes |
-| `hermes` | `hermes` | Told in the prompt only | `--yolo` | Tokens only |
 
 ### Tools and permissions
 
@@ -282,7 +281,6 @@ its tools off. Each CLI does the strictest it can, and the designer says which f
 | Codex | **Read only**: `--sandbox read-only` |
 | OpenCode | **Read only**: its `plan` agent, which cannot edit |
 | Grok Build | **Nothing approved**: no `--always-approve`, so its tool calls are not approved (unverified) |
-| Hermes | Hermes keeps the toolsets set up in its own config: it has no switch for one run |
 
 Full autonomy runs unattended steps with every approval given. If a step reads text you do not control
 (Slack, a pull request, a web page), turn its tools off if it does not need them, and consider the

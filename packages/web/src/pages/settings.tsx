@@ -13,8 +13,8 @@ import { Checkbox } from "../components/ui/checkbox";
 
 /** Shape of `/api/doctor`'s `providers` (the web app may not import the engine). */
 interface ProviderState { name: string; enabled: boolean; chosen: boolean; found: boolean; path: string | null; version: string | null; ok: boolean; note?: string }
-const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
-const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"];
+const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" };
+const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode"];
 
 export function Settings() {
   const [f, setF] = useState<Record<string, any> | null>(null);

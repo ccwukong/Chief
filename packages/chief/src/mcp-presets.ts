@@ -101,14 +101,6 @@ const toml = (s: string) => JSON.stringify(s);
 export function presetSnippet(adapter: string, p: Preset, name: string): string {
   const env = p.values.filter((v) => v.kind === "env"), headers = p.values.filter((v) => v.kind === "header");
   const val = (v: PresetValue) => written(v, placeholder(v));
-  if (adapter === "hermes") {
-    const lines = ["mcp_servers:", `  ${name}:`];
-    if (p.transport === "stdio") lines.push(`    command: ${p.command}`, `    args: ${JSON.stringify(p.args ?? [])}`);
-    else lines.push(`    url: ${p.url}`);
-    if (env.length) lines.push("    env:", ...env.map((v) => `      ${v.name}: ${JSON.stringify(val(v))}`));
-    if (headers.length) lines.push("    headers:", ...headers.map((v) => `      ${v.name}: ${JSON.stringify(val(v))}`));
-    return lines.join("\n");
-  }
   if (adapter === "opencode") {
     const entry = p.transport === "stdio"
       ? { type: "local", command: [p.command, ...(p.args ?? [])], ...(env.length ? { environment: Object.fromEntries(env.map((v) => [v.name, val(v)])) } : {}) }

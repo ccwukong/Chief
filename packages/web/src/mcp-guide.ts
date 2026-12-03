@@ -47,10 +47,4 @@ export const MCP_GUIDE: Record<string, McpGuide> = {
     snippet: '[mcp_servers.files]\ncommand = "npx"\nargs = ["-y", "@modelcontextprotocol/server-filesystem", "/work"]',
     note: "Codex has no command for this: the config file is the only way in.",
   },
-  hermes: {
-    where: "Hermes's config.yaml, under mcp_servers.",
-    add: [],
-    snippet: "mcp_servers:\n  files:\n    command: npx\n    args: [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/work\"]",
-    note: "Read from the published CLI reference; the file is the only way in.",
-  },
 };

@@ -15,7 +15,7 @@ import { Card } from "../components/ui/card";
 
 interface Row { name: string; adapter: string; folder: string; source: string; config: any }
 interface Provider { name: string; enabled: boolean; found: boolean }
-const LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", hermes: "Hermes" };
+const LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" };
 
 const usable = (status: unknown) => status === "connected" || status === "configured";
 // `needs-auth` is this connection's authentication with its service, not an account sign-in.
@@ -185,7 +185,7 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
   }, [rows]);
   const folder = rows?.find((r) => r.folder)?.folder ?? "";
   const found = useMemo(() => Object.fromEntries(providers.map((p) => [p.name, p])), [providers]);
-  const order = ["claude-code", "codex", "grok-build", "antigravity", "opencode", "hermes"];
+  const order = ["claude-code", "codex", "grok-build", "antigravity", "opencode"];
 
   return (
     <Card asChild className="mt-5 mb-5"><section data-testid="settings-mcp">
