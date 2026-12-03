@@ -563,3 +563,12 @@ test("E15.68-1 shadcn's token names resolve onto chief's own palette, and the br
   expect(app).not.toMatch(/\b(bg|text|border)-brand\b/);
   expect(readFileSync(join(ROOT_DIR, "packages/web/src/lib/utils.ts"), "utf8")).toContain("twMerge");
 });
+
+test("E15.140-1 the README has a GitHub Actions badge for every workflow, and none for a workflow that is gone", () => {
+  const readme = readFileSync(join(ROOT_DIR, "README.md"), "utf8");
+  const files = readdirSync(join(ROOT_DIR, ".github/workflows")).filter((f) => f.endsWith(".yml")).sort();
+  const base = "https://github.com/ccwukong/chief/actions/workflows/";
+  const badged = [...readme.matchAll(/\[!\[[^\]]*\]\(https:\/\/github\.com\/ccwukong\/chief\/actions\/workflows\/([^/]+)\/badge\.svg[^)]*\)\]\(([^)]+)\)/g)];
+  expect(badged.map((m) => m[1]).sort(), "one badge per workflow file").toEqual(files);
+  for (const [, file, link] of badged) expect(link, `${file}'s badge links to its runs`).toBe(base + file);
+});

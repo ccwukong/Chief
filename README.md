@@ -4,6 +4,8 @@
 
 # Chief
 
+[![ci](https://github.com/ccwukong/chief/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ccwukong/chief/actions/workflows/ci.yml) [![desktop](https://github.com/ccwukong/chief/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/ccwukong/chief/actions/workflows/desktop.yml) [![downloads](https://github.com/ccwukong/chief/actions/workflows/downloads.yml/badge.svg)](https://github.com/ccwukong/chief/actions/workflows/downloads.yml)
+
 **Automate any workflow with your own AI agents.**
 
 Stop repeating the same prompts every day. **Chief** turns the AI agent subscriptions you already
