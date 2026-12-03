@@ -1,3 +1,5 @@
+import { getPreset, listPresets, presetFor, presetRequest } from "../mcp-presets.ts";
+import { approveNotify, notifyState, PROTECTED_SETTINGS, testNotify } from "../notify-command.ts";
 import { Hono } from "hono";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,7 +8,7 @@ import { ADAPTER_NAMES, availableAdapters, getAdapter } from "../adapters/index.
 import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
-import { answerGate, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
+import { answerGate, concurrencyBlock, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
 import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
@@ -54,13 +56,23 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   const app = new Hono();
   const active = new Map<number, Promise<unknown>>();
 
-  /** Only a pending run is queued at `max-runs` (17.6); a resumed or gate-answered run is never held back. */
+  /**
+   * Only a pending run is queued, at `max-runs` (17.6) or its workflow's `max-concurrent` (21.2); a resumed or
+   * gate-answered run is never held back.
+   */
   const launch = (runId: number, o: { retryFailed?: boolean } = {}) => {
     const cap = Number(store.getSetting<number>("max-runs", 4)) || 0;
     const run = store.getRun(runId);
-    if (cap > 0 && active.size >= cap && run?.status === "pending" && !active.has(runId)) {
-      if (!run.queued) { store.updateRun(runId, { queued: 1 }); store.addEvent(runId, "run_queued", { running: active.size, "max-runs": cap }); }
-      return;
+    if (run?.status === "pending" && !active.has(runId)) {
+      if (cap > 0 && active.size >= cap) {
+        if (!run.queued) { store.updateRun(runId, { queued: 1 }); store.addEvent(runId, "run_queued", { running: active.size, "max-runs": cap }); }
+        return;
+      }
+      const held = concurrencyBlock(store, run);
+      if (held) {
+        if (!run.queued) { store.updateRun(runId, { queued: 1 }); store.addEvent(runId, "run_queued", { "max-concurrent": held.limit, open: held.open }); }
+        return;
+      }
     }
     const p = driveRun(store, runId, o)
       .catch((e) => store.addEvent(runId, "engine_error", { error: e?.message ?? String(e) }))
@@ -187,8 +199,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
    * Runs the CLI's own command, never writes its config. `dryRun` returns the argv only. No shell; env/header values
    * are redacted from the reply. A CLI without `mcpWrite` gets a 409.
    */
-  app.post("/api/mcp/apply", async (c) => {
-    const b = await body(c);
+  const applyMcp = async (b: any): Promise<[unknown, 200 | 400 | 409]> => {
     const adapter = getAdapter(store, String(b?.adapter ?? ""));
     if (!adapter) throw new EngineError(`unknown agent CLI "${b?.adapter}"`);
     const action = b?.action === "remove" ? "remove" : b?.action === "add" ? "add" : null;
@@ -198,7 +209,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     // The name reaches an argv: no leading dash, no metacharacters.
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) throw new EngineError("a server name may use letters, digits, dots, dashes and underscores, and must not start with a dash");
     if (!adapter.mcpWrite) {
-      return c.json({ error: `${adapter.name} has no command for this: its MCP configuration is a file, and Chief does not write it` }, 409);
+      return [{ error: `${adapter.name} has no command for this: its MCP configuration is a file, and Chief does not write it` }, 409];
     }
     const req: McpWriteRequest = {
       action, name,
@@ -218,13 +229,37 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     }
     if (action === "remove") req.name = cliName(adapter.name, req.name);
     const plan = adapter.mcpWrite(req);
-    if (b?.dryRun) return c.json({ command: plan.command, note: plan.note ?? null, ran: false });
+    if (b?.dryRun) return [{ command: plan.command, note: plan.note ?? null, ran: false }, 200];
     const r = await runProcess({ argv: plan.argv, cwd: req.cwd, timeoutMs: 120_000, env: process.env as Record<string, string> });
-    const out = { code: r.code, stdout: r.stdout.trim(), stderr: r.stderr.trim(), spawnError: r.spawnError ?? null, timedOut: r.timedOut };
+    // 21.4: a value given as a secret never comes back, even if the CLI prints it.
+    const secrets = [...(req.env ?? []).map((e) => e.slice(e.indexOf("=") + 1)), ...(req.header ?? []).map((h) => h.slice(h.indexOf(":") + 1).trim())].filter((x) => x.length >= 4);
+    const mask = (t: string) => secrets.reduce((acc, x) => acc.split(x).join("••••••"), t);
+    const out = { code: r.code, stdout: mask(r.stdout.trim()), stderr: mask(r.stderr.trim()), spawnError: r.spawnError ?? null, timedOut: r.timedOut };
     const ok = r.code === 0 && !r.spawnError;
     // Verified by reading the list back, not by the exit code.
     const after = ok ? await refreshMcp(store, [adapter.name], [req.cwd]) : null;
-    return c.json({ command: plan.command, ok, ran: true, ...out, after: after?.[adapter.name] ?? null }, ok ? 200 : 400);
+    return [{ command: plan.command, ok, ran: true, ...out, after: after?.[adapter.name] ?? null }, ok ? 200 : 400];
+  };
+  app.post("/api/mcp/apply", async (c) => { const [json, status] = await applyMcp(await body(c)); return c.json(json, status); });
+
+  // ── recommended MCP servers (21.4) ──────────────────────────────────────
+  app.get("/api/mcp/presets", async (c) => {
+    const adapter = String(c.req.query("adapter") || store.getSetting("default-adapter", "claude-code"));
+    return c.json({ adapter, presets: (await listPresets()).map((p) => presetFor(store, adapter, p, unitDir())) });
+  });
+  /** The preset's request, through the same plan, checks and redaction as `/api/mcp/apply`; `dryRun` is the preview. */
+  app.post("/api/mcp/presets/:id/apply", async (c) => {
+    const b = await body(c);
+    const p = await getPreset(c.req.param("id"));
+    const values: Record<string, string> = {};
+    for (const v of p.values) {
+      const typed = typeof b?.values?.[v.name] === "string" ? b.values[v.name].trim() : "";
+      if (!typed && !b?.dryRun) throw new EngineError(`${v.label} is needed`);
+      if (typed) values[v.name] = typed;
+    }
+    const req = presetRequest(p, String(b?.name ?? p.id).trim(), values, unitDir());
+    const [json, status] = await applyMcp({ adapter: b?.adapter, action: "add", name: req.name, transport: req.transport, command: req.command, args: req.args, url: req.url, env: req.env, header: req.header, dryRun: !!b?.dryRun });
+    return c.json(json, status);
   });
 
   /** Returns the text; nothing is stored. */
@@ -237,9 +272,18 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
 
   app.get("/api/settings", (c) => c.json(store.allSettings()));
   app.put("/api/settings", async (c) => {
-    for (const [k, v] of Object.entries(await body(c))) store.setSetting(k, v);
+    const b = await body(c);
+    // 21.3: an approval is the person's explicit act (POST /api/notify/approve), never a settings write.
+    const refused = Object.keys(b ?? {}).filter((k) => PROTECTED_SETTINGS.has(k));
+    if (refused.length) throw new EngineError(`${refused.join(", ")} is set only by approving: use Approve in Settings or \`chief notify approve\``);
+    for (const [k, v] of Object.entries(b)) store.setSetting(k, v);
     return c.json(store.allSettings());
   });
+
+  // ── notification command (21.3) ─────────────────────────────────────────
+  app.get("/api/notify", (c) => c.json(notifyState(store)));
+  app.post("/api/notify/approve", (c) => c.json(approveNotify(store)));
+  app.post("/api/notify/test", async (c) => c.json(await testNotify(store)));
 
   // ── workflows ───────────────────────────────────────────────────────────
   const wfOr404 = (name: string) => {
@@ -715,14 +759,15 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   });
   app.post("/api/schedules", async (c) => {
     const b = await body(c);
-    const created = addSchedule(store, String(b.workflow ?? ""), String(b.cron ?? ""), b.inputs ?? {});
+    const created = addSchedule(store, String(b.workflow ?? ""), String(b.cron ?? ""), b.inputs ?? {}, b.missed);
     return c.json(scheduleView(store.schedules().find((s) => s.id === created.id)), 201);
   });
   app.patch("/api/schedules/:id", async (c) => {
     const b = await body(c);
     const sid = id(c.req.param("id"), "schedule id");
     // Only the fields given; checked like a new schedule.
-    const patch: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean } = {};
+    const patch: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; missed?: unknown } = {};
+    if (b.missed !== undefined) patch.missed = b.missed;
     if (b.cron !== undefined) patch.cron = String(b.cron);
     if (b.inputs !== undefined) patch.inputs = b.inputs ?? {};
     if (b.enabled !== undefined) patch.enabled = !!b.enabled;

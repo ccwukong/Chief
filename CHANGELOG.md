@@ -8,6 +8,32 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-03
+
+### Added
+
+- **A schedule missed while the Mac slept can run once when Chief is back.** Tick **Catch up if missed** in
+  Schedules (or `--missed catch-up`, or ask Chief bot): the schedule runs once for the latest time it
+  missed, within seven days. The default still lets a missed time pass.
+- **A workflow can allow only so many runs at once.** `max-concurrent` (Runs of this workflow at once, on
+  the designer's Workflow tab): another run waits its turn, and a run waiting at a gate keeps its place,
+  so runs that share one test server or staging host never overlap. `chief run` waits for a slot too.
+- **Notifications through a command of your own.** Settings › General › Also run a command: when Chief
+  notifies you, it runs your command in the sandbox with the event as JSON, so Slack, Telegram, email or
+  ntfy is your script. Network or environment variables need your approval first; **Test notification**
+  and `chief notify test` try it.
+- **Recommended MCP servers.** Settings › MCP servers › Show them: Brave Search, Chrome DevTools, GitHub
+  and Fetch, added in one step through the agent CLI's own command, with the key in a masked field and
+  the exact command shown first. Chief keeps no copy of the key. `chief mcp presets` prints them.
+
+### Fixed
+
+- **The designer's buttons stay in the window with Chief bot open.** With the bot's panel beside it, the bar
+  ran past the right edge of a 1440 px window; it now moves to its own row whenever the top row is too
+  narrow for it, and back when there is room.
+- **Editing a workflow in the designer no longer drops a top-level field it has no control for.** Any
+  field the designer did not know, such as a new one, was lost the next time the workflow was saved there.
+
 ## [0.6.0] — 2026-12-03
 
 This release also carries the changes listed under 0.5.2 in CHANGELOG.md, which was not released on

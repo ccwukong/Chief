@@ -387,7 +387,12 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
       <div className="mb-4 mt-2 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold" data-testid="run-title">Run #{run.id} · {run.workflow_name} v{run.workflow_version}</h1>
         <Status value={s} testid="run-status" />
-        {run.queued === 1 && s === "pending" && <span className="text-xs text-slate-600" data-testid="run-queued" title="Other runs are being driven; this one starts when one of them ends (Settings › Runs at once)">queued</span>}
+        {run.queued === 1 && s === "pending" && (d.queued_for?.kind === "max-concurrent"
+          ? <span className="text-xs text-slate-600" data-testid="run-queued" data-for="max-concurrent"
+              title={`This workflow allows ${d.queued_for.limit} run${d.queued_for.limit === 1 ? "" : "s"} at a time (Runs of this workflow at once), and a run waiting at a gate keeps its slot. This one starts when one of them ends.`}>
+              queued: waits for a slot of this workflow ({d.queued_for.open.map((i: number) => `#${i}`).join(", ")} open)
+            </span>
+          : <span className="text-xs text-slate-600" data-testid="run-queued" data-for="max-runs" title="Other runs are being driven; this one starts when one of them ends (Settings › Runs at once)">queued</span>)}
         {run.caller_run_id != null && <a className="text-xs text-primary underline" data-testid="run-caller" href={`#/runs/${run.caller_run_id}`}>started by run #{run.caller_run_id}</a>}
         {run.worktree?.branch && <span className="mono text-xs text-slate-600" data-testid="run-branch" title={`This run works in its own copy of ${run.worktree.repo}: ${run.worktree.dir}`}>branch {run.worktree.branch}</span>}
         <span className="mono whitespace-nowrap text-sm text-slate-600" data-testid="run-totals">

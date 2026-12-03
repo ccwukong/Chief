@@ -52,6 +52,21 @@ if (argv[0] === "mcp" && argv[1] === "list") {
   await exitAfterFlush(0);
 }
 
+// `claude mcp add` (21.4): logs its argv, adds the server to this folder's list (by name and command only), and echoes
+// its arguments, values included, so a test can check that Chief masks what the CLI prints.
+if (argv[0] === "mcp" && argv[1] === "add") {
+  if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ event: "mcp-add", argv, cwd: process.cwd(), ts: Date.now() }) + "\n");
+  const rest = argv.slice(2);
+  const takesValue = new Set(["-e", "--env", "-H", "--header", "--transport", "-t", "--scope", "-s"]);
+  let name = "";
+  for (let i = 0; i < rest.length && !name; i++) { if (takesValue.has(rest[i])) i++; else if (!rest[i].startsWith("-")) name = rest[i]; }
+  const dash = rest.indexOf("--");
+  const target = dash >= 0 ? rest.slice(dash + 1).join(" ") : rest[rest.indexOf(name) + 1] ?? "";
+  appendFileSync(join(process.cwd(), "fake-mcp-list.txt"), `\n${name}: ${target} - ✔ Connected`);
+  console.log(`Added MCP server ${name} with ${rest.join(" ")} to local config`);
+  await exitAfterFlush(0);
+}
+
 // SDK control protocol (`initialize` → models, `mcp_status` → servers); never runs a turn.
 // FAKE_CLAUDE_MCP_SLOW=1: empty, then pending, answers first. FAKE_CLAUDE_NO_INIT_MCP=1: no mcp_status.
 if (argv.includes("--input-format")) {

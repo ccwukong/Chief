@@ -260,5 +260,8 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
   redirect is never written to the database, the run record or the log, and only flows the CLI offers a
   headless flag for (`--no-browser`) can be completed in chief's window. Do not add an editor for these
   files: `~/.claude.json` alone is 66 keys of application state rewritten on every launch.
+  **Recommended servers (21.4) are data, not a second path:** a preset from the templates repository's
+  `mcp-presets.json` only fills in the same request `mcpWrite` builds the shown command from; there is still
+  no `chief mcp add` (E0.6-2), and a typed key is passed in that argv only and kept nowhere.
 - **A server the CLI cannot reach is an error to report**, not something to retry or work around:
   the run stops, or the node fails, with the CLI's or the agent's error message.

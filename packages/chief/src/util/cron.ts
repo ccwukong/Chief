@@ -38,6 +38,30 @@ export function cronMatches(expr: string, d: Date): boolean {
   return min.has(d.getMinutes()) && hour.has(d.getHours()) && mon.has(d.getMonth() + 1) && dayOk;
 }
 
+/**
+ * 21.1: the latest minute at or before `now` that `expr` matches, no earlier than `notBefore` (exclusive), or null.
+ * Parsed once and walked back a minute at a time, so seven days is at most 10,080 small checks.
+ */
+export function latestOccurrence(expr: string, now: Date, notBefore: Date): Date | null {
+  const [min, hour, dom, mon, dow] = parseCron(expr);
+  const restricted = expr.trim().split(/\s+/);
+  const both = restricted[2] !== "*" && restricted[4] !== "*";
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes());
+  for (; d.getTime() > notBefore.getTime(); d.setMinutes(d.getMinutes() - 1)) {
+    if (!min.has(d.getMinutes()) || !hour.has(d.getHours()) || !mon.has(d.getMonth() + 1)) continue;
+    const domOk = dom.has(d.getDate());
+    const dowOk = dow.has(d.getDay()) || (d.getDay() === 0 && dow.has(7));
+    if (both ? domOk || dowOk : domOk && dowOk) return new Date(d);
+  }
+  return null;
+}
+
+/** A `minuteKey` read back as local time; null if it is not one. */
+export function fromMinuteKey(key: string | null): Date | null {
+  const m = key && /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(key);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])) : null;
+}
+
 /** `2026-11-10T09:30`: the key that makes a schedule fire once per minute. */
 export const minuteKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 

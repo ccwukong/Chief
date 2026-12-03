@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, get } from "../api";
 import { usePolling } from "../polling";
-import { AsyncButton, ErrorBox } from "../ui";
+import { AsyncButton, ErrorBox, PanelResizeHandle, useRightPanelResize } from "../ui";
+import { Select } from "../components/ui/select";
 import { MCP_GUIDE } from "../mcp-guide";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -203,6 +204,8 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
         </p>
       )}
 
+      <McpPresets order={order} found={found} writable={writable} onAdded={load} />
+
       {rows === null && <div className="text-sm text-slate-500">Reading the agent CLIs…</div>}
       {rows?.length === 0 && <div className="mb-2 text-sm text-slate-600" data-testid="settings-mcp-empty">No agent CLI reports an MCP server here yet. The command below adds one.</div>}
 
@@ -286,5 +289,141 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
         })}
       </div>
     </section></Card>
+  );
+}
+
+interface PresetValue { name: string; label: string; kind: "env" | "header"; secret: boolean; help?: string }
+interface PresetView { id: string; name: string; description: string; homepage?: string; requires?: string; values: PresetValue[]; runnable: boolean; command?: string; snippet?: string }
+
+/**
+ * 21.4: recommended servers, from the templates repository. Picking one opens the right side-panel: its values in masked
+ * fields, the exact command (the same plan Add runs, secrets as dots), and Add — or, for a CLI with no `mcp add`, the
+ * snippet for its own configuration file. Chief runs only the CLI's own command and stores none of the values.
+ */
+function McpPresets({ order, found, writable, onAdded }: { order: string[]; found: Record<string, Provider>; writable: string[]; onAdded: () => Promise<void> | void }) {
+  const installed = order.filter((a) => found[a]?.found !== false);
+  const [presets, setPresets] = useState<PresetView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  // Read from the templates repository when asked for, not on every visit to Settings.
+  const [shown, setShown] = useState(false);
+  const show = () => { setShown(true); setError(null); get("/api/mcp/presets").then((r) => setPresets(r.presets)).catch((e) => setError(e.message)); };
+  return (
+    <div className="mb-3" data-testid="mcp-presets">
+      <div className="mb-1 flex items-center gap-2">
+        <span className="text-sm font-semibold text-slate-700">Recommended servers</span>
+        {!shown && <Button variant="link" size="sm" className="h-auto px-0" type="button" data-testid="mcp-presets-show" onClick={show}>Show them</Button>}
+      </div>
+      {error && <p className="text-sm text-slate-500" data-testid="mcp-presets-error">The list of recommended servers could not be read: {error}</p>}
+      {shown && !presets && !error && <p className="text-sm text-slate-500" data-testid="mcp-presets-loading">Reading the list…</p>}
+      {presets && (
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {presets.map((p) => (
+            <li key={p.id} data-testid={`mcp-preset-${p.id}`} className="flex items-start gap-2 rounded border border-slate-200 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-slate-800">{p.name}</div>
+                <div className="text-xs text-slate-500">{p.description}{p.requires ? ` Needs ${p.requires}.` : ""}</div>
+              </div>
+              <Button variant="outline" size="sm" data-testid={`mcp-preset-open-${p.id}`} onClick={() => setOpen(p.id)}>Add…</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && presets && <McpPresetPanel preset={presets.find((p) => p.id === open)!} agents={installed.length ? installed : order} writable={writable} onClose={() => setOpen(null)} onAdded={onAdded} />}
+    </div>
+  );
+}
+
+function McpPresetPanel({ preset, agents, writable, onClose, onAdded }: { preset: PresetView; agents: string[]; writable: string[]; onClose: () => void; onAdded: () => Promise<void> | void }) {
+  const resize = useRightPanelResize({ draftKey: "ui:mcp-preset-panel-width", defaultWidth: 480, minWidth: 360 });
+  const [agent, setAgent] = useState(agents.find((a) => writable.includes(a)) ?? agents[0] ?? "claude-code");
+  const [name, setName] = useState(preset.id);
+  // The values live only here, in memory: never in a draft, the database or the log.
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [view, setView] = useState<PresetView | null>(null);
+  const [preview, setPreview] = useState<{ command?: string; error?: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; command: string; output: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const runnable = writable.includes(agent);
+  useEffect(() => { get(`/api/mcp/presets?adapter=${encodeURIComponent(agent)}`).then((r) => setView(r.presets.find((p: PresetView) => p.id === preset.id) ?? null)).catch((e) => setError(e.message)); setResult(null); }, [agent, preset.id]);
+  useEffect(() => {
+    if (!runnable) return setPreview(null);
+    const t = setTimeout(() => {
+      api("POST", `/api/mcp/presets/${preset.id}/apply`, { adapter: agent, name, values, dryRun: true })
+        .then((r) => setPreview({ command: r.command })).catch((e) => setPreview({ error: e.message }));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [agent, name, values, runnable, preset.id]);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
+  const missing = preset.values.filter((v) => !values[v.name]?.trim());
+  const add = async () => {
+    setError(null);
+    try {
+      const r = await api("POST", `/api/mcp/presets/${preset.id}/apply`, { adapter: agent, name, values });
+      setResult({ ok: !!r.ok, command: r.command, output: [r.stdout, r.stderr].filter(Boolean).join("\n") });
+      setValues({});
+      await onAdded();
+    } catch (e: any) { setError(e.message); }
+  };
+  return (
+    <>
+      <div data-testid="mcp-preset-backdrop" className="fixed inset-0 z-40 bg-black/20" onClick={onClose} />
+      <aside data-testid="mcp-preset-panel" role="dialog" aria-modal="true" aria-label={`Add ${preset.name}`}
+        className="slide-in-right fixed inset-y-0 right-0 z-50 flex flex-col border-l border-slate-200 bg-surface shadow-2xl" style={{ width: resize.width }}>
+        <PanelResizeHandle testid="mcp-preset-panel-resize" label="Resize the MCP server panel" resize={resize} />
+        <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-4 py-2.5">
+          <h2 className="text-base font-semibold">Add {preset.name}</h2>
+          <Button variant="ghost" size="icon-sm" className="ml-auto text-slate-500" type="button" data-testid="mcp-preset-close" aria-label="Close" title="Close (Escape)" onClick={onClose}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 text-sm">
+          <p className="text-slate-600">{preset.description}{preset.homepage && <> <a className="text-primary underline hover:no-underline" href={preset.homepage} target="_blank" rel="noreferrer">More about it</a>.</>}</p>
+          {preset.requires && <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-amber-900" data-testid="mcp-preset-requires">Needs {preset.requires} on this Mac.</p>}
+          <label className="block"><span className="label">Agent CLI</span>
+            <Select data-testid="mcp-preset-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+              {agents.map((a) => <option key={a} value={a}>{LABEL[a] ?? a}</option>)}
+            </Select>
+          </label>
+          {runnable ? (
+            <>
+              <label className="block"><span className="label">Server name</span>
+                <Input className="mono" data-testid="mcp-preset-name" value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
+              {preset.values.map((v) => (
+                <label key={v.name} className="block"><span className="label">{v.label}</span>
+                  <Input className="mono" data-testid={`mcp-preset-value-${v.name}`} type={v.secret ? "password" : "text"} autoComplete="off" spellCheck={false}
+                    value={values[v.name] ?? ""} onChange={(e) => setValues((cur) => ({ ...cur, [v.name]: e.target.value }))} />
+                  <span className="mt-1 block text-xs text-slate-500">{v.help ? `${v.help} ` : ""}{v.secret ? "Passed to the CLI's command only: Chief does not keep it." : ""}</span>
+                </label>
+              ))}
+              <div>
+                <div className="label">The command that will run</div>
+                {preview?.command && <pre className="mono whitespace-pre-wrap break-all rounded bg-slate-50 p-2 text-xs" data-testid="mcp-preset-preview">{preview.command}</pre>}
+                {preview?.error && <div className="text-xs text-destructive" data-testid="mcp-preset-preview-error">{preview.error}</div>}
+              </div>
+              {result && (
+                <div data-testid="mcp-preset-result" data-ok={result.ok} className={`rounded border px-2 py-1.5 text-xs ${result.ok ? "border-green-300 bg-green-50 text-green-900" : "border-red-300 bg-red-50 text-red-900"}`}>
+                  <div className="font-semibold">{result.ok ? "Added. It is in the list below once the CLI reports it." : "The CLI refused it."}</div>
+                  {result.output && <pre className="mono mt-1 whitespace-pre-wrap break-all">{result.output}</pre>}
+                </div>
+              )}
+            </>
+          ) : (
+            <div data-testid="mcp-preset-snippet-block">
+              <p className="mb-1 text-slate-600">{LABEL[agent] ?? agent} has no command Chief can run for this. Paste this into its own configuration ({MCP_GUIDE[agent]?.where ?? "see its documentation"}), with your own values where it says so:</p>
+              <pre className="mono whitespace-pre-wrap break-all rounded bg-slate-50 p-2 text-xs" data-testid="mcp-preset-snippet">{view?.snippet ?? "…"}</pre>
+            </div>
+          )}
+          <ErrorBox error={error} testid="mcp-preset-error" />
+        </div>
+        {runnable && (
+          <div className="flex shrink-0 items-center gap-2 border-t border-slate-200 px-4 py-2.5">
+            <AsyncButton data-testid="mcp-preset-add" variant="default" disabled={missing.length > 0 || !name.trim() || !!preview?.error} onClick={add}>Add</AsyncButton>
+            {missing.length > 0 && <span className="text-xs text-slate-500">Still needed: {missing.map((v) => v.label).join(", ")}</span>}
+          </div>
+        )}
+      </aside>
+    </>
   );
 }

@@ -450,8 +450,10 @@ chief runs replay 1                            # everything that was sent and re
 | `chief pause` / `resume` / `cancel <id>` | Control a run. Resuming a failed run tries its failed steps again |
 | `chief gate list` / `show` / `answer` / `approve` / `reject` | Answer gates |
 | `chief gate check <id>` | Look once for the answer of an approver elsewhere (a GitHub review, or your own command) |
-| `chief schedule add` / `list` / `rm` / `enable` / `disable` | Cron schedules, without the app (the **Schedules** page does the same; they fire while `chief serve` runs) |
-| `chief settings get` / `set` | Settings such as `default-budget`, `claude-code.path`, `notify` |
+| `chief schedule add` / `list` / `set` / `rm` / `enable` / `disable` | Cron schedules, without the app (the **Schedules** page does the same; they fire while `chief serve` runs). `--missed catch-up` runs once for a time missed while the Mac slept |
+| `chief settings get` / `set` | Settings such as `default-budget`, `claude-code.path`, `notify`, `notify-command` |
+| `chief notify` / `approve` / `test` | The notification command: its state, its approval once read, a test event |
+| `chief mcp presets [--adapter <cli>]` | Recommended MCP servers: each one's command or config snippet, printed for you to run |
 | `chief serve [--port n] [--no-open]` | HTTP API, web UI and scheduler on 127.0.0.1 (port 8080 by default); opens the web UI in the browser unless `--no-open` |
 | `chief service install` / `uninstall` / `status` | Start `chief serve` at login and keep it running (a launchd agent), for schedules, triggers and waits with no window open |
 
@@ -491,6 +493,14 @@ itself (Claude Code: `claude mcp` or the connector settings of your claude.ai ac
 `mcp_servers:` key in `~/.hermes/config.yaml`; Codex: its `config.toml`; Grok Build:
 `grok mcp` or `~/.grok/config.toml`).
 
+- **Recommended servers** (21.4): Settings › MCP servers › **Show them** lists a few common ones —
+  Brave Search, Chrome DevTools, GitHub, Fetch — from the
+  [templates repository](https://github.com/ccwukong/chief-workflow-templates), so the list changes without
+  a Chief release. Pick one and a side panel asks only for what it needs (an API key in a masked field),
+  shows the exact command that will run, with the key as dots, and **Add** runs the CLI's own `mcp add`.
+  The key goes into that command and nowhere else: Chief keeps no copy. A CLI with no `mcp add` gets the
+  snippet for its own file instead. `chief mcp presets [--adapter <cli>]` prints the same commands and
+  snippets for you to run, and runs nothing.
 - Before every run and every resume, Chief asks the CLI which servers it has and whether each is
   connected. For Claude Code this takes about two seconds.
 - **The servers depend on the folder the agent runs in**: the workflow's working directory, or a

@@ -6,7 +6,10 @@ import { windowNow } from "../util/window.ts";
 /** The clock windows are read by; for a wait, the real one (`CHIEF_WINDOW_NOW` only pins windows, in tests). */
 const windowClock = () => windowNow().getTime();
 import type { Store } from "../store/store.ts";
-import { cronMatches, minuteKey } from "../util/cron.ts";
+import { cronMatches, fromMinuteKey, latestOccurrence, minuteKey } from "../util/cron.ts";
+
+/** 21.1: how far back a `catch-up` schedule looks for an occurrence it missed. */
+const CATCH_UP_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 /** Runs only under `chief serve`. The minute is recorded before the run starts, so a restart cannot fire it twice. */
 export function startScheduler(store: Store, launch: (runId: number) => void, now: () => Date = () => new Date()) {
@@ -15,16 +18,25 @@ export function startScheduler(store: Store, launch: (runId: number) => void, no
     const key = minuteKey(d);
     for (const s of store.schedules()) {
       if (!s.enabled || s.last_run_at === key) continue;
-      let due = false;
-      try { due = cronMatches(s.cron, d); } catch { continue; }
-      if (!due) continue;
-      store.touchSchedule(s.id, key);
+      // The occurrence this tick fires for: this minute, or for `catch-up` (21.1) the latest one missed since the last
+      // firing, the schedule's creation and seven days ago, whichever is latest. Only the latest: never one per miss.
+      let due: string | null = null;
+      try {
+        if (s.missed === "catch-up") {
+          const floors = [d.getTime() - CATCH_UP_WINDOW_MS, Date.parse(s.created_at) - 60_000, fromMinuteKey(s.last_run_at)?.getTime() ?? 0];
+          const at = latestOccurrence(s.cron, d, new Date(Math.max(...floors.filter((n) => Number.isFinite(n)))));
+          due = at ? minuteKey(at) : null;
+        } else if (cronMatches(s.cron, d)) due = key;
+      } catch { continue; }
+      if (!due || due === s.last_run_at) continue;
+      const caughtUp = due !== key;
+      store.touchSchedule(s.id, due);
       void (async () => {
         try {
           const wf = store.getWorkflow(s.workflow_name);
           if (wf) await ensureMcp(store, wf.definition, wf.base_dir ?? process.cwd());
           const run = startRun(store, s.workflow_name, s.inputs ?? {});
-          store.addEvent(run.id, "scheduled", { schedule_id: s.id, cron: s.cron });
+          store.addEvent(run.id, "scheduled", { schedule_id: s.id, cron: s.cron, ...(caughtUp ? { caught_up: true, due } : {}) });
           launch(run.id);
         } catch (e: any) {
           console.error(`schedule ${s.id} (${s.workflow_name}) could not start: ${e.message}`);

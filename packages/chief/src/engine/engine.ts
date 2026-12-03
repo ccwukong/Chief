@@ -453,3 +453,15 @@ function mustRun(store: Store, id: number): RunRow {
 }
 
 export { makeCtx, cancelNow, mustRun };
+
+/**
+ * 21.2: the workflow's `max-concurrent` and the runs holding its slots, when a new run would go past it; null when it may
+ * start. The limit is the workflow's as it is now (falling back to the run's own copy for a removed workflow).
+ */
+export function concurrencyBlock(store: Store, run: RunRow): { limit: number; open: number[]; workflow: string } | null {
+  const wf = store.getWorkflow(run.workflow_id);
+  const limit = Number((wf?.definition as any)?.["max-concurrent"] ?? (run.definition as any)?.["max-concurrent"]) || 0;
+  if (limit < 1) return null;
+  const open = store.openRuns(run.workflow_id, run.id);
+  return open.length >= limit ? { limit, open, workflow: wf?.name ?? (run.definition as any)?.name ?? "" } : null;
+}

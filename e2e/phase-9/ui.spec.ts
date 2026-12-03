@@ -795,14 +795,14 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   // this case predates them. Disabled fields (Every, Branch) are skipped by the tab.
   await tid(page, "wf-base-dir").focus();
   const passed: string[] = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab");
     const at = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
     if (at === "wf-agent") break;
     passed.push(String(at));
   }
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("wf-agent");
-  expect(passed.every((id) => ["help-wf-repo", "wf-repo-path", "help-wf-repo-branch", "wf-repo-branch", "help-wf-trigger", "wf-trigger-command", "wf-trigger-every", "wf-learn", "help-wf-learn"].includes(id)), passed.join(", ")).toBe(true);
+  expect(passed.every((id) => ["help-wf-repo", "wf-repo-path", "help-wf-repo-branch", "wf-repo-branch", "help-wf-trigger", "wf-trigger-command", "wf-trigger-every", "wf-learn", "help-wf-learn", "help-wf-max-concurrent", "wf-max-concurrent"].includes(id)), passed.join(", ")).toBe(true);
   expect(passed[0], "the Repository field's own help comes first").toBe("help-wf-repo");
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("help-wf-inputs");
@@ -2430,7 +2430,11 @@ test("E9.47-1 the notification center is a bell in the top right corner that lis
   await tid(page, "run-panel-close").click();
 
   // Answer every gate so nothing is waiting.
-  for (const g of (await srv.api("GET", "/api/gates")).body) await srv.api("POST", `/api/gates/${g.id}/answer`, { answer: g.kind === "approve" ? { decision: "approve" } : { text: "no" } });
+  for (const g of (await srv.api("GET", "/api/gates")).body) {
+    // Checked, so a refused answer says why instead of leaving the bell at 2.
+    const r = await srv.api("POST", `/api/gates/${g.id}/answer`, { answer: g.kind === "approve" ? { decision: "approve" } : { text: "no" } });
+    expect(r.status, `answer to gate ${g.id}: ${JSON.stringify(r.body)}`).toBe(200);
+  }
   await expect(bell).toHaveAttribute("data-count", "0");
   await bell.click();
   await expect(tid(page, "notifications-empty")).toHaveText("Nothing is waiting for you.");

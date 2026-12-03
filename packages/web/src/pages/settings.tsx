@@ -39,6 +39,7 @@ export function Settings() {
       adapter: s["default-adapter"] ?? "claude-code",
       warn: s["default-budget"]?.["warn-usd"] ?? "", max: s["default-budget"]?.["max-usd"] ?? "",
       limit: s["output-size-limit"] ?? 20000, maxRuns: s["max-runs"] ?? 4, notify: s.notify !== false, takeaways: s.takeaways !== false, workspace: s["workspace-dir"] ?? "", editor: s["editor-command"] ?? "",
+      notifyCommand: s["notify-command"] ?? "", notifyNetwork: s["notify-network"] === true, notifyEnv: Array.isArray(s["notify-env"]) ? s["notify-env"].join(", ") : "", notifySummary: s["notify-summary"] === true,
       ...(draft ?? {}),
     };
     setF(form);
@@ -72,7 +73,11 @@ export function Settings() {
             "default-adapter": next.adapter,
             "default-budget": budget, "output-size-limit": limit, "max-runs": maxRuns, notify: !!next.notify, takeaways: !!next.takeaways, "workspace-dir": String(next.workspace).trim() || null,
             "editor-command": String(next.editor ?? "").trim() || null,
+            // 21.3: the person's own notification command and its sandbox; the approval is never sent from here.
+            "notify-command": String(next.notifyCommand ?? "").trim() || null, "notify-network": !!next.notifyNetwork,
+            "notify-env": String(next.notifyEnv ?? "").split(/[\s,]+/).filter(Boolean), "notify-summary": !!next.notifySummary,
           });
+          window.dispatchEvent(new CustomEvent("chief:notify-settings"));
         } catch (e: any) { setState("invalid"); setError(e.message); return; }
         // The open chief bot panel follows the default agent CLI.
         window.dispatchEvent(new CustomEvent("chief:settings", { detail: { "default-adapter": next.adapter } }));
@@ -142,6 +147,7 @@ export function Settings() {
         <Field label="Workspace directory" help="setting-workspace-dir" hint={`Base directory for workflows created in the designer. Empty: ${defaultWorkspace || "the default"}`}><Input className="mono" data-testid="setting-workspace-dir"  placeholder={defaultWorkspace} value={f.workspace} onChange={set("workspace")} /></Field>
         <Field label="Editor command" help="setting-editor-command" hint="Opens a failed run's copy of the repository. Empty: code, else the system's opener"><Input className="mono" data-testid="setting-editor-command" placeholder="code" value={f.editor ?? ""} onChange={set("editor")} /></Field>
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
+        <NotifyCommand f={f} setValue={setValue} />
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call, kept in the Library)</label>
       </Card>
 
@@ -552,5 +558,58 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * 21.3: the person's own notification command, under the same Notify me switch. It saves with the other fields; the
+ * approval of a widened command is its own explicit click, and Test notification sends a `test` event and says what
+ * happened.
+ */
+function NotifyCommand({ f, setValue }: { f: Record<string, any>; setValue: (k: string, v: unknown) => void }) {
+  const [state, setState] = useState<{ widened: boolean; approved: boolean; folder: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = () => get("/api/notify").then(setState).catch(() => {});
+  useEffect(() => {
+    void load();
+    const on = () => { setResult(null); void load(); };
+    window.addEventListener("chief:notify-settings", on);
+    return () => window.removeEventListener("chief:notify-settings", on);
+  }, []);
+  const command = String(f.notifyCommand ?? "");
+  const test = async () => {
+    setResult(null);
+    try {
+      const r = await api("POST", "/api/notify/test");
+      setResult(r.ok ? { ok: true, text: `Delivered: the command exited 0.${r.output ? ` It printed: ${r.output}` : ""}` } : { ok: false, text: `Not delivered: ${r.error}` });
+    } catch (e: any) { setResult({ ok: false, text: e.message }); }
+  };
+  const approve = async () => { setState(await api("POST", "/api/notify/approve")); setResult(null); };
+  return (
+    <div className="mb-4 ml-6" data-testid="notify-command">
+      <Field label="Also run a command (optional)" help="setting-notify-command" hint={`It gets each event as JSON on stdin, in the check sandbox, in ${state?.folder ?? "a folder of its own"}. Name a script by its full path.`}>
+        <Input className="mono" data-testid="setting-notify-command" placeholder="sh ~/bin/notify-slack.sh" value={command} onChange={(e) => setValue("notifyCommand", e.target.value)} />
+      </Field>
+      {command.trim() && (
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify-network" checked={!!f.notifyNetwork} onCheckedChange={(v) => setValue("notifyNetwork", !!v)} /> The command may use the network</label>
+          <Field label="Environment variables it may read" hint="Names only, separated by commas: their values stay in your environment">
+            <Input className="mono" data-testid="setting-notify-env" placeholder="SLACK_WEBHOOK_URL" value={String(f.notifyEnv ?? "")} onChange={(e) => setValue("notifyEnv", e.target.value)} />
+          </Field>
+          <label className="flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify-summary" checked={!!f.notifySummary} onCheckedChange={(v) => setValue("notifySummary", !!v)} /> Include the gate's question or the run's error (it goes wherever the command sends it)</label>
+          {state?.widened && !state.approved && (
+            <div className="flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="notify-unapproved">
+              <span>It asks for more than the default sandbox, so it does not run until you approve it. Read the command and any script it runs first.</span>
+              <AsyncButton data-testid="notify-approve" variant="outline" onClick={approve}>Approve this command</AsyncButton>
+            </div>
+          )}
+          {state?.widened && state.approved && <div className="text-xs text-green-800" data-testid="notify-approved">Approved as it is now: changing the command, a file it runs or these settings asks again.</div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <AsyncButton data-testid="notify-test" variant="outline" onClick={test}>Test notification</AsyncButton>
+            {result && <span data-testid="notify-test-result" className={`text-sm ${result.ok ? "text-green-800" : "text-destructive"}`}>{result.text}</span>}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

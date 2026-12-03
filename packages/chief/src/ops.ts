@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
 import { detectProviders } from "./providers.ts";
-import { describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
+import { concurrencyBlock, describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
 import { removeWorktree } from "./worktree.ts";
 import { widenedScripts } from "./engine/runners.ts";
 import { effectiveBudget } from "./engine/context.ts";
@@ -348,9 +348,16 @@ export function checkSchedule(store: Store, workflowName: string, cron: string, 
   return { wf, cron: cron.trim().split(/\s+/).join(" ") };
 }
 
-export function addSchedule(store: Store, workflowName: string, cron: string, inputs: Record<string, unknown> = {}) {
+/** 21.1: `skip` (the default) or `catch-up`. */
+export function checkMissed(value: unknown): "skip" | "catch-up" {
+  if (value === undefined || value === null || value === "skip") return "skip";
+  if (value === "catch-up") return "catch-up";
+  throw new EngineError(`missed must be "skip" or "catch-up", not ${JSON.stringify(value)}`);
+}
+
+export function addSchedule(store: Store, workflowName: string, cron: string, inputs: Record<string, unknown> = {}, missed: unknown = "skip") {
   const checked = checkSchedule(store, workflowName, cron, inputs);
-  return store.addSchedule(checked.wf.id, checked.cron, inputs);
+  return store.addSchedule(checked.wf.id, checked.cron, inputs, checkMissed(missed));
 }
 
 // ── input data sets (15.122) ──────────────────────────────────────────────
@@ -430,10 +437,10 @@ export function inputSetValues(store: Store, id: number, workflowName: string): 
 }
 
 /** Checked like a new schedule; only the given fields change. */
-export function setSchedule(store: Store, scheduleId: number, patch: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean }) {
+export function setSchedule(store: Store, scheduleId: number, patch: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; missed?: unknown }) {
   const row = store.schedule(scheduleId);
   if (!row) throw new EngineError(`schedule ${scheduleId} not found`);
-  const out: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean } = { ...patch };
+  const out: { cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; missed?: "skip" | "catch-up" } = { ...patch, missed: patch.missed !== undefined ? checkMissed(patch.missed) : undefined };
   if (patch.cron !== undefined || patch.inputs !== undefined) {
     const checked = checkSchedule(store, row.workflow_name, patch.cron ?? row.cron, patch.inputs ?? row.inputs ?? {});
     if (patch.cron !== undefined) out.cron = checked.cron;
@@ -633,6 +640,8 @@ export function runDetail(store: Store, runId: number) {
     // The workflow as it is now, if changed since the run started: offered to an unfinished step.
     current: wf && wf.version !== run.workflow_version ? { version: wf.version, nodes: wf.definition.nodes } : null,
     side_effects: store.sideEffects({ runId }),
+    // 21.2: why a queued run waits — its workflow's `max-concurrent`, or Settings' Runs at once.
+    queued_for: run.queued && run.status === "pending" ? (() => { const b = concurrencyBlock(store, run); return b ? { kind: "max-concurrent", limit: b.limit, open: b.open } : { kind: "max-runs" }; })() : null,
     messages: store.messageCount(runId),
     budget: effectiveBudget(store, run),
   };

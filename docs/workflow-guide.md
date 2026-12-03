@@ -83,6 +83,7 @@ Chief bot, where you can keep refining it.
 | `takeaway` | `false`: no takeaway is written when a run of this workflow completes (see "Takeaways") |
 | `learn` | `true`: its agent steps are told what the takeaways of its last three completed runs say to carry forward (see "Takeaways") |
 | `trigger` | `{ command, every, sandbox }`: start a run for each new item a command lists (see "Starting when something new appears") |
+| `max-concurrent` | At most this many of its runs open at once; a run waiting at a gate keeps its place (see "Many runs at once") |
 | `edges` | `a -> b` means b runs after a completed. The graph must not contain a cycle; to repeat steps, use a `loop` |
 
 A node runs when all nodes it depends on have completed. Nodes without edges between them have no
@@ -809,6 +810,17 @@ Chief drives at most four runs at the same time (Settings › **Runs at once**; 
 started beyond that is **queued** and starts when another ends. Runs parked at a gate or a wait are
 not being driven and do not count, and a run you resume or answer is never held back.
 
+**One workflow at a time** (21.2). `max-concurrent: 1` on a workflow keeps its runs from overlapping, for
+a workflow whose runs share something that cannot be used twice at once: one test server on one port,
+one staging host. A run holds its place from the moment it starts until it completes, fails or is
+cancelled — **including** while it waits at a gate, in a `wait` step or outside its `window`, so the
+shared thing is never touched by two runs, even across a pause. A new run beyond the limit is queued
+and starts by itself when one ends (its page says it waits for a slot of this workflow, and which run
+holds it); `chief run` in a terminal waits for a slot and says for which run. As with Runs at once, only
+a new run waits: resuming a failed run or answering a gate is your own act and is never held back, a
+failed run does not hold a place, and a `workflow` step's run is part of a run already going. Settings ›
+Runs at once still applies on top. It is **Runs of this workflow at once** on the designer's Workflow tab.
+
 `keep-runs: 5` on a workflow keeps only its five newest finished runs.
 
 ## A long process, end to end
@@ -941,8 +953,36 @@ Schedules fire while Chief runs. The desktop app keeps running after you close i
 you quit it, so a schedule on your laptop works with no window open; a `chief serve` started in a
 terminal stops with that terminal.
 
+**A time missed while the Mac slept** (21.1). By default a schedule whose time passed while the Mac was
+asleep or Chief was closed lets it pass. Tick **Catch up if missed** (or `chief schedule add … --missed
+catch-up`, `chief schedule set <id> --missed catch-up`, or ask Chief bot) and, when Chief is back, it runs
+**once** for the latest time it missed — however many it missed, and only within the last seven days and
+after the schedule was made. The run's record says it caught up and for which time. Use it for a digest
+or a check that should not silently go missing; leave it off for something only worth doing at its time.
+
 A scheduled run stops at its first gate like any other; Chief shows a macOS notification when a
 gate is waiting (setting `notify`).
+
+**Notifications anywhere, through a command of your own** (21.3). Settings › General › **Also run a
+command** (or `chief settings set notify-command '<command>'`): whenever Chief notifies you — a gate
+waiting, a run failed, a long run done — it also runs that command, in the check sandbox, with the event
+as JSON on stdin:
+
+```json
+{ "event": "gate_waiting", "workflow": "daily-slack", "run_id": 12, "gate_id": 30, "gate_kind": "select",
+  "node_id": "choose", "title": "daily-slack run 12: select gate (choose)", "url": "http://127.0.0.1:8080/#/runs/12" }
+```
+
+`event` is `gate_waiting`, `run_failed`, `run_completed` or `test`. So Slack, Telegram, email or ntfy is a
+script of yours that reads this and sends it; Chief names no channel. `summary` (the gate's question or
+the run's error) is added only with `notify-summary` on, because that text goes wherever your script
+sends it. The command runs in a folder of its own (`.chief-notify` in the workspace); name your script by
+its full path. It has no network and sees no environment variable of yours until you allow them
+(`notify-network`, `notify-env`), and then it runs only once you **approve** it (in Settings, or `chief
+notify approve`) — an approval tied to the command, the files it names and those settings, so changing any
+of them asks again. **Test notification** (or `chief notify test`) sends a `test` event and says what
+happened. A command that fails or takes more than 30 seconds is written to the log and to the run's
+record, and never holds a run up. The **Notify me** switch turns both off.
 
 **Keeping Chief running without a window** (20.4). `chief service install` starts `chief serve --no-open`
 when you log in and starts it again if it stops (a launchd agent),

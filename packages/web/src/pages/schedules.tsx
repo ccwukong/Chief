@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Select } from "../components/ui/select";
 import { Card } from "../components/ui/card";
+import { Checkbox } from "../components/ui/checkbox";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../components/ui/table";
 
 /**
@@ -22,6 +23,8 @@ export function Schedules() {
   const [perPage, setPerPage] = useDraft("schedules:per-page", 25);
   const [workflow, setWorkflow] = useDraft("schedule:new:workflow", "");
   const [cron, setCron] = useDraft("schedule:new:cron", "");
+  // 21.1: run once when Chief is back, for an occurrence missed while the Mac slept or Chief was closed.
+  const [catchUp, setCatchUp] = useDraft("schedule:new:missed", false);
   // Typed inputs per workflow, so switching workflows keeps each one's (15.121).
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [fields, setFields] = useState<InputField[]>([]);
@@ -62,8 +65,9 @@ export function Schedules() {
     // A missing required input would fail at every tick, so refuse it now.
     if (missing.length) return setFormError(`Still needed: ${missing.map((f) => `${f.label} (inputs.${f.path})`).join(", ")}`);
     try {
-      await api("POST", "/api/schedules", { workflow, cron, inputs: parsed });
+      await api("POST", "/api/schedules", { workflow, cron, inputs: parsed, missed: catchUp ? "catch-up" : "skip" });
       setCron("");
+      setCatchUp(false);
       writeDraft(draftKey(workflow), "");
       setTyped((m) => { const next = { ...m }; delete next[workflow]; return next; });
       setPage(1);
@@ -122,6 +126,10 @@ export function Schedules() {
               <Input className="mono" data-testid="schedule-cron"  placeholder="0 9 * * 1-5" value={cron}
                 onChange={(e) => { setCron(e.target.value); setFormError(null); }} />
             </Field>
+            <label className="-mt-1 flex items-center gap-2 text-sm text-slate-700">
+              <Checkbox data-testid="schedule-missed" checked={catchUp} onCheckedChange={(v) => setCatchUp(!!v)} />
+              Catch up if missed<Help id="schedule-missed" />
+            </label>
           </div>
           <AsyncButton data-testid="schedule-add" variant="default" className="mt-6" disabled={!workflow || !cron.trim()} onClick={add}>Add schedule</AsyncButton>
         </div>
@@ -184,8 +192,8 @@ function ScheduleRow({ r, onSaved, onToggle, onRemove }: {
   r: any; onSaved: (next: any) => void; onToggle: () => void; onRemove: () => void;
 }) {
   const [cron, setCron] = useState(String(r.cron));
-  const [problem, setProblem] = useState<{ field: "cron" | "inputs"; message: string } | null>(null);
-  const [saving, setSaving] = useState<"cron" | "inputs" | null>(null);
+  const [problem, setProblem] = useState<{ field: "cron" | "inputs" | "missed"; message: string } | null>(null);
+  const [saving, setSaving] = useState<"cron" | "inputs" | "missed" | null>(null);
   // Set by Escape so the blur that follows does not save. A ref: the blur fires before React re-renders.
   const abandoning = useRef(false);
 
@@ -204,7 +212,7 @@ function ScheduleRow({ r, onSaved, onToggle, onRemove }: {
     return () => { live = false; };
   }, [open, r.workflow_name]);
 
-  const save = async (field: "cron" | "inputs", value: unknown) => {
+  const save = async (field: "cron" | "inputs" | "missed", value: unknown) => {
     setSaving(field);
     setProblem(null);
     try {
@@ -267,6 +275,13 @@ function ScheduleRow({ r, onSaved, onToggle, onRemove }: {
           onChange={(e) => { setCron(e.target.value); setProblem(null); }} onBlur={commitCron} onKeyDown={onKey} />
         <div className="mt-1 text-xs text-slate-500" data-testid={`schedule-description-${r.id}`}>{saving === "cron" ? "Saving…" : r.description}</div>
         {problem?.field === "cron" && <div className="mt-1 text-xs text-destructive" data-testid={`schedule-cron-error-${r.id}`}>{problem.message}</div>}
+        <label className="mt-1 flex items-center gap-1.5 text-xs text-slate-600" title="If the Mac was asleep or Chief was closed when this was due, it runs once when Chief is back (within seven days). Otherwise that time passes.">
+          <Checkbox data-testid={`schedule-missed-${r.id}`} checked={r.missed === "catch-up"} disabled={saving === "missed"}
+            aria-label={`Catch up if missed, for the schedule of ${r.workflow_name}`}
+            onCheckedChange={(v) => void save("missed", v ? "catch-up" : "skip")} />
+          {saving === "missed" ? "Saving…" : "Catch up if missed"}
+        </label>
+        {problem?.field === "missed" && <div className="mt-1 text-xs text-destructive" data-testid={`schedule-missed-error-${r.id}`}>{problem.message}</div>}
         {/* An archived workflow's schedule keeps its own on/off but does not fire (15.2). */}
         {!!r.workflow_archived && (
           <div data-testid={`schedule-archived-${r.id}`} className="mt-1 inline-block rounded bg-slate-200 px-2 py-0.5 text-xs text-slate-700" title="Its workflow is archived, so it cannot fire. Unarchive the workflow in the designer to let it fire again.">

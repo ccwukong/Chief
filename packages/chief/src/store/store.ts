@@ -164,6 +164,14 @@ export class Store {
   setWorkflowArchived(id: number, archived: boolean) {
     this.db.run("UPDATE workflow__definitions SET archived_at = ?, updated_at = ? WHERE id = ?", [archived ? now() : null, now(), id]);
   }
+  /**
+   * 21.2: the workflow's runs that hold a `max-concurrent` slot — started and not ended: running, waiting (a gate, a
+   * `wait`, a window), paused or interrupted, or claimed by a process that is about to drive it. From the database, so
+   * `chief run` and `chief serve` count each other's runs.
+   */
+  openRuns(workflowId: number, excludeId?: number): number[] {
+    return (this.all("SELECT id FROM run__runs WHERE workflow_id = ? AND id != ? AND (status IN ('running', 'waiting_gate', 'paused', 'interrupted', 'reverting') OR (status = 'pending' AND owner_pid IS NOT NULL AND queued = 0)) ORDER BY id", [workflowId, excludeId ?? -1]) as { id: number }[]).map((r) => r.id);
+  }
   countWorkflowRuns(id: number): number { return (this.one("SELECT COUNT(*) AS n FROM run__runs WHERE workflow_id = ?", [id]) as { n: number }).n; }
   getWorkflow(nameOrId: string | number): WorkflowRow | null {
     return typeof nameOrId === "number" || /^\d+$/.test(String(nameOrId))
@@ -578,8 +586,8 @@ export class Store {
   }
 
   // ── schedules ───────────────────────────────────────────────────────────
-  addSchedule(workflowId: number, cron: string, inputs: any = {}): ScheduleRow {
-    const id = this.insert("INSERT INTO workflow__schedules (workflow_id, cron, inputs_json, created_at) VALUES (?, ?, ?, ?)", [workflowId, cron, j(inputs), now()]);
+  addSchedule(workflowId: number, cron: string, inputs: any = {}, missed: "skip" | "catch-up" = "skip"): ScheduleRow {
+    const id = this.insert("INSERT INTO workflow__schedules (workflow_id, cron, inputs_json, missed, created_at) VALUES (?, ?, ?, ?, ?)", [workflowId, cron, j(inputs), missed, now()]);
     return this.one("SELECT * FROM workflow__schedules WHERE id = ?", [id])!;
   }
   /** Skips archived workflows; `listSchedules` still shows them, with `workflow_archived`. */
@@ -592,7 +600,8 @@ export class Store {
   countSchedules(): number { return (this.one("SELECT COUNT(*) AS n FROM workflow__schedules") as { n: number }).n; }
   removeSchedule(id: number): boolean { return this.db.run("DELETE FROM workflow__schedules WHERE id = ?", [id]).changes > 0; }  setScheduleEnabled(id: number, enabled: boolean) { this.db.run("UPDATE workflow__schedules SET enabled = ? WHERE id = ?", [enabled ? 1 : 0, id]); }
   /** Only the given fields change. */
-  updateSchedule(id: number, patch: { cron?: string; inputs?: any; enabled?: boolean }) {
+  updateSchedule(id: number, patch: { cron?: string; inputs?: any; enabled?: boolean; missed?: "skip" | "catch-up" }) {
+    if (patch.missed !== undefined) this.db.run("UPDATE workflow__schedules SET missed = ? WHERE id = ?", [patch.missed, id]);
     if (patch.cron !== undefined) this.db.run("UPDATE workflow__schedules SET cron = ? WHERE id = ?", [patch.cron, id]);
     if (patch.inputs !== undefined) this.db.run("UPDATE workflow__schedules SET inputs_json = ? WHERE id = ?", [j(patch.inputs), id]);
     if (patch.enabled !== undefined) this.db.run("UPDATE workflow__schedules SET enabled = ? WHERE id = ?", [patch.enabled ? 1 : 0, id]);

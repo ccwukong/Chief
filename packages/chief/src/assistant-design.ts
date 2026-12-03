@@ -66,6 +66,8 @@ export interface ScheduleProposal {
   cron?: string;
   inputs?: Record<string, unknown>;
   enabled?: boolean;
+  /** 21.1 */
+  missed?: "skip" | "catch-up";
 }
 
 /** Shape only; the workflow and cron are checked later, against the store. */
@@ -78,17 +80,18 @@ export function readScheduleBlock(json: string): { proposal?: ScheduleProposal; 
   if (v.workflow !== undefined && (typeof v.workflow !== "string" || !v.workflow.trim())) return { error: "`workflow` must be the name of a workflow" };
   if (v.inputs !== undefined && (!v.inputs || typeof v.inputs !== "object" || Array.isArray(v.inputs))) return { error: "`inputs` must be one JSON object" };
   if (v.enabled !== undefined && typeof v.enabled !== "boolean") return { error: "`enabled` must be true or false" };
+  if (v.missed !== undefined && v.missed !== "skip" && v.missed !== "catch-up") return { error: '`missed` must be "skip" or "catch-up"' };
   if (action === "create") {
     if (typeof v.cron !== "string" || !v.cron.trim()) return { error: "a new schedule needs `cron`: a five-field cron expression" };
   } else if (action === "delete") {
     if (!Number.isInteger(v.id) || v.id < 1) return { error: "deleting a schedule needs its `id`, as shown in the list of this workflow's schedules" };
-    if (v.cron !== undefined || v.inputs !== undefined || v.enabled !== undefined) return { error: 'a `delete` carries only `id` (and `workflow` if it is not the one in view)' };
+    if (v.cron !== undefined || v.inputs !== undefined || v.enabled !== undefined || v.missed !== undefined) return { error: 'a `delete` carries only `id` (and `workflow` if it is not the one in view)' };
   } else {
     if (!Number.isInteger(v.id) || v.id < 1) return { error: "changing a schedule needs its `id`, as shown in the list of this workflow's schedules" };
     if (v.cron !== undefined && (typeof v.cron !== "string" || !v.cron.trim())) return { error: "`cron` must be a five-field cron expression" };
-    if (v.cron === undefined && v.enabled === undefined && v.inputs === undefined) return { error: "an update must change something: `cron`, `inputs` or `enabled`" };
+    if (v.cron === undefined && v.enabled === undefined && v.inputs === undefined && v.missed === undefined) return { error: "an update must change something: `cron`, `inputs`, `enabled` or `missed`" };
   }
-  return { proposal: { action, workflow: typeof v.workflow === "string" ? v.workflow.trim() : undefined, id: v.id, cron: typeof v.cron === "string" ? v.cron.trim() : undefined, inputs: v.inputs, enabled: v.enabled } };
+  return { proposal: { action, workflow: typeof v.workflow === "string" ? v.workflow.trim() : undefined, id: v.id, cron: typeof v.cron === "string" ? v.cron.trim() : undefined, inputs: v.inputs, enabled: v.enabled, missed: v.missed } };
 }
 
 /** Top-level steps plus inner, loop, check and compensation steps. */
@@ -164,7 +167,8 @@ export const SCHEDULE_INSTRUCTIONS = [
   "## Schedules",
   "A workflow can start itself on a cron schedule. The list below gives each workflow's schedules with their ids; use those ids. To add or change one, end your reply with a fenced block whose first line is ```chief-schedule holding one JSON object, and Chief writes it straight away:",
   '- New: {"action": "create", "cron": "0 9 * * 1-5", "inputs": {}} — five fields, minutes first, in the machine\'s own time zone. It belongs to the workflow this conversation is about; name that workflow in `workflow` when the conversation is not about one in particular.',
-  '- Change: {"action": "update", "id": 3, "cron": "30 18 * * *"} — any of `cron`, `inputs`, or `enabled` (false pauses it, true starts it again). The id must belong to the workflow this conversation is about; to change another workflow\'s schedule, name that workflow in `workflow` and only do it when the person asked for it by name.',
+  '- Either may carry `"missed": "catch-up"`: if the Mac was asleep or Chief was closed when it was due, it runs once when Chief is back (within seven days); the default, `"skip"`, lets that time pass. Use catch-up for a digest or a check that should not silently go missing.',
+  '- Change: {"action": "update", "id": 3, "cron": "30 18 * * *"} — any of `cron`, `inputs`, `missed`, or `enabled` (false pauses it, true starts it again). The id must belong to the workflow this conversation is about; to change another workflow\'s schedule, name that workflow in `workflow` and only do it when the person asked for it by name.',
   '- Delete: {"action": "delete", "id": 3} — it stops firing and its settings go with it. Runs it already started are kept.',
   "These are the things you can carry out: everything else you explain or put on the canvas. Say the time in words in your reply (\"every weekday at 09:00\") as well as giving the expression, so the person can check it at a glance, and never send this block when the person is only asking about a schedule.",
   "A person may quote a schedule as `#3`: that is the `id` in the list, and it is what they mean. The `inputs` are the JSON the run is started with — the same values the Schedules form asks for — so write them out in full when adding a schedule that needs them: a schedule whose workflow would be refused for a missing input is refused when it is written.",
@@ -192,6 +196,7 @@ export const WORKFLOW_FORMAT = [
   "- An approve gate may wait for a named person who is not at Chief: `approver` (a login, or a list who must all approve) with `via: \"github-review\"` and `pr` (the pull request's URL, may be a placeholder), or `via: \"command\"` with `command` (a fixed command that prints that person's decision).",
   "- Any step may carry `window: { days: \"mon-fri\", hours: \"09:00-17:00\" }` (local time): it starts only then, and the run waits outside it. Use it for a step that should not act at night or at weekends.",
   "- `learn: true` at the top level gives every agent step what the takeaways of the workflow's last three runs say to carry forward. Use it for a workflow run again and again on similar work.",
+  "- `max-concurrent: 1` (or another whole number) at the top level keeps the workflow's runs from overlapping: a new run waits until an open one ends, and a run waiting at a gate keeps its place. Use it when the runs share something that cannot be used twice at once, such as one test server or one staging host.",
   "- `check`: runs one fixed `command` (for example `npm test`) in the step's folder, in a sandbox; its exit code is the result: {{nodes.<id>.output.passed}} is true for 0, `exit_code` and `output` (the end of what it printed) are there too, and when it prints JSON that is {{nodes.<id>.output.value…}}. The command takes no placeholders; data goes in `input` (JSON on stdin). Use it when a fact should decide, not an agent's reading: tests pass, a file exists, a build works. To run a script file the person names, the command runs it (`sh fetch.sh`, `python3 report.py`); you cannot create the file. (Older workflows have `script` steps; leave them as they are.)",
   "Placeholders in prompts and other text fields, always with two braces: {{inputs.<step id>.<name>}} is a workflow input; {{nodes.<id>.output}} is everything an earlier step returned, {{nodes.<id>.output.<field>}} one field of it (give that step an `output-schema` naming the field), {{nodes.<id>.reply}} the text it wrote besides its result; {{last-run.nodes.<id>.output…}} and {{last-run.inputs…}} are the previous completed run of this same workflow (empty text in its first run), for a workflow that compares with last time. A step can only refer to a step that runs before it (there must be a path of arrows). A step is given the results of the steps pointing to it anyway, so a placeholder is for putting a result at a particular place or reading a step further back.",
   "",
@@ -225,7 +230,7 @@ export const DESIGN_INSTRUCTIONS = [
 
 export const DESIGN_REMINDER = "Reply as before: a few sentences; when the canvas should change, the COMPLETE workflow in a ```chief-workflow block at the end; when a schedule should be added or changed, a ```chief-schedule block; options in a ```chief-options block only when a choice is really open.";
 
-export function describeCanvas(v: { definition: any; version: number | null; baseDir: string | null; servers: { name: string; status: string }[]; taken: string[]; schedules?: { id: number; cron: string; inputs: any; enabled: boolean }[] }): string {
+export function describeCanvas(v: { definition: any; version: number | null; baseDir: string | null; servers: { name: string; status: string }[]; taken: string[]; schedules?: { id: number; cron: string; inputs: any; enabled: boolean; missed?: string }[] }): string {
   const def = withoutLayout(v.definition);
   const out: string[] = ["# The canvas right now", ""];
   const steps = Array.isArray(def.nodes) ? def.nodes.length : 0;
@@ -241,7 +246,7 @@ export function describeCanvas(v: { definition: any; version: number | null; bas
   out.push(v.servers.length ? v.servers.map((s) => `- ${s.name} (${s.status})`).join("\n") : "None are known. Leave `mcp` out of new steps.");
   out.push("", "## Schedules of this workflow", "");
   if (!v.schedules || !v.schedules.length) out.push("None. A schedule is how this workflow starts by itself.");
-  else for (const s of v.schedules) out.push(`- #${s.id}: \`${s.cron}\` (${describeCron(s.cron)}), ${s.enabled ? "enabled" : "paused"}${s.inputs && Object.keys(s.inputs).length ? `, inputs ${JSON.stringify(s.inputs)}` : ""}`);
+  else for (const s of v.schedules) out.push(`- #${s.id}: \`${s.cron}\` (${describeCron(s.cron)}), ${s.enabled ? "enabled" : "paused"}${s.missed === "catch-up" ? ", catches up if missed" : ""}${s.inputs && Object.keys(s.inputs).length ? `, inputs ${JSON.stringify(s.inputs)}` : ""}`);
   const others = v.taken.filter((n) => n !== def.name);
   if (others.length) out.push("", `Workflow names already in use (a new or renamed workflow needs another): ${others.join(", ")}.`);
   return out.join("\n");

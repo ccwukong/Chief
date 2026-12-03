@@ -230,6 +230,8 @@ export const workflowSchema = z
     takeaway: z.boolean().optional(),
     /** 20.8: agent steps are given what the takeaways of its last three completed runs say to remember. */
     learn: z.boolean().optional(),
+    /** 21.2: at most this many of its runs open at once; a run waiting at a gate, a wait or a window keeps its slot. */
+    "max-concurrent": z.number().int().positive().optional(),
     /** Each run works in its own git worktree of this repository, on its own branch (17.4). */
     /** 20.1: start a run for each new item a command lists, on an interval, under `chief serve`. */
     trigger: z

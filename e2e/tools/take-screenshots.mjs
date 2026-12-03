@@ -5,7 +5,7 @@
 import { chromium } from "@playwright/test";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -154,7 +154,8 @@ try {
   }
   await api("POST", "/api/patterns");
   await until(async () => (await api("GET", "/api/patterns")).patterns?.body);
-  await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "30 8 * * 1-5", inputs: {} });
+  // 21.1: the weekday one catches up after the Mac slept, so the picture shows the option ticked.
+  await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "30 8 * * 1-5", inputs: {}, missed: "catch-up" });
   const off = await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "0 18 * * 5", inputs: {} });
   await api("PATCH", `/api/schedules/${off.id}`, { enabled: false });
 
@@ -176,17 +177,29 @@ try {
     if (hint) hint.textContent = "Base directory for workflows created in the designer. Empty: ~/.chief/workspace";
   }, CLI_BIN);
 
-  const assertNothingPersonal = () => page.evaluate(([home, checkout]) => {
+  // The work folder is checked too: a temporary path (/var/folders/…) reached the published run-dark.png through Chief
+  // bot's footer when only the home folder and the checkout were looked for.
+  // What the picture holds is what is checked: fields and text inside the viewport (a path further down the page is
+  // not published).
+  const assertNothingPersonal = () => page.evaluate(([home, checkout, scratch, scratchReal]) => {
     const bad = [];
+    const paths = [[home, "the home folder"], [checkout, "the checkout path"], [scratch, "the work folder"], [scratchReal, "the work folder"]];
+    const inView = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
     for (const el of document.querySelectorAll("input, textarea")) {
       const v = String(el.value ?? "");
-      if (v.includes(home) || v.includes(checkout)) bad.push(`${el.dataset.testid ?? el.tagName} = ${v}`);
+      if (!inView(el.getBoundingClientRect())) continue;
+      for (const [p] of paths) if (v.includes(p)) { bad.push(`${el.dataset.testid ?? el.tagName} = ${v}`); break; }
     }
-    const text = document.body.innerText;
-    if (text.includes(home)) bad.push("the page text contains the home folder");
-    if (text.includes(checkout)) bad.push("the page text contains the checkout path");
-    return bad;
-  }, [homedir(), root]);
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const hit = paths.find(([p]) => n.textContent.includes(p));
+      if (!hit) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      if ([...range.getClientRects()].some(inView)) bad.push(`text in view contains ${hit[1]}: ${n.textContent.trim().slice(0, 120)}`);
+    }
+    return [...new Set(bad)];
+  }, [homedir(), root, work, realpathSync(work)]);
 
   const shot = async (name) => {
     await tidy();
@@ -219,6 +232,8 @@ try {
   await page.setViewportSize({ width: 1360, height: 760 });
   await page.goto(`${url}/#/schedules`);
   await page.locator('[data-testid="schedule-row-1"]').waitFor();
+  // The list with its rows, not the form above it.
+  await page.locator('[data-testid="schedule-row-2"]').evaluate((el) => el.scrollIntoView({ block: "end" }));
   await page.waitForTimeout(400);
   await shot("schedules.png");
 
@@ -252,6 +267,8 @@ try {
   await page.locator('[data-testid="assistant-question"]').fill("Build a weekly review: collect what shipped, draft it, and let me approve before it is published.");
   await page.locator('[data-testid="assistant-send"]').click();
   await page.locator('[data-testid="flow-node-collect"]').waitFor({ timeout: 20_000 });
+  // The palette's MCP count, not "…": the servers are read a moment after the page.
+  await page.locator('[data-testid="palette"][data-ready="true"]').waitFor();
   await page.waitForTimeout(1200);
   await shot("chief-bot.png");
 
@@ -263,6 +280,8 @@ try {
   // The caption needs the panel over the list, not the standalone `#/runs/<id>/full` page.
   await page.locator('[data-testid="run-panel-body"]').waitFor();
   await page.locator('[data-testid="run-status"]').waitFor();
+  // Chief bot stays open from the shot before (its state is kept): close it, so the run's panel is over the list.
+  if (await page.locator('[data-testid="assistant-close"]').isVisible()) await page.locator('[data-testid="assistant-close"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.waitForTimeout(800);
   await shot("run-dark.png");

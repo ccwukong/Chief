@@ -295,6 +295,7 @@ export interface ScheduleChange {
   cron?: string;
   inputs?: Record<string, unknown>;
   enabled?: boolean;
+  missed?: "skip" | "catch-up";
   description: string;
 }
 
@@ -678,7 +679,7 @@ function checkScheduleReply(store: Store, canvasName: string | null, reply: { sc
       const wf = store.getWorkflow(name);
       if (!wf) throw new EngineError(`workflow "${name}" not found`);
       const checked = checkSchedule(store, name, p.cron!, p.inputs ?? {});
-      return { change: { action: "create", workflow: wf.name, id: null, cron: checked.cron, inputs: p.inputs ?? {}, description: cronPhrase(checked.cron) }, error: null };
+      return { change: { action: "create", workflow: wf.name, id: null, cron: checked.cron, inputs: p.inputs ?? {}, ...(p.missed ? { missed: p.missed } : {}), description: `${cronPhrase(checked.cron)}${p.missed === "catch-up" ? ", catching up if missed" : ""}` }, error: null };
     }
     const row = store.schedule(p.id!);
     if (!row) throw new EngineError(`schedule ${p.id} not found`);
@@ -695,7 +696,7 @@ function checkScheduleReply(store: Store, canvasName: string | null, reply: { sc
     const checked = checkSchedule(store, row.workflow_name, p.cron ?? row.cron, p.inputs ?? row.inputs ?? {});
     const enabled = p.enabled ?? !!row.enabled;
     return {
-      change: { action: "update", workflow: row.workflow_name, id: row.id, cron: p.cron !== undefined ? checked.cron : undefined, inputs: p.inputs, enabled: p.enabled, description: `${cronPhrase(checked.cron)}, ${enabled ? "enabled" : "paused"}` },
+      change: { action: "update", workflow: row.workflow_name, id: row.id, cron: p.cron !== undefined ? checked.cron : undefined, inputs: p.inputs, enabled: p.enabled, missed: p.missed, description: `${cronPhrase(checked.cron)}, ${enabled ? "enabled" : "paused"}` },
       error: null,
     };
   } catch (e: any) {
@@ -714,11 +715,12 @@ function writeSchedule(store: Store, c: ScheduleChange): ScheduleChange {
     return c;
   }
   const row = c.action === "create"
-    ? addSchedule(store, c.workflow, c.cron!, c.inputs ?? {})
+    ? addSchedule(store, c.workflow, c.cron!, c.inputs ?? {}, c.missed)
     : setSchedule(store, c.id!, {
       ...(c.cron !== undefined ? { cron: c.cron } : {}),
       ...(c.inputs !== undefined ? { inputs: c.inputs } : {}),
       ...(c.enabled !== undefined ? { enabled: c.enabled } : {}),
+      ...(c.missed !== undefined ? { missed: c.missed } : {}),
     });
   return { ...c, id: row.id };
 }
@@ -732,7 +734,7 @@ function designPrompt(store: Store, canvas: { definition: any; baseDir: string |
   const folder = canvas.baseDir ?? stored?.base_dir ?? (name ? join(workspace, name) : workspace);
   const rows = store.mcpServers(adapterName, resolve(folder));
   const servers = (rows.length ? rows : store.mcpServers(adapterName, workspace)).map((s) => ({ name: s.name, status: String(s.config?.status ?? "unknown") }));
-  const parts = [DESIGN_INSTRUCTIONS, "", "## What the person says", "", question, "", describeCanvas({ definition: canvas.definition, version: stored?.version ?? null, baseDir: folder, servers, taken: store.listWorkflows().map((w) => w.name), schedules: name ? store.schedules().filter((s) => s.workflow_name === name).map((s) => ({ id: s.id, cron: s.cron, inputs: s.inputs, enabled: !!s.enabled })) : [] })];
+  const parts = [DESIGN_INSTRUCTIONS, "", "## What the person says", "", question, "", describeCanvas({ definition: canvas.definition, version: stored?.version ?? null, baseDir: folder, servers, taken: store.listWorkflows().map((w) => w.name), schedules: name ? store.schedules().filter((s) => s.workflow_name === name).map((s) => ({ id: s.id, cron: s.cron, inputs: s.inputs, enabled: !!s.enabled, missed: s.missed })) : [] })];
   parts.push("", describeOverview(store, null));
   if (memory) parts.push("", memoryBlock(memory));
   if (history.length) {
@@ -772,7 +774,7 @@ function describeOverview(store: Store, openRunId: number | null): string {
   for (const w of workflows) {
     const mine = all.filter((s) => s.workflow_name === w.name);
     if (!mine.length) continue;
-    out.push(`- ${w.name}:`, ...mine.map((s) => `  - #${s.id}: \`${s.cron}\` (${describeCron(s.cron)}), ${s.enabled ? "enabled" : "paused"}${s.inputs && Object.keys(s.inputs).length ? `, inputs ${JSON.stringify(s.inputs)}` : ""}`));
+    out.push(`- ${w.name}:`, ...mine.map((s) => `  - #${s.id}: \`${s.cron}\` (${describeCron(s.cron)}), ${s.enabled ? "enabled" : "paused"}${s.missed === "catch-up" ? ", catches up if missed" : ""}${s.inputs && Object.keys(s.inputs).length ? `, inputs ${JSON.stringify(s.inputs)}` : ""}`));
   }
   const total = store.countRuns();
   const runs = store.listRuns(20);

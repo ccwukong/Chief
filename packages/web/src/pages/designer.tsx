@@ -35,6 +35,8 @@ const NEW = "\u0000new";
 const draftKey = (name: string | null) => `designer:${name ?? "__new__"}`;
 const DND = "application/chief-node";
 const TOP_ROW_FROM = "(min-width: 1280px)";
+/** The workflow fields the designer's form and canvas hold themselves; every other one is kept in `wf.rest`. */
+const FORM_FIELDS = new Set(["name", "description", "budget", "agent", "inputs", "input-fields", "nodes", "edges"]);
 const TYPE_COLOR: Record<string, string> = { agent: "border-primary", script: "border-emerald-500", check: "border-teal-500", gate: "border-amber-500", "for-each": "border-purple-500", loop: "border-sky-500" };
 
 /** Drawn rather than `«`/`»` text, to match the weight of the other icons. */
@@ -234,8 +236,9 @@ function DesignerInner({ name }: { name: string | null }) {
     setWf({ name: d.name ?? "", description: d.description ?? "", warn: String(d.budget?.["warn-usd"] ?? ""), max: String(d.budget?.["max-usd"] ?? ""), baseDir: baseDir ?? "", agent: d.agent ?? "", inputs: d.inputs ?? {}, inputFields: Array.isArray(d["input-fields"]) ? d["input-fields"] : [],
       repoPath: d.repo?.path ?? "", repoBranch: d.repo?.branch ?? "",
       triggerCommand: d.trigger?.command ?? "", triggerEvery: d.trigger?.every ?? "", triggerNetwork: !!d.trigger?.sandbox?.network,
-      // Fields with no control here are carried through unchanged, so opening a workflow never loses them.
-      rest: { ...(d.takeaway !== undefined ? { takeaway: d.takeaway } : {}), ...(d["keep-runs"] !== undefined ? { "keep-runs": d["keep-runs"] } : {}), ...(d.repo ? { repo: d.repo } : {}), ...(d.trigger ? { trigger: d.trigger } : {}), ...(d.learn !== undefined ? { learn: d.learn } : {}) } });
+      // Every top-level field the form does not hold itself is carried through unchanged, so opening a workflow never
+      // loses one: an allow-list here once dropped `max-concurrent` (21.2) from any workflow edited in the designer.
+      rest: Object.fromEntries(Object.entries(d).filter(([k]) => !FORM_FIELDS.has(k))) });
     setInputsText(Object.keys(d.inputs ?? {}).length ? JSON.stringify(d.inputs, null, 2) : "{}");
     setSelected(null);
     setValidation(null);
@@ -277,7 +280,24 @@ function DesignerInner({ name }: { name: string | null }) {
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
-  const inTopRow = wide && !!topRow;
+  // The window's width is not the row's: Chief bot's panel takes a third of it. So the bar is measured where it is: in
+  // the top row and wider than the room there, it moves to a row of its own, remembering how wide it needed to be; it
+  // moves back once the top row has that much room again (the panel closed, the window widened).
+  const [fits, setFits] = useState(true);
+  const needed = useRef(0);
+  useEffect(() => {
+    if (!topRow || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      const bar = topRow.querySelector<HTMLElement>('[data-testid="designer-bar"]');
+      if (bar) { if (bar.scrollWidth > bar.clientWidth + 1) { needed.current = bar.scrollWidth; setFits(false); } }
+      else if (topRow.clientWidth >= needed.current) setFits(true);
+    };
+    // An observer reports once as it starts, and this runs again whenever the bar moves (`fits`, `wide`).
+    const ro = new ResizeObserver(check);
+    ro.observe(topRow);
+    return () => ro.disconnect();
+  }, [topRow, fits, wide]);
+  const inTopRow = wide && !!topRow && fits;
 
   const [creating, setCreating] = useState(false);
   const blankForm = { name: "", baseDir: "", agent: "", warn: "", max: "" };
@@ -920,6 +940,15 @@ function DesignerInner({ name }: { name: string | null }) {
           <label className="col-span-3 flex items-center gap-2 text-sm"><Checkbox data-testid="wf-learn" checked={wf.rest.learn === true}
             onCheckedChange={(v) => setWf({ ...wf, rest: Object.fromEntries([...Object.entries(wf.rest).filter(([k]) => k !== "learn"), ...(v ? [["learn", true]] : [])]) })} />
             Learn from earlier runs: its agent steps are told what the last three runs' takeaways say to remember<Help id="wf-learn" /></label>
+          {/* 21.2: a whole number from 1, or empty for no limit of its own; anything else is not written. */}
+          <label className="col-span-3"><span className="label">Runs of this workflow at once (optional)<Help id="wf-max-concurrent" /></span>
+            <Input className="w-28" type="number" min={1} step={1} data-testid="wf-max-concurrent" placeholder="no limit" value={String(wf.rest["max-concurrent"] ?? "")}
+              onChange={(e) => {
+                const v = e.target.value.trim(), n = Number(v);
+                if (v !== "" && !(Number.isInteger(n) && n >= 1)) return;
+                setWf({ ...wf, rest: Object.fromEntries([...Object.entries(wf.rest).filter(([k]) => k !== "max-concurrent"), ...(v ? [["max-concurrent", n]] : [])]) });
+              }} />
+          </label>
           <label><span className="label">Branch<Help id="wf-repo-branch" /></span><Input className="mono" data-testid="wf-repo-branch" placeholder="chief/run-<number>" disabled={!wf.repoPath.trim()} value={wf.repoBranch} onChange={(e) => setWf({ ...wf, repoBranch: e.target.value })} /></label>
           {/* Precedence (step, workflow, Settings) is in docs/workflow-guide.md. */}
           <label><span className="label">Agent CLI</span>

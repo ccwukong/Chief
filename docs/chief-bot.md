@@ -104,6 +104,10 @@ and its body is one JSON object:
 ```chief-options    two to six choices to offer the person
 ````
 
+A `chief-schedule` block carries `cron`, `inputs`, `enabled` and, since 21.1, `missed` (`"skip"` or
+`"catch-up"`); the bot is told to use catch-up for something that should not silently go missing, such as a
+digest. Its workflow format includes `max-concurrent` (21.2) for runs that must not overlap.
+
 The last block of each kind wins, and the blocks are removed from the prose the person reads. There are four
 outcomes, and only three of them change anything.
 

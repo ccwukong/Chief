@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Must be the first import: it filters the `node:sqlite` warning before the store loads.
+import { approveNotify, flushNotifyCommands, notifyState, PROTECTED_SETTINGS, testNotify } from "./notify-command.ts";
+import { listPresets, presetFor } from "./mcp-presets.ts";
 import "./node-warnings.ts";
 import { writeFileSync } from "node:fs";
 import { checkTrigger } from "./triggers.ts";
@@ -8,7 +10,7 @@ import { workflowFromSession } from "./from-session.ts";
 import { checkRouted } from "./routed.ts";
 import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, settleCleanups, startRun } from "./engine/engine.ts";
 import { defaultWorkspace, expandDir } from "./paths.ts";
-import { addSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull, workflowCost, openRunFolder } from "./ops.ts";
+import { addSchedule, setSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull, workflowCost, openRunFolder } from "./ops.ts";
 import { askAboutRun } from "./ask.ts";
 import { Store } from "./store/store.ts";
 import { TERMINAL_RUN, type RunRow, type Usage } from "./store/types.ts";
@@ -24,6 +26,7 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
 
   doctor                                  check CLIs, database and sandbox
   mcp list [--workflow <name>] [--cached]  the MCP servers your agent CLI has right now, in this folder or the workflow's (chief configures none)
+  mcp presets [--adapter <cli>]            recommended MCP servers: the CLI's own command or config snippet for each, printed for you to run (chief runs nothing)
   workflow import <file|https-link> [--approve-sandbox] | export <name> [--format yaml|json] [-o file]
            validate <file|name> | list | approve <name> | rm <name>
            clone <name> [<new-name>]      copy a workflow (not its runs, schedules or approvals)
@@ -45,8 +48,9 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
   models [--adapter a]                    the models the agent CLI offers
   pause <id> | resume <id> | cancel <id>
   gate list [--all] | show <id> | answer <id> <json> | approve <id> [--value <json>] [--text t] | reject <id> [--text t] | check <id>
-  schedule add <workflow> "<cron>" [--inputs-json <json>] | list | rm <id> | enable <id> | disable <id>
+  schedule add <workflow> "<cron>" [--inputs-json <json>] [--missed skip|catch-up] | list | set <id> --missed skip|catch-up | rm <id> | enable <id> | disable <id>
   settings get [key] | set <key> <json-value>
+  notify [status] | approve | test             the notification command (setting notify-command): approve it once read, send a test event
   serve [--port n] [--no-open]            start the HTTP server, web UI and scheduler (default port 8080) and open the web UI in your browser
 `;
 
@@ -191,6 +195,17 @@ async function main(): Promise<number> {
           lines.push("", "These are the servers your agent CLI has. Chief does not configure MCP servers: add, remove or sign in to them in the CLI (for Claude Code: `claude mcp` or the claude.ai connector settings).");
           return lines.join("\n");
         });
+        return 0;
+      }
+      if (sub === "presets") {
+        // 21.4: printed, never run: `chief mcp add` stays absent (E0.6-2). The app's Settings › MCP servers adds one.
+        const adapter = typeof args.flags.adapter === "string" ? args.flags.adapter : store.getSetting<string>("default-adapter", "claude-code");
+        const list = (await listPresets()).map((p) => presetFor(store, adapter, p, process.cwd()));
+        emit({ adapter, presets: list }, () => [
+          `Recommended MCP servers, for ${adapter}. Chief runs nothing here: ${list.some((p) => p.runnable) ? "run the command yourself, or add one in the app's Settings › MCP servers" : "paste the snippet into the CLI's own configuration"}.`,
+          ...list.flatMap((p) => ["", `${p.id} — ${p.name}: ${p.description}`, ...(p.requires ? [`  needs: ${p.requires}`] : []), ...(p.values.length ? [`  you fill in: ${p.values.map((v) => v.label).join(", ")}`] : []),
+            ...(p.runnable ? [`  ${p.command}`] : p.snippet!.split("\n").map((l) => `  ${l}`))]),
+        ].join("\n"));
         return 0;
       }
       break;
@@ -359,6 +374,16 @@ async function main(): Promise<number> {
       const target = store.getWorkflow(need(sub, "workflow name"));
       if (target?.base_dir) { try { mkdirSync(target.base_dir, { recursive: true }); } catch { /* reported by the run if it matters */ } }
       if (target) await ensureMcp(store, target.definition, target.base_dir ?? process.cwd());
+      // 21.2: past the workflow's `max-concurrent`, wait here for a slot (a run waiting at a gate keeps its slot).
+      const limit = Number((target?.definition as any)?.["max-concurrent"]) || 0;
+      if (target && limit > 0) {
+        let told = false;
+        for (let open = store.openRuns(target.id); open.length >= limit; open = store.openRuns(target.id)) {
+          if (!told && !asJson) out(`waiting for a slot: ${target.name} allows ${limit} run${limit === 1 ? "" : "s"} at a time, and ${open.map((i) => `run #${i}`).join(", ")} ${open.length === 1 ? "is" : "are"} still open`);
+          told = true;
+          await new Promise((r) => setTimeout(r, Number(process.env.CHIEF_SLOT_POLL_MS) || 1000));
+        }
+      }
       const run = startRun(store, need(sub, "workflow name"), inputs, budget);
       if (!asJson) out(`started run ${run.id}`);
       const done = await driveRun(store, run.id);
@@ -572,11 +597,11 @@ async function main(): Promise<number> {
     case "schedule": {
       if (sub === "list" || !sub) {
         const rows = store.schedules();
-        emit(rows, () => rows.length ? table([["ID", "WORKFLOW", "CRON", "ENABLED", "LAST RUN"], ...rows.map((s) => [s.id, s.workflow_name, s.cron, s.enabled ? "yes" : "no", s.last_run_at ?? "never"])]) + "\n\nSchedules fire only while `chief serve` is running." : "No schedules.");
+        emit(rows, () => rows.length ? table([["ID", "WORKFLOW", "CRON", "ENABLED", "MISSED", "LAST RUN"], ...rows.map((s) => [s.id, s.workflow_name, s.cron, s.enabled ? "yes" : "no", s.missed, s.last_run_at ?? "never"])]) + "\n\nSchedules fire only while `chief serve` is running. One with `missed: catch-up` runs once, when it is back, for the latest time it missed." : "No schedules.");
         return 0;
       }
       if (sub === "add") {
-        const row = addSchedule(store, need(rest[0], "workflow name"), need(rest[1], "cron expression"), args.flags["inputs-json"] ? json(args.flags["inputs-json"], "--inputs-json") : {});
+        const row = addSchedule(store, need(rest[0], "workflow name"), need(rest[1], "cron expression"), args.flags["inputs-json"] ? json(args.flags["inputs-json"], "--inputs-json") : {}, args.flags.missed);
         emit(row, () => `schedule ${row.id} added: ${rest[0]} at "${row.cron}" (fires while \`chief serve\` is running)`);
         return 0;
       }
@@ -586,11 +611,41 @@ async function main(): Promise<number> {
         emit({ ok: true }, () => `schedule ${sid} removed`);
         return 0;
       }
+      if (sub === "set") {
+        // 21.1: only `--missed` for now; cron and inputs change in Schedules or through the API.
+        const sid = num(rest[0], "schedule id");
+        if (args.flags.missed === undefined) throw new EngineError("say what to change: --missed skip|catch-up");
+        const row = setSchedule(store, sid, { missed: args.flags.missed });
+        emit(row, () => `schedule ${sid}: missed ${row.missed}`);
+        return 0;
+      }
       if (sub === "enable" || sub === "disable") {
         const sid = num(rest[0], "schedule id");
         store.setScheduleEnabled(sid, sub === "enable");
         emit({ ok: true }, () => `schedule ${sid} ${sub}d`);
         return 0;
+      }
+      break;
+    }
+
+    case "notify": {
+      // 21.3: the notification command's state, its approval, and a test event.
+      if (sub === "status" || !sub) {
+        const st = notifyState(store);
+        emit(st, () => st.command
+          ? [`notify-command: ${st.command}`, `runs in: ${st.folder}`, `sandbox: ${st.network ? "network" : "no network"}${st.env.length ? `, env ${st.env.join(", ")}` : ""}`, `summary: ${st.summary ? "sent" : "not sent"}`, st.widened ? (st.approved ? "approved" : "not approved: it widens the sandbox; run `chief notify approve` once you have read it") : "default sandbox: no approval needed"].join("\n")
+          : "No notify-command. Set one with: chief settings set notify-command '<command>'");
+        return 0;
+      }
+      if (sub === "approve") {
+        const st = approveNotify(store);
+        emit(st, () => `approved: ${st.command}`);
+        return 0;
+      }
+      if (sub === "test") {
+        const r = await testNotify(store);
+        emit(r, () => r.ok ? `delivered: the command exited 0${r.output ? `\n${r.output}` : ""}` : `not delivered: ${r.error}`);
+        return r.ok ? 0 : 1;
       }
       break;
     }
@@ -603,6 +658,7 @@ async function main(): Promise<number> {
       }
       if (sub === "set") {
         const key = need(rest[0], "key");
+        if (PROTECTED_SETTINGS.has(key)) throw new EngineError(`${key} is set only by approving: run \`chief notify approve\` after reading the command`);
         let value: unknown = need(rest[1], "value");
         try { value = JSON.parse(String(value)); } catch { /* keep as string */ }
         store.setSetting(key, value);
@@ -633,7 +689,8 @@ function exitAfterFlush(code: number): void {
 }
 
 main().then(
-  (code) => exitAfterFlush(code),
+  // 21.3: a notification a run sent is let finish (each has its own time-out) before the process goes.
+  async (code) => { await flushNotifyCommands(); exitAfterFlush(code); },
   (e) => {
     const message = e instanceof EngineError ? e.message : e?.stack ?? String(e);
     if (asJson) process.stdout.write(JSON.stringify({ error: e?.message ?? String(e) }) + "\n");

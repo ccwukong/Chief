@@ -69,6 +69,16 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   model: { text: "The model this step runs on. The list comes from the agent CLI itself. The first entry lets the CLI use its own default. A cheaper model is a good choice for simple steps.", example: "haiku for a quick summary,\nopus for a careful code review" },
   "check-command": { text: "A command run in the step's folder, sandboxed. Its exit code is the result: passed is true for 0, output is the end of what it printed, and JSON it prints is value. Fixed text; the step's input arrives on stdin, as JSON.", example: "npm test\npython3 scripts/summarise.py" },
   "wf-trigger": { text: "A command Chief runs on an interval while it is running, with no agent: it prints a JSON list of items, each with a key. Every key it has not seen before starts one run, with the item as {{inputs.trigger}}. It runs in the script sandbox; network or other access needs your approval.", example: "gh api 'search/issues?q=is:pr+review-requested:@me+is:open' --jq '[.items[] | {key: .number, title, url: .html_url}]'" },
+  "wf-max-concurrent": {
+    text: [
+      "How many of this workflow's runs may be open at once.",
+      "Empty means no limit of its own.",
+      "A run keeps its place while it waits at a gate, a wait or outside its window.",
+      "Another run waits in the queue and starts by itself when one ends.",
+      "Settings › Runs at once still applies across all workflows.",
+    ].join("\n"),
+    example: "1, for a workflow that deploys to one staging server",
+  },
   "wf-learn": { text: "Each agent step is given what the takeaways of this workflow's last three completed runs say to carry forward: the ideas they established, the things to remember, and instructions written for that step. Takeaways must be on (Settings › General). Nothing is told until a run has completed with one.", example: "learn: true" },
   window: { text: "The step runs only on these days and between these hours, in this computer's local time. Reached outside them, the run waits and the step starts when the window opens; you can also run it at once or stop the run. Hours over midnight work too.", example: "mon-fri, 09:00-17:00\nsat,sun, 22:00-06:00" },
   tools: { text: "A step uses the agent CLI's own tools and permission rules, as that CLI is configured; Chief does not choose them. The one switch here turns the built-in tools off for this step (files, commands, the web), whatever Agent permissions says: each CLI does the strictest it can, and the line under it says what. MCP servers still follow the list above.", use: "A step summarises Slack messages you do not control: turn its tools off, and give it only the Slack server.", example: "Claude Code: off\nCodex: read only" },
@@ -153,6 +163,14 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
 
   // ── schedules ────────────────────────────────────────────────────────────
   "schedule-cron": { text: "When the workflow runs, as a five-field cron expression: minute, hour, day of the month, month, day of the week. Times are local. A star means every value, a range is written 1-5, a list 1,3,5, and a step *\/15. Day of the week counts Sunday as 0 or 7. The row shows what the expression means and when it next fires, so you can check it at a glance.", use: "Every weekday at half past eight, so the review is ready when you sit down: 30 8 * * 1-5.", example: "0 9 * * *      every day at 09:00\n*\/15 * * * *    every 15 minutes\n0 18 * * 5    every Friday at 18:00" },
+  "schedule-missed": {
+    text: [
+      "Off: a time missed while the Mac slept or Chief was closed just passes.",
+      "On: when Chief is back, the schedule runs once for the latest time it missed.",
+      "Only once, however many it missed, and only within the last seven days.",
+    ].join("\n"),
+    example: "A Monday digest that should still arrive if the laptop was shut at 09:00",
+  },
 
   // ── settings ─────────────────────────────────────────────────────────────
   "setting-path-claude-code": { text: "Where the Claude Code program is installed. Leave it empty when `claude` can be started by name from a terminal.", example: "/opt/homebrew/bin/claude" },
@@ -166,6 +184,15 @@ export const HELP: Record<string, { text: string; use?: string; example?: string
   "setting-warn-usd": { text: "The warning level, in US dollars per run, for workflows that set no budget of their own. Leave empty for none.", example: "2" },
   "setting-max-usd": { text: "The spending limit, in US dollars per run, for workflows that set no budget of their own. At the limit a run stops and asks you. Leave empty for none.", example: "5" },
   "setting-workspace-dir": { text: "Where workflows that have no working directory of their own get their folder: one subfolder per workflow, created the first time it runs. Leave it empty for the default, ~/.chief/workspace.", example: "~/code/flows  →  ~/code/flows/daily-slack" },
+  "setting-notify-command": {
+    text: [
+      "When Chief notifies you, it also runs this, with the event as JSON on stdin.",
+      "So Slack, Telegram, email or ntfy is a script of yours, and Chief names no channel.",
+      "It runs sandboxed.",
+      "Network or environment variables need your approval first.",
+    ].join("\n"),
+    example: "sh ~/bin/notify-slack.sh\n(the script posts the title to a webhook)",
+  },
   "setting-editor-command": { text: "The command Open the folder runs, given the folder: on a failed run that works in its own copy of a repository. Change what you need there, then press Resume; the step that runs again is told what you changed. Empty: code, and if that is not installed, what your system opens folders with.", example: "cursor   ·   zed   ·   idea" },
   "setting-reported-tools": { text: "The built-in tools the agent CLI said it had when a step last started on it, and the permission mode it was in (bypassPermissions is Agent permissions set to full autonomy). MCP servers are listed per folder under MCP servers. To add or take away a tool, change it in the CLI's own settings; Chief uses whatever it has.", example: "Bash  Edit  Read  WebFetch" },
 };

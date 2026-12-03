@@ -108,6 +108,8 @@ export interface McpServerRow { name: string; adapter: string; folder: string; s
 
 export interface ScheduleRow {
   id: number; workflow_id: number; cron: string; enabled: number; inputs: any; last_run_at: string | null; created_at: string;
+  /** 21.1: what a missed occurrence does. */
+  missed: "skip" | "catch-up";
 }
 
 /** A named set of input values for one workflow (15.122). */

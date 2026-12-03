@@ -1,3 +1,4 @@
+import { setNotifyBaseUrl } from "../notify-command.ts";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import type { Server } from "node:http";
@@ -120,6 +121,7 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
   startScheduler(store, launch, pinned ? () => pinned : undefined);
   startWaker(store, launch, startQueued);
   startTriggers(store, launch);
+  setNotifyBaseUrl(`http://127.0.0.1:${actualPort}`);
   console.log(`Chief is serving on http://127.0.0.1:${actualPort}${assets ? "" : "  (web UI not built: API only)"}`);
   // Signals skip `exit` handlers; util/proc.ts's exit handler kills the agent CLIs' process groups.
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(signal, () => process.exit(0));

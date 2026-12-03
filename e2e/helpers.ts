@@ -83,6 +83,8 @@ export interface Chief {
   calls: () => { cli?: string; argv: string[]; prompt: string; cwd: string; session: string; resume: string | null; turn: number; pid: number; ts: number }[];
   /** How often chief asked the fake Claude CLI for its MCP servers: over the control protocol, by session probe, and by `mcp list`. */
   mcpReads: () => { control: number; probes: number; lists: number };
+  /** 21.4: each `claude mcp add` the fake CLI was given, with its argv. */
+  mcpAdds: () => { argv: string[]; cwd: string; ts: number }[];
   /** How each fake Claude process ended: ok, sigint or crash. */
   ends: () => { how: string; session: string; pid: number; ts: number }[];
   /** Start `chief serve` on a free port and wait until it answers. */
@@ -187,6 +189,7 @@ export const test = base.extend<{ chief: Chief }>({
       },
       calls: () => lines().filter((l) => !l.event),
       ends: () => lines().filter((l) => l.event === "end"),
+      mcpAdds: () => lines().filter((l) => l.event === "mcp-add"),
       mcpReads: () => ({ control: lines().filter((l) => l.event === "mcp-control").length, probes: lines().filter((l) => l.event === "mcp-probe").length, lists: lines().filter((l) => l.event === "mcp-list").length }),
       until: async (fn, timeoutMs = 20_000) => {
         const t0 = Date.now();
