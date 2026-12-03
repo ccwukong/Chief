@@ -176,7 +176,8 @@ test("E11.3-2 a taken port and a missing browser are explained, and the server k
     let out = "";
     proc.stdout!.on("data", (d) => (out += d));
     proc.stderr!.on("data", (d) => (out += d));
-    const url = await chief.until(() => out.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0] ?? "", 15_000);
+    // The allowance for a loaded CI runner to start a server (CI waited past 15 s once), not a measure of speed.
+    const url = await chief.until(() => out.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0] ?? "", 30_000);
     return { proc, url, out: () => out, stop: () => new Promise<void>((res) => { proc.once("close", () => res()); proc.kill("SIGTERM"); }) };
   };
 

@@ -165,7 +165,8 @@ export const test = base.extend<{ chief: Chief }>({
         let out = "";
         proc.stdout!.on("data", (d) => (out += d));
         proc.stderr!.on("data", (d) => (out += d));
-        const port = await chief.until(() => Number(out.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1]) || (proc.exitCode !== null ? Promise.reject(new Error("chief serve exited:\n" + out)) : 0), 15_000);
+        // Thirty seconds is the allowance for a loaded CI runner to start a server, not a measure of how fast it starts.
+        const port = await chief.until(() => Number(out.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1]) || (proc.exitCode !== null ? Promise.reject(new Error("chief serve exited:\n" + out)) : 0), 30_000);
         const url = `http://127.0.0.1:${port}`;
         return {
           url, port, proc,
