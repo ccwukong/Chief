@@ -34,6 +34,7 @@ const EDGE_SELECTED = { markerEnd: { type: MarkerType.ArrowClosed, width: 16, he
 const NEW = "\u0000new";
 const draftKey = (name: string | null) => `designer:${name ?? "__new__"}`;
 const DND = "application/chief-node";
+const TOP_ROW_FROM = "(min-width: 1280px)";
 const TYPE_COLOR: Record<string, string> = { agent: "border-primary", script: "border-emerald-500", check: "border-teal-500", gate: "border-amber-500", "for-each": "border-purple-500", loop: "border-sky-500" };
 
 /** Drawn rather than `«`/`»` text, to match the weight of the other icons. */
@@ -261,12 +262,14 @@ function DesignerInner({ name }: { name: string | null }) {
     }).catch((e) => setError(e.message));
   }, [name, loadDefinition]);
 
-  // On wide windows the designer's bar is portalled into the app's top row.
+  // On wide windows the designer's bar is portalled into the app's top row. That row is one line high, so the bar
+  // goes there only where all of it fits on one line beside the tabs; narrower, it is a row of its own that wraps.
+  // (At 1024 px its buttons wrapped upwards out of the window, where they could not be clicked.)
   const [topRow, setTopRow] = useState<HTMLElement | null>(null);
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 768px)").matches);
+  const [wide, setWide] = useState(() => window.matchMedia(TOP_ROW_FROM).matches);
   useEffect(() => {
     setTopRow(document.getElementById("page-bar"));
-    const mq = window.matchMedia("(min-width: 768px)");
+    const mq = window.matchMedia(TOP_ROW_FROM);
     const on = () => setWide(mq.matches);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
@@ -701,7 +704,7 @@ function DesignerInner({ name }: { name: string | null }) {
             {phase === "saving" ? "Saving…" : phase === "saved" ? `✓ Saved · v${version}` : "● Not runnable yet"}
           </Button>
         )}
-        <div className="flex flex-wrap gap-2 sm:ml-auto" data-testid="wf-actions">
+        <div className={`flex gap-2 sm:ml-auto ${inTopRow ? "shrink-0" : "flex-wrap"}`} data-testid="wf-actions">
           {isArchived && (
             <Button variant="outline" type="button" data-testid="archived-chip" onClick={() => setPanelOpen(true)}
               title="This workflow is archived: it is out of every list and its schedules have stopped. Open the panel to unarchive it.">

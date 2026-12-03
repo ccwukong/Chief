@@ -38,10 +38,8 @@ its own: steps that cannot work fail, tools belong to the agent CLI, and a relea
   own command, for email, Slack, Teams or a ticket). Only a listed approver counts. `chief gate check`.
 - **A step can be held to a time window**: `window: { days: mon-fri, hours: "09:00-17:00" }`. Outside it
   the run waits and the step starts when the window opens; a person may run it now or stop.
-- **Chief keeps running without a window**: `chief service install` starts `chief serve` at login
-  (launchd on macOS, systemd on Linux).
-- **Check steps on Linux**, in a bubblewrap (`bwrap`) sandbox with the macOS defaults. Not yet
-  run on a Linux machine.
+- **Chief keeps running without a window**: `chief service install` starts `chief serve` at login, as
+  a launchd agent.
 - **A Claude Code session can become a workflow**: `chief workflow from-session <session.jsonl>`. Only
   what the work was is sent to Chief bot, not tool output or command arguments.
 - **Take over a failed step**: **Open the folder** opens a failed run's copy of the repository in your
@@ -67,8 +65,8 @@ its own: steps that cannot work fail, tools belong to the agent CLI, and a relea
 
 - **A new Chief bot conversation no longer continues the previous one's session.** When nothing in
   Chief had changed in between, New chat resumed the last conversation's agent session.
-- **The Linux sandbox's start-up paths**: `~/.config/systemd` and `~/.config/autostart` join the paths a
-  check can never write, so a sandboxed step cannot add a login item there.
+- **The designer's buttons stay in the window when it is narrow.** Below 1280 px the bar no longer
+  sits in the top row, where at 1024 px its buttons wrapped out of the window and could not be pressed.
 
 ## [0.5.2] — 2026-12-02
 

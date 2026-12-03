@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { chiefHome } from "../paths.ts";
 import type { SandboxSpec } from "../workflow/schema.ts";
 
 /** OS sandbox for `check` (and older `script`) steps. Deliberately no way around it: with no backend, they are disabled. */
-export interface SandboxStatus { available: boolean; backend: "sandbox-exec" | "bwrap" | null; reason?: string }
+export interface SandboxStatus { available: boolean; backend: "sandbox-exec" | null; reason?: string }
 
 let cached: SandboxStatus | undefined;
 
@@ -14,15 +14,9 @@ export function sandboxStatus(): SandboxStatus {
   // CHIEF_SANDBOX_BACKEND=none simulates a platform without a backend. It can only disable.
   if (process.env.CHIEF_SANDBOX_BACKEND === "none") return { available: false, backend: null, reason: "sandbox backend disabled by CHIEF_SANDBOX_BACKEND" };
   if (cached) return cached;
-  if (process.platform === "linux") {
-    // 20.4: bubblewrap, when it is installed and allowed to make namespaces here. Not verified on Linux by the suite.
-    const bin = process.env.CHIEF_BWRAP_BIN || "bwrap";
-    const probe = spawnSync(bin, ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-net", "/bin/true"], { encoding: "utf8" });
-    cached = probe.status === 0
-      ? { available: true, backend: "bwrap" }
-      : { available: false, backend: null, reason: probe.error ? "bwrap (bubblewrap) is not installed: install it to run script steps" : `bwrap probe failed: ${(probe.stderr ?? "").trim()}` };
-  } else if (process.platform !== "darwin") {
-    cached = { available: false, backend: null, reason: `no script sandbox backend for ${process.platform} yet (see dev plan §12)` };
+  if (process.platform !== "darwin") {
+    // Chief is built for macOS only (20.12): there is no sandbox for other systems, so their sandboxed steps are off.
+    cached = { available: false, backend: null, reason: `Chief runs sandboxed steps on macOS only, not on ${process.platform}` };
   } else if (!existsSync("/usr/bin/sandbox-exec")) {
     cached = { available: false, backend: null, reason: "/usr/bin/sandbox-exec not found" };
   } else {
@@ -56,7 +50,7 @@ export function secretPaths(): string[] {
 /** Paths a script may never write, in addition to the secret ones: places that make code run later. */
 export function hookPaths(): string[] {
   const h = home();
-  return [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile", ".gitconfig", ".config/git", "Library/LaunchAgents", ".config/systemd", ".config/autostart"].map((p) => join(h, p));
+  return [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile", ".gitconfig", ".config/git", "Library/LaunchAgents"].map((p) => join(h, p));
 }
 
 export interface ResolvedSandbox { cwd: string; write: string[]; network: boolean; env: string[] }
@@ -128,31 +122,7 @@ export function sandboxEnv(sb: ResolvedSandbox, scratch: string): Record<string,
 export function sandboxed(command: string[], sb: ResolvedSandbox, scratch: string): { argv: string[]; env: Record<string, string> } {
   const status = sandboxStatus();
   if (!status.available) throw new Error(`sandboxed steps are disabled: ${status.reason}`);
-  if (status.backend === "bwrap") return { argv: bwrapArgv(command, sb, scratch), env: sandboxEnv(sb, scratch) };
   return { argv: ["/usr/bin/sandbox-exec", "-p", macosProfile(sb, scratch), ...command], env: sandboxEnv(sb, scratch) };
-}
-
-/**
- * 20.4: the Linux sandbox, with the macOS defaults. The file system is read-only; the working directory, the scratch
- * directory and granted paths are writable; secret paths are hidden (an empty folder or /dev/null over them); hook
- * paths stay read-only; the network is cut unless granted. Exported so its shape can be checked on any platform.
- */
-export function bwrapArgv(command: string[], sb: ResolvedSandbox, scratch: string, exists: (p: string) => boolean = existsSync, isDir: (p: string) => boolean = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } }): string[] {
-  const bin = process.env.CHIEF_BWRAP_BIN || "bwrap";
-  const args = [bin, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent", "--new-session", "--unshare-pid"];
-  if (!sb.network) args.push("--unshare-net");
-  // Order matters: a later mount covers an earlier one. Writable folders first, then secrets hidden (even inside a
-  // writable folder), then the scratch folder, which lives under Chief's hidden home, then hook paths read-only.
-  for (const w of [sb.cwd, ...sb.write]) args.push("--bind", w, w);
-  for (const s of secretPaths()) {
-    if (!exists(s)) continue;
-    if (isDir(s)) args.push("--tmpfs", s);
-    else args.push("--ro-bind", "/dev/null", s);
-  }
-  args.push("--bind", scratch, scratch);
-  for (const h of hookPaths()) if (exists(h)) args.push("--ro-bind", h, h);
-  args.push("--chdir", sb.cwd, "--", ...command);
-  return args;
 }
 
 export function violationHint(stderr: string, sb: ResolvedSandbox): string | null {
@@ -160,7 +130,7 @@ export function violationHint(stderr: string, sb: ResolvedSandbox): string | nul
     return "the sandbox blocks network access. Add `sandbox: { network: true }` to the node to allow it.";
   }
   if (/Operation not permitted|PermissionError|EPERM|Permission denied/i.test(stderr)) {
-    return "the sandbox denied a file operation. Scripts may write only in their working directory, their scratch dir ($TMPDIR) and paths listed under `sandbox.write`; protected paths can never be granted.";
+    return "the sandbox denied a file operation. A sandboxed step may write only in its working directory, its scratch dir ($TMPDIR) and paths listed under `sandbox.write`; protected paths can never be granted.";
   }
   return null;
 }

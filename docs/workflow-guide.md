@@ -476,14 +476,11 @@ nodes:
   The approval is tied to the command, to the content of every file the command names
   (`scripts/fetch.py` above) and to the sandbox settings, so changing any of them asks again.
 - Some paths can never be granted: credentials, Chief's data, shell start-up files,
-  `~/Library/LaunchAgents`, `~/.config/systemd`, `~/.config/autostart`, `.git/hooks` and `.git/config`,
+  `~/Library/LaunchAgents`, `.git/hooks` and `.git/config`,
   and anything outside your home directory.
 - `sandbox` accepts only those three keys. There is no way to turn the sandbox off.
-- On macOS the sandbox is the system's own (`sandbox-exec`). On Linux it is bubblewrap (`bwrap`), with
-  the same defaults, when it is installed (20.4): the file system is read-only except the working folder,
-  the scratch folder and what you granted; secret paths are hidden; the network is cut unless granted. It
-  has not been run on a Linux machine yet. On Windows, and on Linux without `bwrap`, check steps are
-  disabled.
+- The sandbox is macOS's own (`sandbox-exec`). Chief is built for macOS only; on any other system check
+  steps are disabled.
 
 ### Script steps (the older form)
 
@@ -948,7 +945,7 @@ A scheduled run stops at its first gate like any other; Chief shows a macOS noti
 gate is waiting (setting `notify`).
 
 **Keeping Chief running without a window** (20.4). `chief service install` starts `chief serve --no-open`
-when you log in and starts it again if it stops (a launchd agent on macOS, a systemd user unit on Linux),
+when you log in and starts it again if it stops (a launchd agent),
 so schedules, triggers, waits and approvers elsewhere go on with no app or terminal open. Its output goes
 to `~/.chief/logs/serve.log`; `chief service status` and `chief service uninstall` do what they say.
 Use it or the desktop app, not both: each runs its own server.

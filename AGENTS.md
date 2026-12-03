@@ -230,8 +230,8 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
 
 ## Safety rules that must not regress
 
-- **Script nodes always run sandboxed.** There is no off switch. On platforms without a sandbox
-  backend (Windows, Linux today) the script node type is disabled; scripts never run unsandboxed.
+- **Check and script steps always run sandboxed.** There is no off switch. Chief is built for macOS
+  only; on any other system these steps are disabled, and they never run unsandboxed.
 - **Protected paths are never writable** and cannot be granted through `write:`.
 - **Node data reaches scripts through stdin only**, never through the command line.
 - **Environment variables are allowlisted**, not inherited.

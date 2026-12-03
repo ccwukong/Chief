@@ -32,7 +32,7 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
            from-session <session.jsonl> [--import]   Chief bot proposes a workflow from a Claude Code session
   run <workflow> [--input k=v | --input a.b=v]... [--inputs-json <json>] [--warn-usd n] [--max-usd n]
   trigger <workflow>                       check its trigger once and start a run for each new item
-  service install | uninstall | status     keep chief serve running at login (launchd on macOS, systemd on Linux)
+  service install | uninstall | status     keep chief serve running at login (a launchd agent)
   runs list [--workflow <name>] [--limit n] [--offset n] | show <id> | tail <id> [--follow]
   runs rerun <id> [--from <step>]         run a run again: a new run of its workflow with the inputs it ran with,
                                           or from a step on, keeping the earlier results of the steps before it

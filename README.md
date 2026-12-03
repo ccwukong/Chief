@@ -81,8 +81,7 @@ needs nothing in the engine.
 
 You need:
 
-- macOS. Check steps need a sandbox: macOS's own, or on Linux bubblewrap (`bwrap`, untested there
-  so far); on Windows they are disabled.
+- macOS. Chief is built for macOS only: check steps run in macOS's own sandbox.
 - [Node](https://nodejs.org) 22.18 or newer (Chief runs TypeScript directly and uses the built-in `node:sqlite`).
 - At least one agent CLI, logged in, with the MCP servers you want to use: Claude Code 2.1.300 or
   newer (the default), Antigravity (`agy`), OpenCode, Hermes (`hermes`), Codex or Grok Build
@@ -454,7 +453,7 @@ chief runs replay 1                            # everything that was sent and re
 | `chief schedule add` / `list` / `rm` / `enable` / `disable` | Cron schedules, without the app (the **Schedules** page does the same; they fire while `chief serve` runs) |
 | `chief settings get` / `set` | Settings such as `default-budget`, `claude-code.path`, `notify` |
 | `chief serve [--port n] [--no-open]` | HTTP API, web UI and scheduler on 127.0.0.1 (port 8080 by default); opens the web UI in the browser unless `--no-open` |
-| `chief service install` / `uninstall` / `status` | Start `chief serve` at login and keep it running (launchd on macOS, systemd on Linux), for schedules, triggers and waits with no window open |
+| `chief service install` / `uninstall` / `status` | Start `chief serve` at login and keep it running (a launchd agent), for schedules, triggers and waits with no window open |
 
 Add `--json` to any command for machine-readable output. Exit codes of `chief run`, `chief resume`
 and `chief gate answer`: 0 when the run completed or is waiting, 1 when it failed, 2 when it was
@@ -548,11 +547,10 @@ The record contains whatever the agents read (for example Slack messages). It st
   searching are limited to the folder it works in, and protected paths inside it (credentials, the
   CLIs' own folders, Chief's home) are denied. The other CLIs cannot limit reading by path.
 - **Steps marked `irreversible`** need your confirmation before they run.
-- **Script steps always run in a sandbox.** No network, and file operations only in the step's
+- **Check steps always run in a sandbox.** No network, and file operations only in the step's
   working directory and a scratch directory, unless the step widens this and you approve it.
   Credentials, Chief's own data, shell start-up files, git hooks and login items are never writable. There is no
-  switch to turn the sandbox off. macOS uses its own sandbox and Linux bubblewrap (`bwrap`), when
-  installed; without one (Windows, or Linux without `bwrap`) script steps are disabled.
+  switch to turn the sandbox off. It is macOS's own sandbox; on other systems check steps are disabled.
 - **Budgets.** A workflow or a run can have a warning level and a hard limit in USD. At the limit
   the run stops and asks whether to continue.
 - **The web server** listens on 127.0.0.1 only, has no login, and rejects requests whose `Host` or
@@ -578,8 +576,6 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **Waiting needs Chief running too.** A `wait` step's next check, a trigger, an approver's answer
   elsewhere, a step's window and a queued run's start all happen inside `chief serve`. The desktop app
   has **Start Chief at Login** in its menu; without the app, `chief service install` does the same.
-- **The Linux script sandbox is untested on Linux.** It uses bubblewrap (`bwrap`) when installed; the
-  arguments Chief gives it are tested, but it has not been run on a Linux machine yet.
 - **A check by an agent spends tokens each time.** A `wait` that asks an agent every few minutes for a
   week is thousands of small calls. Use a long gap and a cheap model.
 - **Schedules need Chief running.** The scheduler is inside `chief serve`; the desktop app keeps it
