@@ -42,10 +42,12 @@ async function connect(page: Page, from: string, to: string) {
   await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2, { steps: 12 });
   await page.mouse.up();
 }
+/** The shell remembers which workflow is open. That is not an unsaved designer edit. */
+const SHELL_WORKFLOW_DRAFTS = ["runs:workflow", "schedule:new:workflow", "workflow:last"];
 const drafts = async (page: Page, srv: Server) => {
   await page.waitForFunction(() => !(window as any).__chiefDraftWrites);
   // The layout choices every case starts with are stored as drafts too; leave them out.
-  return Object.keys((await srv.api("GET", "/api/drafts")).body).filter((k) => !ROOMY_LAYOUT_KEYS.includes(k)).sort();
+  return Object.keys((await srv.api("GET", "/api/drafts")).body).filter((k) => !ROOMY_LAYOUT_KEYS.includes(k) && !SHELL_WORKFLOW_DRAFTS.includes(k)).sort();
 };
 /** Reload once what was typed has been handed to the server. */
 const refresh = async (page: Page) => {
@@ -1377,9 +1379,10 @@ test("E9.22-1 the pages fill a wide column next to the sidebar", async ({ chief,
   await page.goto(srv.url + "/#/runs/1");
   await expect(tid(page, "run-status")).toHaveText("completed");
   const side = (await tid(page, "sidenav").boundingBox())!;
-  const panel = await tid(page, "workflows-panel").boundingBox();
-  // The page's space is what the rail and the workflow column leave.
-  const left = side.width + (panel?.width ?? 0);
+  // The workflow column is gone (23.4). A missing panel contributes no width.
+  const panel = page.getByTestId("workflows-panel");
+  const panelBox = (await panel.count()) ? await panel.boundingBox() : null;
+  const left = side.width + (panelBox?.width ?? 0);
   const c = await column();
   // page-width caps it; it is centred in the space the panel leaves.
   expect(c.outer).toBe(1760);
