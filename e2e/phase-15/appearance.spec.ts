@@ -546,7 +546,9 @@ test("E15.81-1 Settings reads at the app's body size: the page is mostly body te
     expect(hint, "a field's hint is body size somewhere on the page").toBeGreaterThanOrEqual(0);
 
     // The font-size preview is the one place small text is the subject: it still shows three different sizes.
+    // The pane is not in the page until the tab is selected, so the measurement waits for it.
     await tid(page, "settings-tab-appearance").click();
+    await expect(tid(page, "font-preview")).toBeVisible();
     const previewSizes = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[data-testid="font-preview"] [data-size]')).map((el) => Math.round(parseFloat(getComputedStyle(el).fontSize))));
     expect(new Set(previewSizes).size, `preview sizes: ${previewSizes.join(", ")}`).toBe(3);
