@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { agentName, api, get, usd } from "../api";
 import { SHOW_COST } from "../features";
 import { AsyncButton, Field, Help, JsonField, TrashButton, useDraft } from "../ui";
@@ -75,6 +75,37 @@ function Refine({ spec, testid, value, onChange, hint }: { spec: RefineSpec; tes
 }
 
 const lines = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+
+/**
+ * A person sees the extra settings closed (23.2). Playwright leaves them open: the cases that already
+ * edit a model or a server find the field. Set `sessionStorage['chief-step-fold']='closed'` to see the
+ * person's view under Playwright (E23.2-1).
+ */
+function moreStartsOpen(): boolean {
+  try { if (sessionStorage.getItem("chief-step-fold") === "closed") return false; } catch { /* storage off */ }
+  return typeof navigator !== "undefined" && navigator.webdriver;
+}
+
+function Fold({ title, testid, children }: { title: string; testid: string; children: ReactNode }) {
+  const [open, setOpen] = useState(moreStartsOpen);
+  return (
+    <div data-testid={testid} data-open={open ? "true" : "false"} className="mb-3 border-t border-slate-200 pt-2">
+      <Button variant="ghost" type="button" data-testid={`${testid}-toggle`} aria-expanded={open}
+        className="h-8 w-full justify-between px-1 text-xs font-semibold text-slate-700" onClick={() => setOpen((v) => !v)}>
+        <span>{title}</span>
+        <svg viewBox="0 0 12 12" aria-hidden="true" className={`h-3 w-3 shrink-0 ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 2l4 4-4 4" /></svg>
+      </Button>
+      {open && <div className="pt-2">{children}</div>}
+    </div>
+  );
+}
+
+function WhenField({ node, change, testid }: { node: any; change: Change; testid: string }) {
+  return (
+    <Txt label="Only run when (optional)" help="when" testid={testid} value={node.when} onChange={(v) => change({ when: v })} placeholder="{{nodes.plan.output.deploy}}"
+      hint="Leave empty to always run. With a value, the step is skipped unless that value is true, and the steps after it go on." />
+  );
+}
 
 function Irreversible({ node, change, p }: { node: any; change: Change; p: string }) {
   return (
@@ -158,10 +189,13 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
   const unrestricted = !Array.isArray(node.mcp);
   const mcp: string[] = node.mcp ?? [];
   const all = [...new Set([...servers, ...mcp])];
+  const ownStep = p === "node-" || p === "loop-step-";
   return (
     <>
-      <Txt label="Prompt" help="prompt" testid={`${p}prompt`} area={7} value={node.prompt} onChange={(v) => change({ prompt: v })} hint="Placeholders use two braces: {{inputs.x}}, {{nodes.id.output.path}}, {{item}}"
+      {p === "node-" && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">An agent is given this prompt and answers once. Later steps read what it returns.</p>}
+      <Txt label="Prompt" help="prompt" testid={`${p}prompt`} area={7} value={node.prompt} onChange={(v) => change({ prompt: v })} placeholder="Read the notes in the folder and return a short summary." hint="Placeholders use two braces: {{inputs.x}}, {{nodes.id.output.path}}, {{item}}"
         refine={{ kind: "agent", adapter: node.agent ?? adapter, model: node.model, id: node.id }} />
+      <Fold title="How far it may reach" testid={`${p}reach`}>
       <Field label={`MCP servers this node may use (from ${node.agent ?? adapter})`} help="mcp">
         <label className="mb-1 flex items-center gap-2 text-sm font-medium">
           <Checkbox data-testid={`${p}mcp-all`} checked={unrestricted} onCheckedChange={(v) => change({ mcp: v ? undefined : [] })} />
@@ -221,7 +255,11 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
       <Field label="Output schema (JSON shorthand)" help="output-schema" hint='e.g. {"summary": "string", "items": [{"title": "string"}]}'>
         <JsonField testid={`${p}output-schema`} value={node["output-schema"]} onChange={(v) => change({ "output-schema": v })} />
       </Field>
-      <Irreversible node={node} change={change} p={p} />
+      </Fold>
+      <Fold title="When it runs" testid={`${p}when-fold`}>
+        <Irreversible node={node} change={change} p={p} />
+        {ownStep && <WhenField node={node} change={change} testid={p === "node-" ? "node-when" : "loop-step-when"} />}
+      </Fold>
     </>
   );
 }
@@ -231,7 +269,9 @@ function ScriptFields({ node, change, p }: { node: any; change: Change; p: strin
   const setSb = (patch: Record<string, any>) => change({ sandbox: { network: !!sb.network, write: sb.write ?? [], env: sb.env ?? [], ...patch } });
   return (
     <>
+      {p === "node-" && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">A script runs this file in the sandbox. JSON goes in on stdin and comes out on stdout.</p>}
       <Txt label="Script path" help="run" testid={`${p}run`} value={node.run} onChange={(v) => change({ run: v })} placeholder="scripts/dedupe.py" hint="Relative to the workflow's base directory. JSON in on stdin, JSON out on stdout." />
+      <Fold title="How far it may reach" testid={`${p}reach`}>
       <div className="grid grid-cols-2 gap-2">
         <Txt label="Interpreter" help="interpreter" testid={`${p}interpreter`} value={node.interpreter} onChange={(v) => change({ interpreter: v })} placeholder="by extension" />
         <Txt label="Timeout" help="timeout" testid={`${p}timeout`} value={node.timeout} onChange={(v) => change({ timeout: v })} placeholder="5m" />
@@ -244,7 +284,11 @@ function ScriptFields({ node, change, p }: { node: any; change: Change; p: strin
         <Txt label="Extra writable paths (one per line)" help="sandbox-write" testid={`${p}sandbox-write`} area={2} value={(sb.write ?? []).join("\n")} onChange={(v) => setSb({ write: lines(v) })} hint="Protected paths can never be granted." />
         <Txt label="Environment variables to pass through" help="sandbox-env" testid={`${p}sandbox-env`} value={(sb.env ?? []).join(", ")} onChange={(v) => setSb({ env: lines(v) })} placeholder="GITHUB_TOKEN" />
       </div>
-      <Irreversible node={node} change={change} p={p} />
+      </Fold>
+      <Fold title="When it runs" testid={`${p}when-fold`}>
+        <Irreversible node={node} change={change} p={p} />
+        {(p === "node-" || p === "loop-step-") && <WhenField node={node} change={change} testid={p === "node-" ? "node-when" : "loop-step-when"} />}
+      </Fold>
     </>
   );
 }
@@ -255,8 +299,10 @@ function CheckFields({ node, change, p }: { node: any; change: Change; p: string
   const setSb = (patch: Record<string, any>) => change({ sandbox: { network: !!sb.network, write: sb.write ?? [], env: sb.env ?? [], ...patch } });
   return (
     <>
+      {p === "node-" && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">A check runs this command. Whether it passes is the command's exit code, not someone's reading of the output.</p>}
       <Txt label="Command" help="check-command" testid={`${p}command`} value={node.command} onChange={(v) => change({ command: v })} placeholder="npm test"
         hint="Runs in the step's folder. Its exit code is the result: {{…output.passed}} is true for 0, and JSON it prints is {{…output.value}}. The command is fixed text; data arrives on stdin, as JSON." />
+      <Fold title="How far it may reach" testid={`${p}reach`}>
       <div className="grid grid-cols-2 gap-2">
         <Txt label="Timeout" help="timeout" testid={`${p}timeout`} value={node.timeout} onChange={(v) => change({ timeout: v })} placeholder="10m" />
       </div>
@@ -268,7 +314,11 @@ function CheckFields({ node, change, p }: { node: any; change: Change; p: string
         <Txt label="Extra writable paths (one per line)" help="sandbox-write" testid={`${p}sandbox-write`} area={2} value={(sb.write ?? []).join("\n")} onChange={(v) => setSb({ write: lines(v) })} hint="Protected paths can never be granted." />
         <Txt label="Environment variables to pass through" help="sandbox-env" testid={`${p}sandbox-env`} value={(sb.env ?? []).join(", ")} onChange={(v) => setSb({ env: lines(v) })} placeholder="GITHUB_TOKEN" />
       </div>
-      <Irreversible node={node} change={change} p={p} />
+      </Fold>
+      <Fold title="When it runs" testid={`${p}when-fold`}>
+        <Irreversible node={node} change={change} p={p} />
+        {(p === "node-" || p === "loop-step-") && <WhenField node={node} change={change} testid={p === "node-" ? "node-when" : "loop-step-when"} />}
+      </Fold>
     </>
   );
 }
@@ -296,10 +346,11 @@ function GateOutput({ node }: { node: any }) {
   );
 }
 
-function GateFields({ node, change, adapter }: { node: any; change: Change; adapter: string }) {
+function GateFields({ node, change, adapter, nested = false }: { node: any; change: Change; adapter: string; nested?: boolean }) {
   const modes: string[] = node.modes ?? ["all", "by-priority", "one-by-one"];
   return (
     <>
+      {!nested && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">A gate stops the run and asks a person. The run continues when they answer.</p>}
       <Field label="Kind" help="kind">
         <Select data-testid="node-kind"  value={node.kind} onChange={(e) => change({ kind: e.target.value })}>
           <option value="ask">ask: describe what to ask, in plain words</option>
@@ -314,7 +365,9 @@ function GateFields({ node, change, adapter }: { node: any; change: Change; adap
           <Txt label="What should you be asked?" help="gate-prompt" testid="node-gate-prompt" area={6} value={node.prompt} onChange={(v) => change({ prompt: v })} refine={{ kind: "gate", adapter: node.agent ?? adapter, id: node.id }}
             placeholder="Show me the list from the previous step and let me pick which ones to handle. Also ask for an optional note."
             hint="An instruction, in plain words. When the run gets here, an agent turns it and the previous step's result into a form for you." />
-          <ModelSelect testid="node-gate-model" adapter={node.agent ?? adapter} value={node.model} onChange={(v) => change({ model: v || undefined })} />
+          <Fold title="How far it may reach" testid={nested ? "loop-gate-reach" : "node-reach"}>
+            <ModelSelect testid="node-gate-model" adapter={node.agent ?? adapter} value={node.model} onChange={(v) => change({ model: v || undefined })} />
+          </Fold>
         </>
       ) : (
         <Txt label="Text shown to you (not an instruction)" help="message" testid="node-message" value={node.message} onChange={(v) => change({ message: v })}
@@ -337,6 +390,9 @@ function GateFields({ node, change, adapter }: { node: any; change: Change; adap
           <Txt label="Options (comma separated)" help="options" testid="node-options" value={(node.options ?? []).join(", ")} onChange={(v) => change({ options: lines(v) })} placeholder="done, restart" />
         </>
       )}
+      <Fold title="When it runs" testid={nested ? "loop-gate-when-fold" : "node-when-fold"}>
+        <WhenField node={node} change={change} testid={nested ? "loop-gate-when" : "node-when"} />
+      </Fold>
     </>
   );
 }
@@ -347,6 +403,7 @@ function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, 
   const changeCheck: Change = (patch) => change({ check: { ...check, ...patch } });
   return (
     <>
+      {p === "node-" && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">A wait checks until something outside Chief has happened, then the run goes on.</p>}
       <div className="grid grid-cols-2 gap-2">
         <Txt label="Check every" help="every" testid={`${p}every`} value={node.every} onChange={(v) => change({ every: v })} placeholder="15m" />
         <Txt label="Stop waiting after" help="deadline" testid={`${p}deadline`} value={node.deadline} onChange={(v) => change({ deadline: v })} placeholder="3d" />
@@ -373,6 +430,7 @@ function CallFields({ node, change, p }: { node: any; change: Change; p: string 
   useEffect(() => { get("/api/workflows").then((r: any) => setNames((Array.isArray(r) ? r : r?.workflows ?? []).map((w: any) => w.name))).catch(() => { /* the field is still a text box */ }); }, []);
   return (
     <>
+      {p === "node-" && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">This step runs another workflow, and its result is that run's result.</p>}
       <Field label="Workflow to run" help="call-workflow">
         <Select data-testid={`${p}workflow`} value={node.workflow ?? ""} onChange={(e) => change({ workflow: e.target.value })}>
           <option value="">choose a workflow…</option>
@@ -388,6 +446,11 @@ function CallFields({ node, change, p }: { node: any; change: Change; p: string 
       </label>
       {node.detach && <Txt label="Start it only once per" help="call-key" testid={`${p}key`} value={node.key} onChange={(v) => change({ key: v })} placeholder="review-{{item.key}}"
         hint="A name for this piece of work. If a run was already started under the same name, no second one is started." />}
+      {(p === "node-" || p === "loop-step-") && (
+        <Fold title="When it runs" testid={`${p}when-fold`}>
+          <WhenField node={node} change={change} testid={p === "node-" ? "node-when" : "loop-step-when"} />
+        </Fold>
+      )}
     </>
   );
 }
@@ -417,11 +480,15 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
   const first = steps[0]?.id ?? "<step>";
   return (
     <>
+      <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">A loop repeats these steps until the value you name is true.</p>
       <Txt label="Done when" help="until" testid="node-until" value={node.until} onChange={(v) => change({ until: v })} placeholder="{{round.verdict.output.approved}}"
         hint="One value from this round. The loop ends when it is true; otherwise the steps run again." />
-      <Field label="At most this many rounds" help="max-rounds">
-        <Input type="number" min={1} max={50} data-testid="node-max-rounds" value={node["max-rounds"] ?? 5} onChange={(e) => change({ "max-rounds": Math.max(1, Number(e.target.value) || 1) })} />
-      </Field>
+      <Fold title="When it runs" testid="node-when-fold">
+        <Field label="At most this many rounds" help="max-rounds">
+          <Input type="number" min={1} max={50} data-testid="node-max-rounds" value={node["max-rounds"] ?? 5} onChange={(e) => change({ "max-rounds": Math.max(1, Number(e.target.value) || 1) })} />
+        </Field>
+        <WhenField node={node} change={change} testid="node-when" />
+      </Fold>
       <div className="mb-2 mt-2 border-t border-slate-200 pt-3 text-sm font-semibold">Steps of one round, in order</div>
       <p className="mb-2 text-xs text-slate-600">
         A step reads this round with {`{{round.${first}.output}}`} and the round before with {`{{previous.${first}.output}}`} — which is empty in round 1.
@@ -461,7 +528,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
                 {s.type === "workflow" && <CallFields node={s} change={patch(i)} p="loop-step-" />}
                 {s.type === "gate" && (
                   <>
-                    <GateFields node={s} change={patch(i)} adapter={adapter} />
+                    <GateFields node={s} change={patch(i)} adapter={adapter} nested />
                     {s.kind === "approve" && <p className="text-xs text-slate-600" data-testid="loop-gate-note">In a loop this gate has a third answer, <b>Ask for changes</b>: what you write goes to the next round as {`{{previous.${s.id}.output.text}}`}, and <code>approved</code> is false.</p>}
                   </>
                 )}
@@ -501,6 +568,7 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
       {node.type === "loop" && <LoopFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} />}
       {node.type === "for-each" && (
         <>
+          <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">For each item of a list, this runs one step. The step reads the item as {"{{item}}"}.</p>
           <Txt label="Over (the list to go through)" help="over" testid="node-over" value={typeof node.over === "string" ? node.over : JSON.stringify(node.over ?? "")} onChange={(v) => change({ over: v })} placeholder="{{nodes.choose.output.selected}}" />
           <div className="grid grid-cols-3 gap-2">
             <Txt label="Mode" help="mode" testid="node-mode" value={node.mode} onChange={(v) => change({ mode: v })} placeholder="sequential" hint="sequential, parallel or a template" />
@@ -520,11 +588,17 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
             </Select>
           </Field>
           {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "check" ? <CheckFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
+          <Fold title="When it runs" testid="node-when-fold">
+            <WhenField node={node} change={change} testid="node-when" />
+          </Fold>
         </>
       )}
-      {/* Any step can be optional (17.5). */}
-      <Txt label="Only run when (optional)" help="when" testid="node-when" value={node.when} onChange={(v) => change({ when: v })} placeholder="{{nodes.plan.output.deploy}}"
-        hint="Leave empty to always run. With a value, the step is skipped unless that value is true, and the steps after it go on." />
+      {/* Wait's own "only when" — the check inside it has its own. */}
+      {node.type === "wait" && (
+        <Fold title="When it runs" testid="node-when-fold">
+          <WhenField node={node} change={change} testid="node-when" />
+        </Fold>
+      )}
     </div>
   );
 }

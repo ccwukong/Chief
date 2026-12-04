@@ -160,7 +160,7 @@ function McpAuth({ agent, name, action, onDone }: { agent: string; name: string;
   );
 }
 
-export function McpServers({ providers, writable, authable, logoutable }: { providers: Provider[]; writable: string[]; authable: string[]; logoutable: string[] }) {
+export function McpServers({ providers, writable, authable, logoutable, onRefreshed }: { providers: Provider[]; writable: string[]; authable: string[]; logoutable: string[]; onRefreshed?: () => void }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -174,6 +174,7 @@ export function McpServers({ providers, writable, authable, logoutable }: { prov
       const r = (await api("POST", "/api/mcp/refresh")).result;
       setNote(Object.entries(r).map(([a, v]: any) => `${a}: ${v.error ? `skipped (${v.error})` : `${v.count} servers`}`).join(" · "));
       await load();
+      onRefreshed?.();
     } catch (e: any) { setNote(null); setError(e.message); }
   };
 

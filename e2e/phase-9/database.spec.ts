@@ -69,7 +69,8 @@ edges: [a -> s, s -> g]
   };
   const src = [...inside(join(ROOT_DIR, "packages/chief/src")), ...inside(join(ROOT_DIR, "packages/web/src"))]
     .filter((f) => /\bfrom\s+"node:sqlite"|\brequire\(\s*"node:sqlite"|import\(\s*"node:sqlite"/.test(readFileSync(f, "utf8")));
-  expect(src).toEqual([join(ROOT_DIR, "packages/chief/src/store/store.ts")]);
+  // The store directory is the one place that opens SQLite. `query.ts` is the read-only query (22.2).
+  expect(src.map((f) => f.slice(ROOT_DIR.length + 1)).sort()).toEqual(["packages/chief/src/store/query.ts", "packages/chief/src/store/store.ts"]);
 });
 
 test("E9.6-4 a database from before the schemas is migrated in place with its data", ({ chief }) => {

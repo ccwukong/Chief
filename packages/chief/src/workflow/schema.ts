@@ -228,7 +228,7 @@ export const workflowSchema = z
     agent: z.string().optional(),
     /** `false`: no takeaway is written automatically when a run finishes. */
     takeaway: z.boolean().optional(),
-    /** 20.8: agent steps are given what the takeaways of its last three completed runs say to remember. */
+    /** 20.8, 24.1: agent steps are given the workflow's standing knowledge, or the last three takeaways when there is none yet. */
     learn: z.boolean().optional(),
     /** 21.2: at most this many of its runs open at once; a run waiting at a gate, a wait or a window keeps its slot. */
     "max-concurrent": z.number().int().positive().optional(),

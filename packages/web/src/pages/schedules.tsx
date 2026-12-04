@@ -5,7 +5,6 @@ import { InputFormWithJson, missingRequired, parseInputs, templateText, type Inp
 import { usePolling } from "../polling";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { Select } from "../components/ui/select";
 import { Card } from "../components/ui/card";
 import { Checkbox } from "../components/ui/checkbox";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../components/ui/table";
@@ -13,15 +12,13 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from ".
 /**
  * Schedules (15.1). The cron description and next firing come from the server: the engine keeps the only cron parser.
  */
-export function Schedules() {
-  const [workflows, setWorkflows] = useState<any[]>([]);
-  const [workflowsLoaded, setWorkflowsLoaded] = useState(false);
+export function Schedules({ focus }: { focus: string }) {
+  const workflow = focus;
   const [rows, setRows] = useState<any[] | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useDraft("schedules:per-page", 25);
-  const [workflow, setWorkflow] = useDraft("schedule:new:workflow", "");
   const [cron, setCron] = useDraft("schedule:new:cron", "");
   // 21.1: run once when Chief is back, for an occurrence missed while the Mac slept or Chief was closed. Ticked for a
   // new schedule since 21.7; a new draft key, so a stored `false` from before does not keep it unticked.
@@ -32,13 +29,7 @@ export function Schedules() {
   const [formError, setFormError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<any | null>(null);
 
-  useEffect(() => {
-    get("/api/workflows").then((w) => {
-      setWorkflows(w);
-      setWorkflowsLoaded(true);
-      setWorkflow((cur) => (cur && w.some((x: any) => x.name === cur) ? cur : w[0]?.name || ""));
-    }).catch(() => {});
-  }, []);
+  useEffect(() => { setPage(1); }, [workflow]);
 
   useEffect(() => {
     if (!workflow) return setFields([]);
@@ -47,11 +38,11 @@ export function Schedules() {
     return () => { live = false; };
   }, [workflow]);
 
-  const load = useCallback(() => getPage("/api/schedules", page, perPage).then(({ items, total }) => {
+  const load = useCallback(() => getPage(workflow ? `/api/schedules?workflow=${encodeURIComponent(workflow)}` : "/api/schedules", page, perPage).then(({ items, total }) => {
     const last = Math.max(1, Math.ceil(total / perPage));
     if (page > last) return setPage(last);
     setRows(items); setTotal(total);
-  }).catch((e) => setError(e.message)), [page, perPage]);
+  }).catch((e) => setError(e.message)), [page, perPage, workflow]);
   usePolling(load, 5000, [load]);
 
   const draftKey = (name: string) => `schedule:new:inputs:${name}`;
@@ -112,16 +103,12 @@ export function Schedules() {
 
       <Card className="mb-4">
         <h2 className="mb-3 text-sm font-semibold text-slate-700">Add a schedule</h2>
+        <p data-testid="schedule-workflow" data-value={workflow} className="mb-3 text-sm text-slate-600">
+          {workflow
+            ? <>Adding a schedule for <b>{workflow}</b>. The workflow is the one chosen in the menu above.</>
+            : <>Choose one workflow in the menu above to add a schedule. All workflows lists every schedule.</>}
+        </p>
         <div className="flex flex-wrap items-start gap-3">
-          <div className="min-w-[12rem] flex-1">
-            <Field label="Workflow">
-              <Select data-testid="schedule-workflow"  value={workflow} onChange={(e) => setWorkflow(e.target.value)}>
-                {!workflowsLoaded && <option value="">Loading workflows…</option>}
-                {workflowsLoaded && workflows.length === 0 && <option value="">No workflows yet</option>}
-                {workflows.map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
-              </Select>
-            </Field>
-          </div>
           <div className="min-w-[14rem] flex-1">
             <Field label="When" help="schedule-cron" hint="Five fields: minute hour day month weekday, local time.">
               <Input className="mono" data-testid="schedule-cron"  placeholder="0 9 * * 1-5" value={cron}

@@ -99,7 +99,6 @@ function DesignerInner({ name }: { name: string | null }) {
   const [servers, setServers] = useState<any[]>([]);
   const [paletteReady, setPaletteReady] = useState(false);
   const [workflows, setWorkflows] = useState<any[]>([]);
-  const [archived, setArchived] = useState<any[]>([]);
   const [isArchived, setIsArchived] = useState(false);
   const [runCount, setRunCount] = useState(0);
   const [savedName, setSavedName] = useState<string | null>(null);
@@ -191,8 +190,8 @@ function DesignerInner({ name }: { name: string | null }) {
   const agentOrder: string[] = (meta?.providers ?? []).map((p: { name: string }) => p.name).length ? (meta.providers as { name: string }[]).map((p) => p.name) : (meta?.adapters ?? Object.keys(serversByAgent));
   const totalServers = servers.length;
   // Two calls: the server decides what "live" means (15.2).
-  const refreshList = () => Promise.all([get("/api/workflows"), get("/api/workflows?archived=1").catch(() => [])])
-    .then(([live, gone]) => { setWorkflows(live); setArchived(gone); }).catch(() => {});
+  const refreshList = () => get("/api/workflows")
+    .then((live) => { setWorkflows(live); window.dispatchEvent(new Event("chief:workflows")); }).catch(() => {});
 
   useEffect(() => {
     get("/api/meta").then(setMeta).catch((e) => setError(e.message));
@@ -300,6 +299,23 @@ function DesignerInner({ name }: { name: string | null }) {
   const inTopRow = wide && !!topRow && fits;
 
   const [creating, setCreating] = useState(false);
+  // The shell's New workflow button opens this panel. From another tab it arrives as ?new=1.
+  useEffect(() => {
+    const open = () => setCreating(true);
+    window.addEventListener("chief:new-workflow", open);
+    if (new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("new") === "1") {
+      setCreating(true);
+      const base = window.location.hash.split("?")[0] || "#/designer";
+      window.history.replaceState(null, "", base);
+    }
+    return () => window.removeEventListener("chief:new-workflow", open);
+  }, []);
+  // The menu lives in the shell, which cannot see a name that is typed but not saved yet.
+  useEffect(() => {
+    const label = !savedName && wf.name.trim() ? `${wf.name.trim()} (new, not saved yet)` : "";
+    window.dispatchEvent(new CustomEvent("chief:workflow-label", { detail: label }));
+    return () => { window.dispatchEvent(new CustomEvent("chief:workflow-label", { detail: "" })); };
+  }, [savedName, wf.name]);
   const blankForm = { name: "", baseDir: "", agent: "", warn: "", max: "" };
   const [form, setForm, clearForm] = useDraft("new-workflow:form", blankForm);
   const formName = form.name.trim();
@@ -342,7 +358,7 @@ function DesignerInner({ name }: { name: string | null }) {
     try {
       await api("POST", `/api/workflows/${encodeURIComponent(savedName)}/${wasArchived ? "unarchive" : "archive"}`);
       setIsArchived(!wasArchived);
-      setNote(wasArchived ? `"${savedName}" is in service again.` : `"${savedName}" is archived: it is out of every list, and its schedules have stopped. Its runs are kept — you can reopen it from the Archived group in the picker above.`);
+      setNote(wasArchived ? `"${savedName}" is in service again.` : `"${savedName}" is archived: it is out of every list, and its schedules have stopped. Its runs are kept — you can reopen it from Archived in the workflow menu above.`);
       refreshList();
     } catch (e: any) { setError(e.message); }
   };
@@ -705,22 +721,6 @@ function DesignerInner({ name }: { name: string | null }) {
       {(() => {
         const bar = (
       <div data-testid="designer-bar" className={inTopRow ? "flex min-w-0 flex-1 items-center gap-2" : "flex flex-wrap items-center gap-2 border-b border-slate-200 bg-surface px-4 py-2"}>
-        <label className="flex w-full items-center gap-2 sm:w-auto">
-          <span className="label mb-0 shrink-0">Workflow</span>
-          <Select className="sm:w-72" data-testid="wf-picker"  value={savedName ?? ""} onChange={(e) => { if (e.target.value) go(`/designer/${encodeURIComponent(e.target.value)}`); }}>
-            {!savedName && <option value="" disabled>{wf.name.trim() ? `${wf.name.trim()} (new, not saved yet)` : workflows.length ? "Choose a workflow…" : "No workflows yet"}</option>}
-            {workflows.map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
-            {archived.length > 0 && (
-              <optgroup label="Archived" data-testid="wf-picker-archived">
-                {archived.map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
-              </optgroup>
-            )}
-          </Select>
-        </label>
-        <Button variant="outline" className="shrink-0 border-border font-medium text-primary hover:border-ring hover:bg-accent" data-testid="btn-new"  onClick={() => setCreating(true)} aria-haspopup="dialog" aria-expanded={creating} title="Start a new workflow on an empty canvas">
-          <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
-          New workflow
-        </Button>
         {phase !== "empty" && (
           <Button variant="ghost" type="button" data-testid="designer-status" data-state={phase} onClick={() => setPanelOpen(true)} title={phase === "blocked" ? "This is not a runnable workflow yet: show what is missing" : "Saved automatically"}
             className={`hidden shrink-0 rounded px-2 py-1 text-xs sm:block ${phase === "blocked" ? "bg-amber-100 font-medium text-amber-900" : "text-slate-500"}`}>

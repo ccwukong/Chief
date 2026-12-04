@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet } from "../helpers";
+import { showSettings, showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -523,7 +523,7 @@ test("E6.5-5 a saved workflow survives a reload and can be run from the designer
   await expect(tid(page, "flow-node-hello")).toBeVisible();
   await wfTab(page);
   await expect(tid(page, "wf-name")).toHaveValue("from-designer");
-  await expect(tid(page, "wf-picker")).toHaveValue("from-designer");
+  await expect(tid(page, "wf-picker")).toHaveAttribute("data-value", "from-designer");
   await wfTab(page);
   await expect(tid(page, "wf-inputs")).toHaveValue('{\n  "who": "the team"\n}');
   await expect(tid(page, "wf-agent")).toHaveValue("claude-code");
@@ -694,22 +694,26 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await expect(tid(page, "setting-notify")).toBeChecked();
 
   // One path field per agent CLI, in the provider cards: each card shows its own (task 15.14).
+  await showSettings(page, "agents");
   for (const a of ["claude-code", "codex", "grok-build", "antigravity", "opencode"]) {
     await expect(tid(page, `provider-${a}`)).toBeVisible();
     await tid(page, `provider-${a}`).click();
     await expect(tid(page, `setting-${a}-path`)).toBeVisible();
   }
   // Only the CLIs switched on are offered as the default, and only Claude Code was found here.
+  await showSettings(page, "general");
   await expect(tid(page, "setting-default-adapter").locator("option")).toHaveText(["Claude Code"]);
 
   // Paths that exist, so this case is about the field persisting and not about the self-healing below.
   const codexBin = chief.file("bin/codex", "#!/bin/sh\necho codex-cli 0.63.0\n");
   const opencodeBin = chief.file("bin/opencode", "#!/bin/sh\necho 1.18.31\n");
+  await showSettings(page, "agents");
   await tid(page, "provider-codex").click();
   await tid(page, "setting-codex-path").fill(codexBin);
   await tid(page, "provider-opencode").click();
   await tid(page, "setting-opencode-path").fill(opencodeBin);
   // Budget fields are hidden (15.24); an existing budget must be kept by the form.
+  await showSettings(page, "general");
   await expect(tid(page, "setting-warn-usd")).toHaveCount(0);
   await expect(tid(page, "setting-max-usd")).toHaveCount(0);
   await tid(page, "setting-output-size-limit").fill("5000");
@@ -725,10 +729,12 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
     "output-size-limit": 5000, notify: false, "workspace-dir": "~/somewhere-else",
   });
   await page.reload();
+  await showSettings(page, "agents");
   await tid(page, "provider-codex").click();
   await expect(tid(page, "setting-codex-path")).toHaveValue(codexBin);
   await tid(page, "provider-opencode").click();
   await expect(tid(page, "setting-opencode-path")).toHaveValue(opencodeBin);
+  await showSettings(page, "general");
   await expect(tid(page, "setting-output-size-limit")).toHaveValue("5000");
   await expect(tid(page, "setting-workspace-dir")).toHaveValue("~/somewhere-else");
   await expect(tid(page, "setting-notify")).not.toBeChecked();
@@ -742,7 +748,9 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await expect(tid(page, "settings-status")).toHaveAttribute("data-state", "saved");
   await expect(tid(page, "error")).toHaveCount(0);
   await expect.poll(() => chief.run(["settings", "get", "output-size-limit", "--json"]).json()).toBe(6000);
+  await showSettings(page, "mcp");
   await tid(page, "btn-discover").click();
   await expect(tid(page, "settings-note")).toContainText("claude-code: 5 servers", { timeout: 20_000 });
+  await showSettings(page, "general");
   await expect(tid(page, "doctor-mcp")).toHaveText("5 MCP servers known", { timeout: 20_000 });
 });

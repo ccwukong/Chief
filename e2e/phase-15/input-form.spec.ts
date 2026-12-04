@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { saveAndStartInputSet, expect, fake, roomyLayout, test, openInputSetPanel } from "../helpers";
+import { chooseWorkflow, saveAndStartInputSet, expect, fake, roomyLayout, test, openInputSetPanel } from "../helpers";
 
 const tid = (page: Page, id: string) => page.getByTestId(id);
 
@@ -443,7 +443,7 @@ test("E15.121-2 a schedule asks the same way, and the run page reads the same fo
   try {
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/schedules`);
-    await tid(page, "schedule-workflow").selectOption("formy");
+    await chooseWorkflow(page, "formy");
     await tid(page, "schedule-cron").fill("0 9 * * 1");
 
     await expect(tid(page, "schedule-inputs-field-prlink")).toBeVisible();

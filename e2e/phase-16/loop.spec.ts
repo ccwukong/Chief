@@ -197,7 +197,7 @@ test("E16.9-1 the designer offers Loop, shows a loop's steps in its panel and st
 
 test("E16.8-1 on the run page a loop's gate offers Ask for changes, its rounds are listed in order, and the takeaway leads back to a step", async ({ chief, page }) => {
   expect(chief.importWorkflow(HUMAN).code).toBe(0);
-  const reply = { outcome: "The text was approved in round two.", points: [{ text: "The final text is v2", step: "draft" }], decisions: [{ text: "Asked for a shorter text", step: "verdict" }], remember: [], open: [], lessons: [], new_since_last: [] };
+  const reply = { outcome: "The text was approved in round two.", points: [{ text: "The final text is v2", step: "draft" }], decisions: [{ text: "Asked for a shorter text", step: "verdict" }], remember: [], learn: [{ idea: "A shorter draft is the one that gets approved.", why: "Round two was the short one.", here: "v2", next: "When a draft is long, cut it before the gate.", step: "draft" }], open: [], lessons: [], new_since_last: [] };
   const rulesFile = chief.file("takeaway-rules.json", JSON.stringify([{ match: "writing the takeaway", over_directive: true, turns: [{ text: "```json\n" + JSON.stringify(reply) + "\n```" }] }]));
   const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on", FAKE_CLAUDE_RULES: rulesFile } });
   try {
@@ -230,7 +230,7 @@ test("E16.8-1 on the run page a loop's gate offers Ask for changes, its rounds a
     await expect(tid(page, "run-result")).toBeVisible();
 
     await page.goto(`${srv.url}/#/library`);
-    await tid(page, `takeaway-points-${id}`).locator("a").first().click();
+    await page.locator("a[data-testid^='knowledge-source-']").first().click();
     await expect(page).toHaveURL(new RegExp(`#/runs/${id}/full\\?step=draft`));
     await expect(tid(page, "node-tab-cycle")).toHaveAttribute("aria-selected", "true");
     await expect(tid(page, "node-details-title")).toContainText("draft · round 2");

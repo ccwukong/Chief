@@ -184,7 +184,7 @@ edges: [first -> second]
   await expect(edit).toHaveAttribute("href", "#/designer/viewable");
   await expect(edit).toHaveAttribute("title", /keeps the version it started with/);
   await edit.click();
-  await expect(tid(page, "wf-picker")).toHaveValue("viewable");
+  await expect(tid(page, "wf-picker")).toHaveAttribute("data-value", "viewable");
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
 });
 

@@ -30,7 +30,7 @@ test("E15.8-1 the theme is light, dark or system, and is applied before the firs
   chief.importWorkflow("name: probe\nnodes:\n  - { id: a, type: agent, prompt: 'x' }\n");
   const srv = await chief.serve();
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await expect(tid(page, "appearance")).toBeVisible();
     await expect(tid(page, "theme-system")).toHaveAttribute("aria-pressed", "true");
     expect(await page.evaluate(() => document.documentElement.dataset.themeChoice)).toBe("system");
@@ -65,7 +65,7 @@ test("E15.8-1 the theme is light, dark or system, and is applied before the firs
     expect(isDark(await rgb("body")), "still dark after a reload").toBe(true);
     expect(await page.evaluate(() => document.documentElement.dataset.base)).toBe("neutral");
 
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await tid(page, "theme-light").click();
     await expect.poll(async () => (await settings(srv)).theme).toBe("light");
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
@@ -75,7 +75,7 @@ test("E15.8-1 the theme is light, dark or system, and is applied before the firs
     await page.goto(`${srv.url}/#/schedules`);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
 
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await tid(page, "theme-system").click();
     await expect.poll(async () => (await settings(srv)).theme).toBe("system");
     expect(await page.evaluate(() => document.documentElement.dataset.themeChoice)).toBe("system");
@@ -100,7 +100,7 @@ test("E15.8-2 the text size is one scale for the whole app, and the person choos
   chief.importWorkflow("name: probe\nnodes:\n  - { id: a, type: agent, prompt: 'A long prompt to edit' }\n");
   const srv = await chief.serve();
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await expect(tid(page, "setting-font-size")).toHaveValue("default");
     // `default` is 0.9: 14, 12 and 11 px (prose, code, labels) times one scale.
     const sizes = () => page.evaluate(() => {
@@ -119,7 +119,7 @@ test("E15.8-2 the text size is one scale for the whole app, and the person choos
     expect(prompt).toBe(11);
     expect(await page.evaluate(() => Math.round(parseFloat(getComputedStyle(document.body).fontSize)))).toBe(13);
 
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await tid(page, "setting-font-size").selectOption("large");
     await expect.poll(async () => (await settings(srv))["font-size"]).toBe("large");
     await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--ui-scale"))).toBe("1");
@@ -137,7 +137,7 @@ test("E15.8-2 the text size is one scale for the whole app, and the person choos
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: hash }).toBe(true);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await tid(page, "setting-font-size").selectOption("default");
     await expect.poll(async () => (await settings(srv))["font-size"]).toBe("default");
     expect((await sizes()).body).toBeCloseTo(12.6, 1);
@@ -546,6 +546,7 @@ test("E15.81-1 Settings reads at the app's body size: the page is mostly body te
     expect(hint, "a field's hint is body size somewhere on the page").toBeGreaterThanOrEqual(0);
 
     // The font-size preview is the one place small text is the subject: it still shows three different sizes.
+    await tid(page, "settings-tab-appearance").click();
     const previewSizes = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[data-testid="font-preview"] [data-size]')).map((el) => Math.round(parseFloat(getComputedStyle(el).fontSize))));
     expect(new Set(previewSizes).size, `preview sizes: ${previewSizes.join(", ")}`).toBe(3);
@@ -558,7 +559,7 @@ test("E15.82-1 the five base colours are offered, neutral is the default, and ev
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1320, height: 900 });
-    await page.goto(srv.url + "/#/settings");
+    await page.goto(srv.url + "/#/settings/appearance");
     expect(await page.evaluate(() => document.documentElement.dataset.base)).toBe("neutral");
     for (const base of ["neutral", "gray", "slate", "stone", "zinc"]) await expect(tid(page, `base-${base}`)).toBeVisible();
     await expect(tid(page, "base-neutral")).toHaveAttribute("aria-pressed", "true");
@@ -705,7 +706,7 @@ test("E15.84-1 the shipped text size is called Default, and an upgrade keeps eve
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(srv.url + "/#/settings");
+    await page.goto(srv.url + "/#/settings/appearance");
     await expect(tid(page, "setting-font-size")).toHaveValue("default");
     expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ui-scale"))).toBe("0.9");
     expect(await page.evaluate(() => Math.round(parseFloat(getComputedStyle(document.body).fontSize) * 10) / 10)).toBe(12.6);
@@ -911,7 +912,7 @@ test("E15.139-1 System follows macOS on every page, without Settings having been
     await page.emulateMedia({ colorScheme: "light" });
     await expect.poll(painted).toBe("light");
 
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/appearance`);
     await expect(tid(page, "theme-now")).toContainText("which is light right now");
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(tid(page, "theme-now")).toContainText("which is dark right now");

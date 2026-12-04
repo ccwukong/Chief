@@ -9,6 +9,7 @@ import { installService, serviceStatus, uninstallService } from "./service.ts";
 import { workflowFromSession } from "./from-session.ts";
 import { checkRouted } from "./routed.ts";
 import { answerGate, driveRun, EngineError, recover, requestCancel, requestPause, rerunRun, resumeRun, settleCleanups, startRun } from "./engine/engine.ts";
+import { QueryError, queryReadonly } from "./store/query.ts";
 import { defaultWorkspace, expandDir } from "./paths.ts";
 import { addSchedule, setSchedule, approveWorkflow, changeStep, cloneWorkflow, deleteRuns, setStepModel, doctor, ensureMcp, importFile, importUrl, isUrl, listModels, refreshMcp, runDetail, validateFull, workflowCost, openRunFolder } from "./ops.ts";
 import { askAboutRun } from "./ask.ts";
@@ -51,6 +52,7 @@ Usage: chief <command> [options]        (add --json to any command for machine-r
   schedule add <workflow> "<cron>" [--inputs-json <json>] [--missed skip|catch-up] | list | set <id> --missed skip|catch-up | rm <id> | enable <id> | disable <id>
   settings get [key] | set <key> <json-value>
   notify [status] | approve | test             the notification command (setting notify-command): approve it once read, send a test event
+  db "<sql>" [<database>]                  run one read-only query against chief.db, or another database file inside Chief's directory
   serve [--port n] [--no-open]            start the HTTP server, web UI and scheduler (default port 8080) and open the web UI in your browser
 `;
 
@@ -648,6 +650,21 @@ async function main(): Promise<number> {
         return r.ok ? 0 : 1;
       }
       break;
+    }
+
+    case "db": {
+      const sql = need(sub, 'SQL: chief db "<sql>" [<database>]');
+      try {
+        const result = queryReadonly(sql, rest[0]);
+        emit(result, () => {
+          if (!result.rows.length) return result.columns.length ? `(no rows)\n${result.columns.join("  ")}` : "(no rows)";
+          const shown = table([result.columns, ...result.rows.map((r) => result.columns.map((c) => r[c] ?? ""))]);
+          return result.truncated ? `${shown}\n… only the first ${result.rows.length} rows are shown` : shown;
+        });
+      } catch (e) {
+        throw new EngineError(e instanceof QueryError ? e.message : e instanceof Error ? e.message : String(e));
+      }
+      return 0;
     }
 
     case "settings": {

@@ -30,7 +30,15 @@ export function canonical(def: any): string {
 const BLOCK = (tag: string) => new RegExp("```" + tag + "[^\\n]*\\n([\\s\\S]*?)\\n```", "g");
 
 /** The last block of each kind counts. */
-export function readReply(text: string): { text: string; workflow?: unknown; workflowError?: string; options?: AssistantOptions; schedule?: ScheduleProposal; scheduleError?: string } {
+/** A correction of one step on the run the person is looking at. Checked, then written by `changeStep`. */
+export interface StepFixRequest {
+  step: string;
+  prompt?: string;
+  /** `null` clears it, so the step uses the CLI's default model. */
+  model?: string | null;
+}
+
+export function readReply(text: string): { text: string; workflow?: unknown; workflowError?: string; options?: AssistantOptions; schedule?: ScheduleProposal; scheduleError?: string; fix?: StepFixRequest; fixError?: string } {
   const out: ReturnType<typeof readReply> = { text };
   const wf = [...text.matchAll(BLOCK("chief-workflow"))].at(-1);
   if (wf) {
@@ -53,8 +61,32 @@ export function readReply(text: string): { text: string; workflow?: unknown; wor
     if (read.proposal) out.schedule = read.proposal;
     else out.scheduleError = read.error!;
   }
-  out.text = text.replace(BLOCK("chief-workflow"), "").replace(BLOCK("chief-options"), "").replace(BLOCK("chief-schedule"), "").replace(/\n{3,}/g, "\n\n").trim();
+  const fx = [...text.matchAll(BLOCK("chief-fix"))].at(-1);
+  if (fx) {
+    const read = readFixBlock(fx[1]);
+    if (read.fix) out.fix = read.fix;
+    else out.fixError = read.error!;
+  }
+  out.text = text.replace(BLOCK("chief-workflow"), "").replace(BLOCK("chief-options"), "").replace(BLOCK("chief-schedule"), "").replace(BLOCK("chief-fix"), "").replace(/\n{3,}/g, "\n\n").trim();
   return out;
+}
+
+/** Shape only. The run, the step and the prompt are checked later, against the store. */
+export function readFixBlock(json: string): { fix?: StepFixRequest; error?: string } {
+  let v: any;
+  try { v = JSON.parse(json); } catch (e: any) { return { error: `the chief-fix block is not valid JSON: ${e.message}` }; }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "the chief-fix block must hold one JSON object" };
+  if (typeof v.step !== "string" || !v.step.trim()) return { error: "a chief-fix block needs `step`: the id of the step to correct" };
+  if (v.prompt !== undefined && typeof v.prompt !== "string") return { error: "`prompt` must be the step's new prompt, as text" };
+  if (v.model !== undefined && v.model !== null && typeof v.model !== "string") return { error: "`model` must be a model name, or null to use the CLI's default" };
+  if (v.prompt === undefined && v.model === undefined) return { error: "a chief-fix block must set `prompt` or `model`" };
+  return {
+    fix: {
+      step: v.step.trim(),
+      ...(v.prompt !== undefined ? { prompt: v.prompt } : {}),
+      ...(v.model !== undefined ? { model: v.model === null ? null : String(v.model).trim() } : {}),
+    },
+  };
 }
 
 /** A request, not a write: checked by chief, then sent by the page to `/api/schedules`. */
@@ -175,6 +207,15 @@ export const SCHEDULE_INSTRUCTIONS = [
   "",
 ];
 
+/** A failed step on the run in view (22.1). Chief writes it onto that run; the person presses Resume. */
+export const FIX_INSTRUCTIONS = [
+  "## Fixing a failed step",
+  "When the person is looking at a stopped run and asks you to explain or fix a step, start with the answer in plain language, for someone who does not read stack traces: what failed, the likely cause as far as the record and Chief's own files show, and the one next thing to do. Then, if the fix is a new prompt or model for an agent step on **this** run, end your reply with a fenced block whose first line is ```chief-fix holding one JSON object:",
+  '- {"step": "build", "prompt": "the whole new prompt"} — Chief writes it onto this run only. The workflow in the designer is not changed, and the run does not start again: the person presses Resume.',
+  '- Add `"model"` only when the failure is the model or the account. `null` uses the CLI\'s default model. Leave `model` out otherwise.',
+  "Send no block when you are only explaining, when the step is not an agent step, or when the fix is something else (a file, a server, a gate). Say what the person should do instead. Never invent a step id: use the id from the run's record.",
+];
+
 export const ASK_WHEN_THIN = [
   "- **When the request is too thin to build, ask — do not hand over a design to build by hand.** Two or three sentences that do not say where the data comes from, what the output should contain, who approves it or when it runs are not enough for a workflow; a workflow built on guesses is worse than a question. Say what you understood in one line, then ask the smallest number of questions that would let you build it, with `chief-options` when the answers are a short choice (which service the data comes from, who approves, how often, what the result is for). One round of questions, not an interrogation. Never answer a thin request with a workflow described in prose and an instruction to copy it.",
 ];
@@ -195,7 +236,7 @@ export const WORKFLOW_FORMAT = [
   "- A workflow that should start by itself for each new piece of work has, at the top level, `trigger: { every: \"10m\", command: \"<a fixed command that prints a JSON list of items, each with a key>\" }` (for example `gh api` with `--jq`); each new item starts one run, as {{inputs.trigger}}. Use it for \"whenever a new … appears\"; a schedule is for \"every day at …\".",
   "- An approve gate may wait for a named person who is not at Chief: `approver` (a login, or a list who must all approve) with `via: \"github-review\"` and `pr` (the pull request's URL, may be a placeholder), or `via: \"command\"` with `command` (a fixed command that prints that person's decision).",
   "- Any step may carry `window: { days: \"mon-fri\", hours: \"09:00-17:00\" }` (local time): it starts only then, and the run waits outside it. Use it for a step that should not act at night or at weekends.",
-  "- `learn: true` at the top level gives every agent step what the takeaways of the workflow's last three runs say to carry forward. Use it for a workflow run again and again on similar work.",
+  "- `learn: true` at the top level gives every agent step the workflow's standing knowledge (what earlier runs taught that still holds). Use it for a workflow run again and again on similar work.",
   "- `max-concurrent: 1` (or another whole number) at the top level keeps the workflow's runs from overlapping: a new run waits until an open one ends, and a run waiting at a gate keeps its place. Use it when the runs share something that cannot be used twice at once, such as one test server or one staging host.",
   "- `check`: runs one fixed `command` (for example `npm test`) in the step's folder, in a sandbox; its exit code is the result: {{nodes.<id>.output.passed}} is true for 0, `exit_code` and `output` (the end of what it printed) are there too, and when it prints JSON that is {{nodes.<id>.output.value…}}. The command takes no placeholders; data goes in `input` (JSON on stdin). Use it when a fact should decide, not an agent's reading: tests pass, a file exists, a build works. To run a script file the person names, the command runs it (`sh fetch.sh`, `python3 report.py`); you cannot create the file. (Older workflows have `script` steps; leave them as they are.)",
   "Placeholders in prompts and other text fields, always with two braces: {{inputs.<step id>.<name>}} is a workflow input; {{nodes.<id>.output}} is everything an earlier step returned, {{nodes.<id>.output.<field>}} one field of it (give that step an `output-schema` naming the field), {{nodes.<id>.reply}} the text it wrote besides its result; {{last-run.nodes.<id>.output…}} and {{last-run.inputs…}} are the previous completed run of this same workflow (empty text in its first run), for a workflow that compares with last time. A step can only refer to a step that runs before it (there must be a path of arrows). A step is given the results of the steps pointing to it anyway, so a placeholder is for putting a result at a particular place or reading a step further back.",

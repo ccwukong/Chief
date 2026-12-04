@@ -145,6 +145,23 @@ function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
 function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[] } {
   if (ctx.def.learn !== true) return { text: "", runs: [] };
   const run = getRun(ctx);
+  const standing = ctx.store.listKnowledge({ workflow: ctx.def.name, limit: 50, offset: 0 }).filter((k) => k.status === "standing" || k.pinned);
+  if (standing.length) {
+    const lines: string[] = [];
+    const runs = new Set<number>();
+    for (const k of standing) {
+      for (const s of k.sources) if (s.run_id !== run.id) runs.add(s.run_id);
+      if (k.kind === "change") { if (!k.step || k.step === node.id) lines.push(`- For this step: ${k.statement}`); }
+      else if (k.kind === "idea") lines.push(`- ${k.statement}${k.next ? ` (${k.next})` : ""}`);
+    }
+    const ids = [...runs].sort((a, b) => b - a);
+    const unique = [...new Set(lines)];
+    if (!unique.length) return { text: "", runs: ids };
+    return {
+      text: ["", "", "## What earlier runs of this workflow taught", "", `From the standing knowledge of this workflow, drawn from run${ids.length === 1 ? "" : "s"} ${ids.map((id) => `#${id}`).join(", ") || "earlier runs"}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
+      runs: ids,
+    };
+  }
   const picked = ctx.store.listTakeaways({ workflow: ctx.def.name, limit: 20, offset: 0 })
     .filter((t) => t.status === "ready" && t.body && t.run_id !== run.id && ctx.store.getRun(t.run_id)?.status === "completed")
     .slice(0, 3);

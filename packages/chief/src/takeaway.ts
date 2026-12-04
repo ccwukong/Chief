@@ -5,6 +5,7 @@ import { extractJson } from "./engine/contract.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
 import { defaultWorkspace } from "./paths.ts";
+import { foldTakeaway } from "./knowledge.ts";
 import type { Store } from "./store/store.ts";
 import type { RunRow, TakeawayBody, TakeawayRow } from "./store/types.ts";
 
@@ -136,6 +137,8 @@ export function generateTakeaway(store: Store, runId: number): Promise<TakeawayR
       const body = parsed.ok ? shapeTakeaway(parsed.value, stepIds(run)) : null;
       if (!body) throw new Error("the reply was not a takeaway in the expected shape");
       store.finishTakeaway(runId, { body, adapter: adapterName, model: r.usage?.model ?? model ?? null, usage: r.usage });
+      const written = store.getTakeaway(runId);
+      if (written) foldTakeaway(store, written);
       log(`takeaway: run ${runId} — ${body.outcome}`);
     } catch (e: any) {
       store.finishTakeaway(runId, { error: String(e?.message ?? e).slice(0, 500), adapter: adapterName, model: model ?? null });

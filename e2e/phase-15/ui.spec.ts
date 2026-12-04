@@ -1,4 +1,4 @@
-import { expect, FAKE_ANTIGRAVITY, fake, test, gotoRuns, openInputSetPanel } from "../helpers";
+import { chooseWorkflow, expect, FAKE_ANTIGRAVITY, fake, test, gotoRuns, openInputSetPanel } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Tasks 15.1, 15.9, 15.11, 15.12, 15.14, 15.15, 15.33: Schedules page, canvases, CLI settings and token totals. */
@@ -13,7 +13,7 @@ test("E15.1-1 the Schedules page lists, adds, disables, removes and pages schedu
     await expect(tid(page, "workflows-tab-schedules")).toHaveAttribute("aria-current", "page");
     await expect(tid(page, "schedules-empty")).toContainText("No schedules yet");
 
-    await tid(page, "schedule-workflow").selectOption("daily");
+    await chooseWorkflow(page, "daily");
     await tid(page, "schedule-cron").fill("0 9 * * *");
     await tid(page, "schedule-add").click();
     await expect(tid(page, "schedule-row-1")).toContainText("daily");
@@ -26,7 +26,7 @@ test("E15.1-1 the Schedules page lists, adds, disables, removes and pages schedu
     const next = (await tid(page, "schedule-next-1").textContent())!;
     expect(new Date(next).getTime()).toBeGreaterThan(Date.now() - 60_000);
 
-    await tid(page, "schedule-workflow").selectOption("weekly");
+    await chooseWorkflow(page, "weekly");
     await tid(page, "schedule-cron").fill("0 18 * * 1-5");
     await tid(page, "schedule-add").click();
     await expect(tid(page, "schedule-row-2")).toContainText("weekly");
@@ -34,6 +34,7 @@ test("E15.1-1 the Schedules page lists, adds, disables, removes and pages schedu
     await expect(tid(page, "schedule-cron")).toHaveValue("");
 
     await page.reload();
+    await chooseWorkflow(page, "");
     await expect(tid(page, "schedule-row-1")).toContainText("daily");
     await expect(tid(page, "schedule-row-2")).toContainText("weekly");
 
@@ -45,11 +46,13 @@ test("E15.1-1 the Schedules page lists, adds, disables, removes and pages schedu
     await expect(tid(page, "schedule-state-2")).toHaveText("enabled");
     await expect(tid(page, "schedule-next-2")).toHaveText(/^\d{4}-\d{2}-\d{2}T18:00$/);
 
+    await chooseWorkflow(page, "weekly");
     await tid(page, "schedule-cron").fill("61 * * * *");
     await tid(page, "schedule-add").click();
     await expect(tid(page, "schedule-error")).toContainText("invalid cron expression");
     expect((await srv.api("GET", "/api/schedules")).body.length).toBe(2);
 
+    await chooseWorkflow(page, "");
     await tid(page, "schedule-remove-1").click();
     await expect(tid(page, "confirm-schedule-remove")).toContainText("0 9 * * *");
     await tid(page, "confirm-schedule-remove-keep").click();
@@ -170,7 +173,7 @@ test("E15.14-1 the agent CLIs are found, and each has a switch", async ({ chief,
   const srv = await chief.serve();
   const settings = () => srv.api("GET", "/api/settings").then((r) => r.body);
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/agents`);
     await expect(tid(page, "providers")).toBeVisible();
     await expect(tid(page, "provider-claude-code")).toBeVisible();
     await expect.poll(() => tid(page, "provider-status-claude-code").innerText()).toContain("CLI detected");
@@ -252,7 +255,7 @@ test("E15.15-1 with no agent CLI the app says so, counts it, and cannot start a 
     await expect(tid(page, "notification-no-agent")).toContainText("No agent CLI");
     await expect(tid(page, "notification-no-agent")).toContainText("Runs cannot start");
     await tid(page, "notification-no-agent").click();
-    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(page).toHaveURL(/#\/settings\/agents$/);
 // The no-agent message sits with the collections; the editor's Start run is disabled by it (15.126).
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "new-run-no-agent")).toContainText("No agent CLI is installed");
@@ -261,7 +264,7 @@ test("E15.15-1 with no agent CLI the app says so, counts it, and cannot start a 
     await tid(page, "input-set-save").click();
     await expect(tid(page, "input-set-start")).toBeDisabled();
     await expect(tid(page, "input-set-start")).toHaveAttribute("title", /No agent CLI is installed/);
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/agents`);
     await expect(tid(page, "providers")).toBeVisible();
     for (const a of ["claude-code", "codex", "grok-build", "antigravity", "opencode"]) {
       await expect(tid(page, `provider-status-${a}`)).toHaveText("CLI not detected");
@@ -313,7 +316,7 @@ test("E15.15-2 with every agent CLI switched off the warning names them and says
     await expect(tid(page, "notification-no-agent")).toContainText("Every agent CLI is off");
     await expect(tid(page, "notification-no-agent")).toContainText("Claude Code and Antigravity were found");
     await tid(page, "notification-no-agent").click();
-    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(page).toHaveURL(/#\/settings\/agents$/);
     await page.goto(`${srv.url}/#/runs`);
     await openInputSetPanel(page);
     await tid(page, "input-set-save").click();

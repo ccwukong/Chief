@@ -1,4 +1,5 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, fake, test } from "../helpers";
 
@@ -32,8 +33,8 @@ test("E20.7-1 a linked file is named to the bot, readable by it alone, kept for 
     expect(third.body).toMatchObject({ answer: "Changed.", resumed: false });
     expect(chief.calls().at(-1)!.prompt).toContain(`- ${notes} (16 bytes)`);
 
-    // Refused: Chief's own data, a folder, a missing file; and linking when the bot has no tools.
-    for (const [path, said] of [[join(chief.home, "chief.db"), "never given files in this place"], [chief.dir, "not a file"], [join(chief.dir, "nope.md"), "no such file"]]) {
+    // Refused: a protected place outside Chief's directory, a folder, a missing file; and linking when the bot has no tools.
+    for (const [path, said] of [[join(homedir(), ".ssh", "not-real"), "never given files in this place"], [chief.dir, "not a file"], [join(chief.dir, "nope.md"), "no such file"]]) {
       const r = await ask("read this", [path]);
       expect(r.status).toBe(400);
       expect(r.body.error).toContain(said);
@@ -69,7 +70,7 @@ test("E20.7-2 Link a file in the bot panel: the path is linked to the question a
 
     // A refused path keeps the question and the link, and says why.
     await tid("assistant-link").click();
-    await tid("assistant-link-path").fill(join(chief.home, "chief.db"));
+    await tid("assistant-link-path").fill(join(homedir(), ".ssh", "not-real"));
     await tid("assistant-link-path").press("Enter");
     await tid("assistant-question").fill("and this?");
     await tid("assistant-send").click();

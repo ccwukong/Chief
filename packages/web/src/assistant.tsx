@@ -6,6 +6,7 @@ import { FormattedMarkdown } from "./text-view";
 
 interface Action { tool: string; input: unknown; result: string | null; isError: boolean }
 import { designerBridge } from "./designer/bridge";
+import { takeChiefQuestion } from "./explain-run";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
@@ -15,9 +16,11 @@ interface Change { workflow: string; before: any; after: any; summary: string[] 
 interface Proposal { name: string; definition: any; steps: number }
 /** A schedule the assistant wrote (15.33). */
 interface Schedule { action: "create" | "update" | "delete"; workflow: string; id: number | null; cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; description: string }
-const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder", default: "all the CLI's tools" };
+/** A step the bot corrected on the open run. `changes` is what Undo puts back. */
+interface StepFix { run_id: number; step: string; summary: string; changes: { field: "prompt" | "model"; from: string | null; to: string | null }[] }
+const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder and in Chief's directory", default: "all the CLI's tools" };
 
-interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; files?: { path: string; size: number }[] | null } }
+interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; files?: { path: string; size: number }[] | null } }
 
 const sameCanvas = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -41,6 +44,8 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   };
   /** Turns whose change was held back because the canvas was edited meanwhile. */
   const [held, setHeld] = useState<number[]>([]);
+  /** Step corrections the person put back. */
+  const [undone, setUndone] = useState<number[]>([]);
   const inDesigner = designing != null;
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -82,6 +87,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
       const r = await api("POST", "/api/assistant", { question: q, ...(links.length ? { files: links } : {}), ...(info?.model ? { model: info.model } : {}), ...(sent ? { workflow: { definition: sent.definition, base_dir: sent.baseDir.trim() || undefined } } : runId != null ? { run_id: runId } : {}) });
       setInfo((i) => ({ adapter: i?.adapter ?? r.adapter, conversation: r.conversation }));
       setLinks([]);
+      if (r.conversation?.at(-1)?.meta?.fix) window.dispatchEvent(new CustomEvent("chief:run-updated"));
       if (r.change) {
         // Never overwrite a canvas edited by hand while the agent worked.
         const canvas = designerBridge.get();
@@ -94,6 +100,23 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
       void load();
     } finally { setPending(null); }
   };
+  // A failed step's button queues a question, then opens the panel. Send it once the panel is up.
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  useEffect(() => {
+    if (!open) return;
+    const take = () => {
+      const q = takeChiefQuestion();
+      if (!q) return;
+      if (pendingRef.current) setQuestion(q);
+      else void askRef.current(q);
+    };
+    take();
+    window.addEventListener("chief:explain", take);
+    return () => window.removeEventListener("chief:explain", take);
+  }, [open]);
   /** Starts a new thread; the old one stays in the history. */
   const reset = async () => {
     setError(null);
@@ -233,7 +256,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
               <div className="text-sm text-slate-600" data-testid="assistant-empty">
                 {inDesigner
                   ? <p>Tell me what the workflow should do, or what to change, and I'll build it on the canvas — and ask me anything else while you work: a question about Chief, a run, or something you want to look up. I can also add or change a schedule for it ("every weekday at 9am"). Every change I make can be undone here. I run nothing and choose no models.</p>
-                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}. I answer from what Chief has recorded; I have no tools and change nothing.</p>}
+                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}. I explain a failure in plain language, and on a stopped run I can correct a step — you press Resume to run it again.</p>}
               </div>
             )}
             {turns.map((t, i) => t.role === "user" ? (
@@ -309,6 +332,30 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                 {t.meta?.schedule_error && (
                   <div data-testid="assistant-schedule-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>No schedule was written.</b> Chief did not accept what I asked for:{"\n"}{t.meta.schedule_error}</div>
                 )}
+                {t.meta?.fix && (
+                  <div data-testid="assistant-fix" className="mt-2 rounded border border-teal-200 bg-teal-50 px-2 py-1.5 text-xs text-teal-950">
+                    <div className="font-semibold">Corrected step {t.meta.fix.step} on run #{t.meta.fix.run_id}</div>
+                    <div className="mt-0.5">{undone.includes(t.id) ? "Put back. The step is as it was before this answer." : t.meta.fix.summary}</div>
+                    {!undone.includes(t.id) && (
+                      <AsyncButton data-testid="assistant-fix-undo" variant="outline" className="mt-1.5 px-2 py-0.5 text-xs"
+                        onClick={async () => {
+                          const f = t.meta?.fix;
+                          if (!f) return;
+                          const body: { prompt?: string; model?: string | null } = {};
+                          for (const c of f.changes) {
+                            if (c.field === "prompt") body.prompt = c.from ?? "";
+                            if (c.field === "model") body.model = c.from;
+                          }
+                          await api("POST", `/api/runs/${f.run_id}/steps/${encodeURIComponent(f.step)}`, body);
+                          setUndone((ids) => [...ids, t.id]);
+                          window.dispatchEvent(new CustomEvent("chief:run-updated"));
+                        }}>Undo</AsyncButton>
+                    )}
+                  </div>
+                )}
+                {t.meta?.fix_error && (
+                  <div data-testid="assistant-fix-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>No step was changed.</b> Chief did not accept the correction:{"\n"}{t.meta.fix_error}</div>
+                )}
                 {/* Context compaction notice (15.98). */}
                 {t.meta?.compacted_from ? (
                   <div data-testid="assistant-compacted" className="mb-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-600" title="The conversation outgrew the CLI's session, so Chief had it summarised and started a fresh session with those notes. Nothing was thrown away.">
@@ -357,7 +404,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                   {info.adapter}{info.model ? ` · ${info.model}` : ""} · {REACH_TOOLS[info.tools ?? "read-only"] ?? info.tools} · {info.mcp === "all" ? "every MCP server" : "no MCP"}
                 </span>
                 <span className="text-slate-400" data-testid="assistant-folder">in {info.folder}</span>
-                <a href="#/settings" className="ml-auto shrink-0 text-primary hover:underline" data-testid="assistant-settings-link">Settings</a>
+                <a href="#/settings/bot" className="ml-auto shrink-0 text-primary hover:underline" data-testid="assistant-settings-link">Settings</a>
               </div>
             )}
             {!!info?.actions?.length && (

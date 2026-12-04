@@ -9,6 +9,14 @@ export function chiefHome(): string {
   return dir;
 }
 
+/**
+ * `~/.chief`: state, workspace, logs and the desktop profile live here.
+ * `CHIEF_HOME` is the state folder, so this is its parent (the same layout the desktop app uses).
+ */
+export function chiefRoot(): string {
+  return dirname(chiefHome());
+}
+
 /** Folder for workflows with no directory of their own: beside the home, never in it (scripts may not touch the home). */
 export function defaultWorkspace(): string {
   const home = chiefHome();

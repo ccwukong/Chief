@@ -17,7 +17,7 @@ test("E15.101-1 a model picker says where its list comes from once, in the CLI's
 
 // The harness fakes Claude Code; the other CLIs are absent.
     await srv.api("PUT", "/api/settings", { "assistant-adapter": "claude-code" });
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/bot`);
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
     const settingsField = tid(page, "setting-bot-model-field");
     await expect.poll(() => sourceLines(settingsField)).toEqual(["from Claude Code"]);

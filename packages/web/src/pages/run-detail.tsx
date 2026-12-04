@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, get, pretty, tokenCount, usd } from "../api";
+import { explainRunQuestion, explainStepQuestion, sendToChiefBot } from "../explain-run";
 import { AsyncButton, ConfirmDeleteRuns, ErrorBox, go, readDraft, removeDraft, Status, TrashButton, writeDraft } from "../ui";
 import { SHOW_BUDGETS, SHOW_COST } from "../features";
 import { GateCard } from "./gates";
@@ -135,7 +136,8 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   useEffect(() => {
     window.addEventListener("focus", look);
     document.addEventListener("visibilitychange", look);
-    return () => { window.removeEventListener("focus", look); document.removeEventListener("visibilitychange", look); };
+    window.addEventListener("chief:run-updated", look);
+    return () => { window.removeEventListener("focus", look); document.removeEventListener("visibilitychange", look); window.removeEventListener("chief:run-updated", look); };
   }, [look]);
   usePolling(look, stopped ? 3000 : 10_000);
 
@@ -318,7 +320,10 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               : MODEL_AUTH_ERROR.test(n.error ?? "")
                 ? "This step's model or account was refused — a step left on the CLI's default model uses whatever that CLI is configured with, and that can need an account this machine is not signed in to. "
                 : "This step failed. "}
-            <Button variant="link" className="h-auto px-0 underline" type="button" onClick={() => setOpen(n.id)}>Change its model</Button>, then press Resume: only this step and the ones after it run again.
+            <Button variant="link" className="h-auto px-0" type="button" data-testid={`fix-step-${n.id}`} onClick={() => sendToChiefBot(explainStepQuestion(id, n.node_id, n.error ?? ""))}>Fix with Chief bot</Button>
+            {". "}
+            <Button variant="link" className="h-auto px-0" type="button" onClick={() => setOpen(n.id)}>Change its model</Button>
+            , then press Resume: only this step and the ones after it run again.
           </div>
         )}
         {gatesOf(n.id).map((g: any) => (
@@ -332,7 +337,12 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               <span className="text-sm font-semibold text-primary" data-testid="node-details-title">Details of {n.node_id}{place(n)} <span className="font-normal text-slate-600">({n.node_type}, {String(n.status).replace("_", " ")})</span></span>
               <Button variant="outline" data-testid="node-details-hide"  onClick={() => setOpen(null)}>Hide details</Button>
             </div>
-            {n.error && <div className="mb-2 whitespace-pre-wrap text-red-700" data-testid="node-error">{n.error}</div>}
+            {n.error && (
+              <div className="mb-2">
+                <div className="whitespace-pre-wrap text-red-700" data-testid="node-error">{n.error}</div>
+                {n.status === "failed" && <Button variant="link" className="mt-1 h-auto px-0" type="button" data-testid={`fix-step-${n.id}`} onClick={() => sendToChiefBot(explainStepQuestion(id, n.node_id, n.error))}>Fix with Chief bot</Button>}
+              </div>
+            )}
             {n.node_type === "workflow" && n.state?.run_id != null && (
               <p className="mb-2 text-sm" data-testid="node-called-run">This step is a run of its own: <a className="text-primary underline" href={`#/runs/${n.state.run_id}`}>open run #{n.state.run_id}</a>. Its gates, steps and record are there.</p>
             )}
@@ -436,6 +446,18 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         {confirmDelete && <ConfirmDeleteRuns ids={[run.id]} onClose={() => setConfirmDelete(false)} onDone={() => go("/runs?tab=runs")} />}
       </div>
       <ErrorBox error={error ?? (run.error && s === "failed" ? run.error : null)} testid="run-error" />
+      {(() => {
+        const captured = [
+          ...(run.error && s === "failed" ? [{ label: "The run", text: String(run.error) }] : []),
+          ...d.node_runs.filter((n: any) => n.status === "failed" && n.error).map((n: any) => ({ label: `Step ${n.node_id}`, text: String(n.error) })),
+        ];
+        if (!captured.length) return null;
+        return (
+          <div className="mb-3 -mt-1">
+            <Button variant="link" className="h-auto px-0" type="button" data-testid="run-explain" onClick={() => sendToChiefBot(explainRunQuestion(id, captured))}>Explain with Chief bot</Button>
+          </div>
+        );
+      })()}
       {opened && s === "failed" && <p className="mb-3 text-sm text-slate-700" data-testid="folder-opened">Opened with <span className="mono">{opened}</span>. Change what the step needs there, then press Resume: the step that runs again is told what you changed.</p>}
 
       {outdated.length > 0 && (
@@ -472,7 +494,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               <h2 className="text-base font-semibold text-slate-900">What can you learn from this run?</h2>
               <p className="mt-1 text-sm text-slate-700">
                 Chief can read the whole record and turn it into a few things worth knowing: the idea behind each finding,
-                why it holds, and when you will need it again — with a question to check it has landed. It is kept in your <a className="text-primary underline" href="#/library">Library</a>.
+                why it holds, and when you will need it again — with a question to check it has landed. What still holds is kept in <a className="text-primary underline" href="#/library">Knowledge</a>.
               </p>
               <p className="mt-1 text-xs text-slate-500" data-testid="run-takeaway-why">
                 {kept.on ? "This run has none yet." : "Takeaways are not written automatically for this run (switched off in Settings or in the workflow), so it has none."} One short agent call; the run's record is not changed.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, get } from "../api";
-import { AsyncButton, ErrorBox, Field, Help, readDraft, removeDraft, writeDraft } from "../ui";
+import { AsyncButton, ErrorBox, Field, Help, go, readDraft, removeDraft, useHashRoute, writeDraft } from "../ui";
 import { applyAppearance, appearanceNow, BASE_COLORS, isBaseColor, isTextScale, isTheme, TEXT_SCALES, useAppTheme, type BaseColor, type TextScale, type Theme } from "../theme";
 import { SHOW_BUDGETS } from "../features";
 import { McpServers } from "./mcp-section";
@@ -10,6 +10,19 @@ import { Select } from "../components/ui/select";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Checkbox } from "../components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+
+/** `#/settings` is General. The others keep an address (`#/settings/agents`) so a link can open that section. */
+const SETTINGS_TABS = [
+  ["general", "General"],
+  ["appearance", "Appearance"],
+  ["bot", "Chief bot"],
+  ["agents", "Agent CLIs"],
+  ["mcp", "MCP servers"],
+] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number][0];
+const isSettingsTab = (value: string | undefined): value is SettingsTab => SETTINGS_TABS.some(([id]) => id === value);
+const TAB_TRIGGER = "h-8 px-3 text-sm font-medium text-slate-600 data-[state=active]:bg-surface data-[state=active]:font-semibold data-[state=active]:text-slate-900 data-[state=active]:shadow-sm";
 
 /** Shape of `/api/doctor`'s `providers` (the web app may not import the engine). */
 interface ProviderState { name: string; enabled: boolean; chosen: boolean; found: boolean; path: string | null; version: string | null; ok: boolean; note?: string }
@@ -17,6 +30,8 @@ const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", code
 const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode"];
 
 export function Settings() {
+  const route = useHashRoute();
+  const tab: SettingsTab = isSettingsTab(route[1]) ? route[1] : "general";
   const [f, setF] = useState<Record<string, any> | null>(null);
   const [doctor, setDoctor] = useState<any | null>(null);
   const [defaultWorkspace, setDefaultWorkspace] = useState("");
@@ -90,7 +105,12 @@ export function Settings() {
     } finally { saving.current = false; }
   };
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const loadDoctor = () => get("/api/doctor").then(setDoctor).catch(() => {});
+  // A slow check must not overwrite a newer one: refreshing MCP asks again, and the earlier answer can arrive last.
+  const doctorAsked = useRef(0);
+  const loadDoctor = () => {
+    const n = ++doctorAsked.current;
+    get("/api/doctor").then((d) => { if (n === doctorAsked.current) setDoctor(d); }).catch(() => {});
+  };
   useEffect(() => { load(); loadDoctor(); }, []);
 
   if (!f) return <div className="p-6"><ErrorBox error={error} />Loading…</div>;
@@ -111,23 +131,33 @@ export function Settings() {
     timer.current = setTimeout(() => void save(next), 400);
   };
 
+  const select = (next: string) => {
+    if (next === tab) return;
+    go(next === "general" ? "/settings" : `/settings/${next}`);
+  };
+
   return (
     <div className="page-width py-6" data-testid="page-column">
-    <div>
-      <h1 className="mb-4 text-xl font-semibold">Settings</h1>
-      <ErrorBox error={error} />
-      <div data-testid="settings-status" data-state={state} className={`mb-3 text-sm ${state === "invalid" ? "text-amber-800" : "text-slate-500"}`}>
-        {state === "saving" && "Saving…"}
-        {state === "saved" && (savedAt ? `✓ Saved automatically · ${savedAt.toLocaleTimeString([], { hour12: false })}` : "Changes are saved automatically.")}
-        {state === "invalid" && "● Not saved yet: see the message above."}
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h1 className="text-xl font-semibold">Settings</h1>
+        <div data-testid="settings-status" data-state={state} className={`text-sm ${state === "invalid" ? "text-amber-800" : "text-slate-500"}`}>
+          {state === "saving" && "Saving…"}
+          {state === "saved" && (savedAt ? `✓ Saved automatically · ${savedAt.toLocaleTimeString([], { hour12: false })}` : "Changes are saved automatically.")}
+          {state === "invalid" && "● Not saved yet: see the message above."}
+        </div>
       </div>
-      <Appearance />
-      <BotSettings providers={(doctor?.providers ?? null) as ProviderState[] | null} />
-      <Providers providers={(doctor?.providers ?? null) as ProviderState[] | null} loading={!doctor}
-        defaultAdapter={String(f.adapter ?? "")} onChange={() => { loadDoctor(); load(); }} />
+      <ErrorBox error={error} />
+      <Tabs value={tab} onValueChange={select} data-testid="settings-tabs-root" data-tab={tab} className="min-w-0">
+        <TabsList aria-label="Settings sections" data-testid="settings-tabs" className="mb-4 inline-flex h-auto w-fit max-w-full flex-wrap justify-start gap-0.5 border border-slate-300 bg-slate-100 p-0.5">
+          {SETTINGS_TABS.map(([id, label]) => (
+            <TabsTrigger key={id} value={id} data-testid={`settings-tab-${id}`} className={TAB_TRIGGER}>{label}</TabsTrigger>
+          ))}
+        </TabsList>
+
+        <TabsContent value="general" data-testid="settings-pane-general" className="mt-0 min-w-0">
       <div className="grid items-start gap-5 xl:grid-cols-3">
       <Card className="min-w-0 xl:col-span-2" data-testid="settings-card">
-          <Field label="Default agent CLI" hint="What a workflow or a step uses when it does not choose one. Only the CLIs switched on above are offered.">
+          <Field label="Default agent CLI" hint="What a workflow or a step uses when it does not choose one. Only the CLIs switched on in Agent CLIs are offered.">
           <Select data-testid="setting-default-adapter"  value={f.adapter} onChange={set("adapter")}>
             {((doctor?.providers ?? []) as ProviderState[]).filter((p) => p.enabled || p.name === f.adapter).map((p) => <option key={p.name} value={p.name}>{AGENT_LABEL[p.name] ?? p.name}</option>)}
             {!doctor && ADAPTERS.map((a) => <option key={a} value={a}>{AGENT_LABEL[a] ?? a}</option>)}
@@ -148,7 +178,7 @@ export function Settings() {
         <Field label="Editor command" help="setting-editor-command" hint="Opens a failed run's copy of the repository. Empty: code, else the system's opener"><Input className="mono" data-testid="setting-editor-command" placeholder="code" value={f.editor ?? ""} onChange={set("editor")} /></Field>
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
         <NotifyCommand f={f} setValue={setValue} />
-        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call, kept in the Library)</label>
+        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call). What still holds is kept in Knowledge</label>
         <KeepAwake />
       </Card>
 
@@ -170,8 +200,24 @@ export function Settings() {
         )}
       </Card>
       </div>
-      {doctor && <McpServers writable={mcpWritable} authable={mcpAuthable} logoutable={mcpLogoutable} providers={((doctor.providers ?? []) as ProviderState[]).map((p) => ({ name: p.name, enabled: p.enabled, found: p.found }))} />}
-    </div>
+        </TabsContent>
+
+        <TabsContent value="appearance" data-testid="settings-pane-appearance" className="mt-0 min-w-0">
+          <Appearance />
+        </TabsContent>
+        <TabsContent value="bot" data-testid="settings-pane-bot" className="mt-0 min-w-0">
+          <BotSettings providers={(doctor?.providers ?? null) as ProviderState[] | null} />
+        </TabsContent>
+        <TabsContent value="agents" data-testid="settings-pane-agents" className="mt-0 min-w-0">
+          <Providers providers={(doctor?.providers ?? null) as ProviderState[] | null} loading={!doctor}
+            defaultAdapter={String(f.adapter ?? "")} onChange={() => { loadDoctor(); load(); }} />
+        </TabsContent>
+        <TabsContent value="mcp" data-testid="settings-pane-mcp" className="mt-0 min-w-0">
+          {doctor
+            ? <McpServers writable={mcpWritable} authable={mcpAuthable} logoutable={mcpLogoutable} onRefreshed={loadDoctor} providers={((doctor.providers ?? []) as ProviderState[]).map((p) => ({ name: p.name, enabled: p.enabled, found: p.found }))} />
+            : <p className="text-sm text-slate-500">Checking…</p>}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
@@ -331,11 +377,11 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
             onChange={(v) => { setModel(v); void save({ "assistant-model": v }); }} />
           <p className="mt-1 text-sm text-slate-500" data-testid="bot-model-hint">{modelHint}</p>
         </div>
-        <Field label="What it may reach" hint="Read-only can look, in the folder it works in only; it cannot write, edit or run a shell. Claude Code holds it to that folder; the other CLIs are told to, and cannot be held to it.">
+        <Field label="What it may reach" hint="Read-only can look in the folder it works in and in Chief's directory (its database, logs and files), and can query that database. It cannot write or edit. Claude Code holds reading to those places; the other CLIs are told to, and cannot be held to them.">
           <Select data-testid="setting-bot-tools" value={tools} disabled={!loaded}
             onChange={(e) => { setTools(e.target.value); void save({ "assistant-tools": e.target.value }); }}>
             <option value="none">No tools</option>
-            <option value="read-only">Read-only — read and search its folder</option>
+            <option value="read-only">Read-only — its folder and Chief's directory</option>
             <option value="default">All of the CLI's own</option>
           </Select>
         </Field>

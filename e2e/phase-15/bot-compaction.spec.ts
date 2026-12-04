@@ -41,7 +41,7 @@ test("E15.98-2 a conversation under the budget is never compacted, and the budge
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1320, height: 1000 });
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/bot`);
     const field = page.getByTestId("setting-bot-context-budget");
     await expect(field).toHaveValue("100000");
     await field.fill("20000");

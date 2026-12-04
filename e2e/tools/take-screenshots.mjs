@@ -237,7 +237,7 @@ try {
   await page.waitForTimeout(400);
   await shot("schedules.png");
 
-  await page.goto(`${url}/#/settings`);
+  await page.goto(`${url}/#/settings/agents`);
   await page.locator('[data-testid="providers"]').waitFor();
   await page.locator('[data-testid="provider-claude-code"]').click();
   await page.waitForTimeout(900); // CLI detection

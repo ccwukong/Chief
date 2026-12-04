@@ -226,13 +226,20 @@ test("E18.9-1 Chief bot with read-only tools may read only under its own folder,
     const allowed = flagValues(argv, "--allowedTools") ?? [];
     const denied = flagValues(argv, "--disallowedTools") ?? [];
     const real = realpathSync(folder);
+    const root = realpathSync(join(chief.home, ".."));
     for (const t of ["Read", "Grep", "Glob"]) {
       expect(allowed, `${t} is allowed under the folder`).toContain(`${t}(/${real}/**)`);
+      expect(allowed, `${t} is allowed under Chief's directory`).toContain(`${t}(/${root}/**)`);
       expect(allowed, `${t} is never allowed everywhere`).not.toContain(t);
       expect(denied, `${t} itself is not denied, which would outrank the folder's rule`).not.toContain(t);
-      expect(denied, `${t} is denied in chief's home`).toContain(`${t}(/${realpathSync(chief.home)}/**)`);
+      expect(denied, `${t} is not denied in chief's home`).not.toContain(`${t}(/${realpathSync(chief.home)}/**)`);
     }
-    for (const t of ["Bash", "Edit", "Write"]) expect(denied, t).toContain(t);
+    // The one shell command is the read-only query. Denying Bash itself would take it away.
+    expect(allowed.filter((t) => t.startsWith("Bash(")), "one query command").toHaveLength(1);
+    expect(allowed.find((t) => t.startsWith("Bash("))).toMatch(/ db:\*\)$/);
+    expect(allowed, "bare Bash is not allowed").not.toContain("Bash");
+    expect(denied, "Bash is not denied, which would outrank the query").not.toContain("Bash");
+    for (const t of ["Edit", "Write"]) expect(denied, t).toContain(t);
 
     // All of the CLI's own tools: the scope is the person's choice to lift.
     await srv.api("PUT", "/api/settings", { "assistant-tools": "default" });
@@ -326,7 +333,7 @@ test("E18.11-2 Settings say how steps run on the agent CLI, and the designer say
   const srv = await chief.serve();
   const settings = () => srv.api("GET", "/api/settings").then((r) => r.body);
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/agents`);
     const mode = page.getByTestId("setting-agent-permissions");
     await expect(mode, "full autonomy by default").toHaveValue("full");
     await expect(page.getByTestId("agent-permissions-hint")).toContainText("with nobody asked");

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, gotoRuns, test } from "../helpers";
+import { chooseWorkflow, expect, fake, gotoRuns, test } from "../helpers";
 
 const tid = (page: Page, id: string) => page.getByTestId(id);
 
@@ -109,7 +109,6 @@ test("E15.122-2 the side panel saves as you type: no Save button, and the list a
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${srv.url}/#/runs?tab=input-data`);
     await expect(tid(page, "input-sets-empty")).toBeVisible();
-    await expect(tid(page, "workflow-panel-perf-review")).toContainText("0 input data sets");
 
     await tid(page, "new-run-new").click();
     const panel = tid(page, "input-set-panel");
@@ -128,7 +127,6 @@ test("E15.122-2 the side panel saves as you type: no Save button, and the list a
     await expect(tid(page, "input-set-state")).toContainText("Not saved yet");
     await expect(tid(page, "input-set-row-1")).toHaveCount(0);
     expect((await srv.api("GET", "/api/input-sets")).body).toEqual([]);
-    await expect(tid(page, "workflow-panel-perf-review")).toContainText("0 input data sets");
     await expect(tid(page, "new-run-inputs-engineer-input")).toHaveValue("");
     await expect(tid(page, "new-run-inputs-hours-input")).toHaveValue("");
     // No placeholder holds a value; the only example left is the name field's format.
@@ -146,7 +144,6 @@ test("E15.122-2 the side panel saves as you type: no Save button, and the list a
     await expect(tid(page, "input-set-save")).toHaveCount(0);
     await expect(tid(page, "input-set-start")).toBeVisible();
     await expect(tid(page, "input-set-row-1")).toBeVisible();
-    await expect(tid(page, "workflow-panel-perf-review")).toContainText("1 input data set");
     await expect(tid(page, "input-set-filled-1")).toHaveText("1 of 2 fields");
     await expect(tid(page, "input-set-ready-1")).toContainText("needs");
     await expect(tid(page, "input-set-start")).toBeDisabled();
@@ -198,19 +195,18 @@ test("E15.122-3 a set keeps its own copy for a run, and removing it leaves that 
     await expect(tid(page, "input-set-panel")).toHaveCount(0);
     await tid(page, "input-set-remove-1").click();
     await expect(tid(page, "input-sets-empty")).toBeVisible();
-    await expect(tid(page, "workflow-panel-perf-review")).toContainText("0 input data sets");
     expect((await srv.api("GET", "/api/input-sets")).body).toEqual([]);
 
-    // 375 px: the column is its strip, and nothing scrolls sideways.
+    // 375 px: the menu stays in the top row, and nothing scrolls sideways.
     await page.setViewportSize({ width: 375, height: 800 });
-    await expect(tid(page, "workflows-panel")).toBeHidden();
-    await expect(tid(page, "workflows-panel-collapsed")).toBeVisible();
+    await expect(tid(page, "wf-picker")).toBeVisible();
+    await expect(tid(page, "workflows-panel")).toHaveCount(0);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, "the page does not scroll sideways at 375 px").toBeLessThanOrEqual(0);
   } finally { await srv.stop(); }
 });
 
-test("E15.124-1 the Runs page opens on its runs, with the workflow column beside it", async ({ chief, page }) => {
+test("E15.124-1 the Runs page opens on its runs, and the workflow is chosen in the top bar", async ({ chief, page }) => {
   expect(chief.importWorkflow(REVIEW).code).toBe(0);
   expect(chief.importWorkflow("name: other\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'hi' }\n").code).toBe(0);
   const LONG = "em-daily-operations-and-the-weekly-brief";
@@ -232,37 +228,18 @@ test("E15.124-1 the Runs page opens on its runs, with the workflow column beside
     await expect(page.locator("body")).not.toContainText(/\bcase\b/i);
     await expect(page.locator("body")).not.toContainText(/\bcollections?\b/i);
 
-    const panel = tid(page, "workflows-panel");
-    await expect(panel).toBeVisible();
-    await expect(tid(page, "workflow-panel-all")).toBeVisible();
-    await expect(tid(page, "workflow-panel-perf-review")).toContainText("perf-review");
-    await expect(tid(page, "workflow-panel-perf-review")).toContainText("0 input data sets");
-    // A long name wraps in full instead of ending in an ellipsis.
-    const longName = await tid(page, `workflow-panel-${LONG}`).locator("[data-workflow-name]").evaluate((el) => {
-      const s = getComputedStyle(el);
-      return { text: el.textContent, clipped: el.scrollWidth - el.clientWidth, ellipsis: s.textOverflow };
-    });
-    expect(longName.text).toBe(LONG);
-    expect(longName.ellipsis, "the name is not cut off").not.toBe("ellipsis");
-    expect(longName.clipped, "the name fits the card").toBeLessThanOrEqual(1);
-    await expect(tid(page, "workflow-panel-new")).toHaveAttribute("href", "#/designer");
-    await expect(tid(page, "workflow-panel-manage")).toHaveCount(0);
-
-    await tid(page, "workflow-panel-perf-review").click();
-    await expect(tid(page, "workflow-panel-perf-review")).toHaveAttribute("data-selected", "true");
-    await expect(tid(page, "workflow-panel-manage")).toHaveAttribute("href", "#/designer/perf-review");
+    await expect(tid(page, "workflows-panel")).toHaveCount(0);
+    await expect(tid(page, "app-header").getByTestId("wf-picker")).toBeVisible();
+    await expect(tid(page, "btn-new")).toBeVisible();
+    await tid(page, "wf-picker").click();
+    await expect(tid(page, "wf-picker-all")).toBeVisible();
+    await expect(tid(page, "wf-picker-option-perf-review")).toContainText("perf-review");
+    await expect(tid(page, `wf-picker-option-${LONG}`)).toContainText(LONG);
+    await tid(page, "wf-picker-option-perf-review").click();
+    await expect(tid(page, "wf-picker")).toHaveAttribute("data-value", "perf-review");
     await tid(page, "runs-tab-runs").click();
     await expect(tid(page, "runs-pane-runs")).toContainText("Runs of perf-review");
     await expect(page).toHaveURL(/#\/runs$/);
-
-    const wide = (await tid(page, "page-column").boundingBox())!;
-    await tid(page, "workflows-panel-close").click();
-    await expect(tid(page, "workflows-panel")).toHaveCount(0);
-    await expect(tid(page, "workflows-panel-collapsed")).toBeVisible();
-    const wider = (await tid(page, "page-column").boundingBox())!;
-    expect(wider.width).toBeGreaterThan(wide.width);
-    await tid(page, "workflows-panel-open").click();
-    await expect(tid(page, "workflows-panel")).toBeVisible();
   } finally { await srv.stop(); }
 });
 
@@ -276,7 +253,7 @@ test("E15.125-2 a new panel starts clean: no previous set's data, and nothing st
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${srv.url}/#/runs?tab=input-data`);
     // Scoped to one workflow, so the fields are known: the panel takes the workflow the column has chosen.
-    await tid(page, "workflow-panel-perf-review").click();
+    await chooseWorkflow(page, "perf-review");
 
     // 1. Each press of New opens an empty, unsaved panel.
     for (let i = 1; i <= 3; i++) {
@@ -306,14 +283,13 @@ test("E15.125-2 a new panel starts clean: no previous set's data, and nothing st
     await page.keyboard.press("Escape");
 
     // 3. A panel opened for one workflow never carries another's data.
-    await tid(page, "workflow-panel-perf-review").click();
+    await chooseWorkflow(page, "perf-review");
     await tid(page, "new-run-new").click();
     await tid(page, "new-run-inputs-engineer-input").fill("only for perf-review");
     await page.waitForTimeout(900);
     await page.keyboard.press("Escape");
-    await tid(page, "workflow-panel-other").click();
-    // The column's choice is what the new panel is for, so it is waited for rather than assumed.
-    await expect(tid(page, "workflow-panel-other")).toHaveAttribute("data-selected", "true");
+    await chooseWorkflow(page, "other");
+    await expect(tid(page, "wf-picker")).toHaveAttribute("data-value", "other");
     await tid(page, "new-run-new").click();
     await expect(tid(page, "input-set-workflow")).toHaveValue("other");
     await expect(tid(page, "new-run-inputs-field-ticket")).toBeVisible();
@@ -326,7 +302,7 @@ test("E15.125-2 a new panel starts clean: no previous set's data, and nothing st
     await tid(page, "new-run-inputs-ticket-input").fill("typing-then-refresh");
     await expect.poll(() => page.evaluate(() => (window as any).__chiefDraftWrites)).toBe(0);
     await page.reload();
-    await tid(page, "workflow-panel-other").click();
+    await chooseWorkflow(page, "other");
     await tid(page, "new-run-new").click();
     await expect(tid(page, "new-run-inputs-ticket-input")).toHaveValue("typing-then-refresh");
     await tid(page, "input-set-clear").click();
@@ -475,7 +451,7 @@ test("E15.127-1 first launch seeds the starter workflow and sample input data se
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${srv.url}/#/runs?tab=input-data`);
-    await expect(tid(page, "workflow-panel-trip-planner")).toBeVisible();
+    await expect(tid(page, "wf-picker")).toBeVisible();
     await expect(tid(page, `input-set-name-${sets[0].id}`)).toHaveText("Kyoto · 3 days (sample)");
     await expect(tid(page, `input-set-ready-${sets[0].id}`)).toContainText("ready");
     await expect(tid(page, `input-set-start-${sets[0].id}`)).toBeVisible();

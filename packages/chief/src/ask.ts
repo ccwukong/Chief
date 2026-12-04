@@ -6,14 +6,15 @@ import { enabledProviders } from "./providers.ts";
 import { getAdapter } from "./adapters/index.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
-import { defaultWorkspace } from "./paths.ts";
+import { chiefDbInvocation } from "./db-command.ts";
+import { chiefRoot, defaultWorkspace } from "./paths.ts";
 import { hookPaths, secretPaths } from "./sandbox/sandbox.ts";
 import type { Store } from "./store/store.ts";
 import type { BuiltinTools } from "./adapters/types.ts";
 import type { McpServerRow, MessageRow, NodeRunRow, RunRow } from "./store/types.ts";
 import { mergeInputs } from "./workflow/inputs.ts";
-import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, readReply, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, type AssistantOptions, type ScheduleProposal, type WorkflowChange } from "./assistant-design.ts";
-import { addSchedule, checkSchedule, setSchedule } from "./ops.ts";
+import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, FIX_INSTRUCTIONS, readReply, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, type AssistantOptions, type ScheduleProposal, type StepFixRequest, type WorkflowChange } from "./assistant-design.ts";
+import { addSchedule, changeStep, checkSchedule, setSchedule } from "./ops.ts";
 import { describeCron, minuteKey, nextRun } from "./util/cron.ts";
 
 /** Ask about a run (9.62): an agent answers from the run's own record; the exchange is written to that record. */
@@ -65,11 +66,12 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
 
   const cwd = run.base_dir && existsSync(run.base_dir) ? run.base_dir : defaultWorkspace();
   mkdirSync(cwd, { recursive: true });
+  const tooling = assistantTooling(store, cwd);
   const call = async (prompt: string, resume: string | null) => {
     let argv: string[] = [];
     const res = await adapter.run({
       prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
-      ...(() => { const t = assistantTooling(store, cwd); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
+      ...(() => { const t = tooling; return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
       onEvent: (e) => {
         if (e.type === "sent") { argv = e.argv; store.addMessage(runId, { direction: "in", kind: ASK_KINDS.prompt, content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume } }); }
       },
@@ -78,11 +80,11 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
   };
 
   let resumed = canResume;
-  let { res } = await call(resumed ? followUpPrompt(run, question) : fullPrompt(store, run, question, earlier), resumed ? last!.meta.session_id : null);
+  let { res } = await call(resumed ? followUpPrompt(run, question) : fullPrompt(store, run, question, earlier, tooling), resumed ? last!.meta.session_id : null);
   if (res.error && resumed) {
     // The CLI may have lost the session: retry fresh.
     resumed = false;
-    ({ res } = await call(fullPrompt(store, run, question, earlier), null));
+    ({ res } = await call(fullPrompt(store, run, question, earlier, tooling), null));
   }
   const text = res.text.trim();
   const error = res.error ?? (res.interrupted || res.cancelled ? "the agent was stopped" : !text ? "the agent returned nothing" : null);
@@ -112,21 +114,27 @@ const INSTRUCTIONS = [
   ...SCHEDULE_INSTRUCTIONS,
 ];
 
+type Reach = { builtin: BuiltinTools; servers: McpServerRow[]; label: string; chiefRoot?: string; queryCommand?: string };
+
 /** Must match what the call is actually given, or the agent refuses work it can do (or claims work it cannot). */
-function reachInstructions(t: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }): string[] {
+function reachInstructions(t: Reach): string[] {
   const hasTools = t.builtin !== "none";
   const hasMcp = t.servers.length > 0;
   if (!hasTools && !hasMcp) {
-    return ["- You have no tools and no access to anything but this text. Do not pretend to have looked anything up. Do not reply with a JSON block — with one exception, a schedule, below."];
+    return ["- You have no tools and no access to anything but this text. Do not pretend to have looked anything up. Do not reply with a JSON block — with one exception, a schedule, and a correction of a step on the open run, below."];
   }
   const lines = [
-    `- You can act: ${t.label}. Use them when the answer depends on the code or on a service — read the file, search the repository, call the tool — instead of guessing, and say which file or call the answer came from.`,
+    `- You can act: ${t.label}. Use them when the answer depends on the code, on a run's record or on a service — read the file, search, query the database, call the tool — instead of guessing, and say which file or call the answer came from.`,
   ];
   if (hasTools && t.builtin === "read-only") {
-    lines.push("- Your tools are read-only (reading and searching). Do not claim to have changed anything; propose the change and let the person make it, or write it into the workflow on the canvas.");
+    lines.push("- Your tools are read-only (reading and searching). Do not claim to have changed a file; propose the change and let the person make it, or write it into the workflow on the canvas. Correcting a step on the open run is a chief-fix block, which Chief writes, not a file you edit.");
+    if (t.chiefRoot) {
+      lines.push(`- You may read and search two places: the folder you are working in, and every file under Chief's directory \`${t.chiefRoot}\` (its database, logs, workspace and the desktop app's files). You may not read anywhere else. Credentials and the agent CLIs' own folders stay closed.`);
+      if (t.queryCommand) lines.push(`- To query a SQLite database under that directory, run exactly this command and no other shell command: \`${t.queryCommand} "<sql>"\` or \`${t.queryCommand} "<sql>" <database path>\`. With no path the database is chief.db in Chief's state folder. Only one read is accepted (SELECT, WITH, EXPLAIN, or a PRAGMA that describes the database). A statement that changes data is refused. Do not write to these files.`);
+    }
   }
   if (hasMcp) lines.push(`- Your MCP servers are: ${t.servers.map((s) => s.name).join(", ")}. A server that fails is an error to report, not one to work around.`);
-  lines.push("- Do not reply with a JSON prose block; a workflow change and a schedule have their own fenced blocks, below.");
+  lines.push("- Do not reply with a JSON prose block; a workflow change, a schedule and a step correction have their own fenced blocks, below.");
   return lines;
 }
 
@@ -138,15 +146,15 @@ const NEW_WORKFLOW_INSTRUCTIONS = [
   "- A new workflow cannot carry `model`, `agent` or a script step's `sandbox`: those are the person's choices in the designer, and Chief refuses a workflow that sets them. Leave them out.",
 ];
 
-function instructionsFor(t: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }): string {
-  return [...INSTRUCTIONS, ...reachInstructions(t), ...ASK_WHEN_THIN, ...WORKFLOW_FORMAT, ...NEW_WORKFLOW_INSTRUCTIONS, ""].join("\n");
+function instructionsFor(t: Reach): string {
+  return [...INSTRUCTIONS, ...reachInstructions(t), ...FIX_INSTRUCTIONS, ...ASK_WHEN_THIN, ...WORKFLOW_FORMAT, ...NEW_WORKFLOW_INSTRUCTIONS, ""].join("\n");
 }
 
 function followUpPrompt(run: RunRow, question: string): string {
   return [`Follow-up question about run #${run.id} (the same run; its record has not changed since your last answer). Answer it the same way, from the record you were given.`, "", question].join("\n");
 }
 
-function fullPrompt(store: Store, run: RunRow, question: string, earlier: AskTurn[], reach?: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }): string {
+function fullPrompt(store: Store, run: RunRow, question: string, earlier: AskTurn[], reach?: Reach): string {
   const parts = [reach ? instructionsFor(reach) : INSTRUCTIONS.join("\n"), "", "## The question", "", question, "", describeRun(store, run)];
   if (earlier.length) {
     parts.push("", "## Earlier questions and answers in this conversation", "");
@@ -283,7 +291,17 @@ export interface AssistantTurn {
     schedule?: ScheduleChange | null;
     schedule_error?: string | null;
     options?: AssistantOptions | null;
+    fix?: StepFixChange | null;
+    fix_error?: string | null;
   };
+}
+
+/** A step Chief bot corrected on the open run (22.1). `changes` is what Undo puts back. */
+export interface StepFixChange {
+  run_id: number;
+  step: string;
+  summary: string;
+  changes: { field: "model" | "prompt"; from: string | null; to: string | null }[];
 }
 
 /** A schedule the assistant asked for, checked against the store. */
@@ -299,7 +317,7 @@ export interface ScheduleChange {
   description: string;
 }
 
-export interface AssistantResult { answer: string; adapter: string; model: string | null; session_id: string | null; cost_usd: number; resumed: boolean; run_id: number | null; workflow: string | null; change: WorkflowChange | null; change_error: string | null; schedule: ScheduleChange | null; schedule_error: string | null; options: AssistantOptions | null; conversation: AssistantTurn[] }
+export interface AssistantResult { answer: string; adapter: string; model: string | null; session_id: string | null; cost_usd: number; resumed: boolean; run_id: number | null; workflow: string | null; change: WorkflowChange | null; change_error: string | null; schedule: ScheduleChange | null; schedule_error: string | null; fix: StepFixChange | null; fix_error: string | null; options: AssistantOptions | null; conversation: AssistantTurn[] }
 
 /** The bot's tool calls in order, each paired with its result. */
 export function assistantActions(store: Store, thread?: number): { tool: string; input: unknown; result: string | null; isError: boolean }[] {
@@ -322,7 +340,7 @@ export function assistantActions(store: Store, thread?: number): { tool: string;
 export function assistantConversation(store: Store, thread?: number): AssistantTurn[] {
   return store.assistantMessages({ roles: ["user", "assistant"], thread: thread ?? store.currentAssistantThread() }).map((m) => m.role === "user"
     ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null, files: m.meta?.files ?? null } }
-    : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
+    : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, fix: m.meta?.fix ?? null, fix_error: m.meta?.fix_error ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
 }
 
 /** Exchanges a fresh session is reminded of. */
@@ -371,13 +389,26 @@ export function cancelAssistantAnswer(): boolean {
   return true;
 }
 
-/** The folder the bot works in, both as given and resolved (macOS `/var` is `/private/var`), and the protected paths inside it. */
+const under = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+
+/** Chief's directory, both as given and resolved (macOS `/var` is `/private/var`). */
+function chiefRoots(): string[] {
+  const given = chiefRoot();
+  let real = given;
+  try { real = realpathSync(given); } catch { /* not there yet */ }
+  return [...new Set([given, real])];
+}
+
+const inChief = (p: string) => chiefRoots().some((r) => under(p, r));
+
+/** The folder the bot works in, and Chief's own directory. Protected paths outside that directory stay closed. */
 export function botReadScope(folder: string, files: string[] = []): { allow: string[]; deny: string[]; files?: string[] } {
   const given = resolve(folder);
   let real = given;
   try { real = realpathSync(given); } catch { /* not there yet: the given path is all there is */ }
-  const allow = [...new Set([given, real])];
-  const deny = secretPaths().filter((p) => allow.some((a) => p === a || p.startsWith(a + sep)));
+  const allow = [...new Set([given, real, ...chiefRoots()])];
+  // 22.2: Chief's directory is readable, including the database the sandbox still hides from a script.
+  const deny = secretPaths().filter((p) => !inChief(p) && allow.some((a) => under(p, a)));
   return { allow, deny, ...(files.length ? { files } : {}) };
 }
 
@@ -387,7 +418,7 @@ export interface LinkedFile { path: string; size: number; sha256: string }
 const MAX_LINKED = 10;
 const MAX_LINKED_BYTES = 5 * 1024 * 1024;
 
-/** The person's paths, checked: files that exist, not in a protected place (keys, tokens, Chief's own home). */
+/** The person's paths, checked: files that exist, not in a protected place (keys, tokens, shell start-up files). Chief's own directory is allowed. */
 export function linkFiles(paths: unknown): LinkedFile[] {
   if (paths == null) return [];
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) throw new EngineError("`files` must be a list of paths");
@@ -397,11 +428,14 @@ export function linkFiles(paths: unknown): LinkedFile[] {
   for (const raw of paths as string[]) {
     const given = raw.trim().replace(/^~(?=$|\/)/, homedir());
     if (!given) continue;
+    const expanded = resolve(given);
+    // Refused before "no such file", so a missing key is still a protected path.
+    if (!inChief(expanded) && protectedPaths.some((p) => under(expanded, p))) throw new EngineError(`${raw}: Chief bot is never given files in this place (keys, tokens, shell start-up files)`);
     let real: string;
-    try { real = realpathSync(resolve(given)); } catch { throw new EngineError(`${raw}: no such file`); }
+    try { real = realpathSync(expanded); } catch { throw new EngineError(`${raw}: no such file`); }
     const st = statSync(real);
     if (!st.isFile()) throw new EngineError(`${raw}: not a file (link files, not folders)`);
-    if (protectedPaths.some((p) => real === p || real.startsWith(p + sep))) throw new EngineError(`${raw}: Chief bot is never given files in this place (keys, tokens, shell start-up files, Chief's own data)`);
+    if (!inChief(real) && protectedPaths.some((p) => under(real, p))) throw new EngineError(`${raw}: Chief bot is never given files in this place (keys, tokens, shell start-up files)`);
     if (st.size > MAX_LINKED_BYTES) throw new EngineError(`${raw}: larger than 5 MB`);
     if (!out.some((f) => f.path === real)) out.push({ path: real, size: st.size, sha256: createHash("sha256").update(readFileSync(real)).digest("hex") });
   }
@@ -432,7 +466,7 @@ function filesBlock(files: LinkedFile[]): string {
  * The bot's tools and MCP servers, from settings. Defaults are read-only tools and no MCP servers: the bot can rewrite
  * the canvas, so a write-capable bot reading an untrusted file is a prompt-injection path.
  */
-export function assistantTooling(store: Store, folder: string, files: string[] = []): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[]; files?: string[] } } {
+export function assistantTooling(store: Store, folder: string, files: string[] = []): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[]; files?: string[] }; chiefRoot?: string; queryCommand?: string } {
   const tools = store.getSetting<string>("assistant-tools", "read-only");
   const mcp = store.getSetting<string>("assistant-mcp", "none");
   const allServers = store.mcpServers(undefined, resolve(folder));
@@ -443,9 +477,10 @@ export function assistantTooling(store: Store, folder: string, files: string[] =
     servers: unstructured ? allServers : [],
     allServers,
     unrestricted: unstructured,
-    // 18.9: read-only means read-only *here*. Without a scope it was every file on the machine, `~/.ssh` included.
-    ...(builtin === "read-only" ? { readScope: botReadScope(folder, files) } : {}),
-    label: `${builtin === "read-only" ? "read-only tools in its folder" : builtin === "default" ? "all its own tools" : "no tools"}${unstructured ? ", every MCP server" : ", no MCP servers"}`,
+    // 18.9: read-only means these places only. Without a scope it was every file on the machine, `~/.ssh` included.
+    // 22.2: Chief's directory is one of the places, so a failure can be read from the database and the logs.
+    ...(builtin === "read-only" ? { readScope: botReadScope(folder, files), chiefRoot: chiefRoots()[0], queryCommand: chiefDbInvocation() } : {}),
+    label: `${builtin === "read-only" ? "read-only tools in its folder and in Chief's directory" : builtin === "default" ? "all its own tools" : "no tools"}${unstructured ? ", every MCP server" : ", no MCP servers"}`,
   };
 }
 
@@ -578,6 +613,8 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   let changeError: string | null = null;
   let schedule: ScheduleChange | null = null;
   let scheduleError: string | null = null;
+  let fix: StepFixChange | null = null;
+  let fixError: string | null = null;
   let options: AssistantOptions | null = null;
   if (!res.error) {
     let reply = readReply(text);
@@ -590,15 +627,22 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       const v = checkProposal({ nodes: [] }, w);
       return v.ok ? [] : v.errors;
     };
+    const fixProblemsOf = (r: { fix?: StepFixRequest; fixError?: string }, prior: string[]) => {
+      if (r.fixError) return [r.fixError];
+      if (!r.fix) return prior;
+      return stepFixProblems(store, run, r.fix);
+    };
     let problems = canvas ? (reply.workflowError ? [reply.workflowError] : checked && !checked.ok ? checked.errors : []) : proposalProblems(reply.workflow, reply.workflowError, []);
     let sched = checkScheduleReply(store, canvasName, reply, !!canvas);
     let schedProblems = reply.scheduleError ? [reply.scheduleError] : sched.error ? [sched.error] : [];
-    if ((problems.length || schedProblems.length) && res.sessionId) {
+    let fixProblems = fixProblemsOf(reply, []);
+    if ((problems.length || schedProblems.length || fixProblems.length) && res.sessionId) {
       // Kept so a correction that never comes still reports the original reason.
       const workflowReasons = problems;
       const scheduleReasons = schedProblems;
-      const want = [workflowReasons.length ? "the complete corrected workflow in a ```chief-workflow block" : null, scheduleReasons.length ? "the corrected schedule in a ```chief-schedule block" : null].filter(Boolean).join(" and ");
-      const again = await call(["Chief did not accept that, so nothing was changed:", ...[...workflowReasons, ...scheduleReasons].map((p) => `- ${p}`), "", `Send your reply again with ${want}.`].join("\n"), res.sessionId);
+      const fixReasons = fixProblems;
+      const want = [workflowReasons.length ? "the complete corrected workflow in a ```chief-workflow block" : null, scheduleReasons.length ? "the corrected schedule in a ```chief-schedule block" : null, fixReasons.length ? "the corrected step in a ```chief-fix block" : null].filter(Boolean).join(" and ");
+      const again = await call(["Chief did not accept that, so nothing was changed:", ...[...workflowReasons, ...scheduleReasons, ...fixReasons].map((p) => `- ${p}`), "", `Send your reply again with ${want}.`].join("\n"), res.sessionId);
       cost += again.usage?.cost_usd ?? 0;
       replies.push(again.text);
       if (!again.error && again.text.trim()) {
@@ -610,6 +654,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
           : proposalProblems(reply.workflow, reply.workflowError, workflowReasons);
         sched = checkScheduleReply(store, canvasName, reply, !!canvas);
         schedProblems = reply.scheduleError ? [reply.scheduleError] : sched.error ? [sched.error] : scheduleReasons.length && !reply.schedule ? scheduleReasons : [];
+        fixProblems = fixProblemsOf(reply, fixReasons);
       }
     }
     text = reply.text;
@@ -633,13 +678,26 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
         if (!text) text = schedule.action === "create" ? "Scheduled." : "Changed the schedule.";
       } catch (e: any) { scheduleError = e.message; }
     }
+    if (fixProblems.length) fixError = fixProblems.join("\n");
+    else if (reply.fix && run) {
+      try {
+        const written = changeStep(store, run.id, reply.fix.step, {
+          ...(reply.fix.prompt !== undefined ? { prompt: reply.fix.prompt } : {}),
+          ...(reply.fix.model !== undefined ? { model: reply.fix.model } : {}),
+        });
+        if (written.changed) {
+          fix = { run_id: run.id, step: reply.fix.step, summary: fixSummary(reply.fix.step, written.changes), changes: written.changes };
+          if (!text) text = "Updated the step.";
+        }
+      } catch (e: any) { fixError = e.message; }
+    }
   }
 
   // A person's Stop is not reported as a failure.
   const stoppedByPerson = cancelling || res.cancelled;
   const error = stoppedByPerson
     ? (res.error && !/cancel|stop|abort|interrupt/i.test(res.error) ? res.error : "stopped")
-    : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !changeError && !scheduleError ? "the agent returned nothing" : null);
+    : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !changeError && !scheduleError && !fixError ? "the agent returned nothing" : null);
   store.addAssistantMessage({
     role: "assistant", content: text,
     meta: {
@@ -648,12 +706,12 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       ...(compacted ? { compacted_from: compacted } : {}),
       // The canvas expected after this answer; the session resumes while it still matches.
       fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition), files: linked }) : fingerprint,
-      ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, options, replies }),
+      ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, options, replies }),
     },
   });
   if (error) throw new EngineError(`${adapterName} could not answer: ${error}`);
-  log(`assistant: question answered by ${adapterName}${model ? ` (${model})` : ""}${runId != null ? ` about run ${runId}` : ""}${canvas ? ` in the designer (${workflowName || "new workflow"})${change ? `, canvas changed: ${change.summary.join("; ")}` : changeError ? ", a change was not accepted" : ""}` : ""}${schedule ? `, schedule ${schedule.action === "create" ? "created" : "changed"}: ${schedule.description}` : scheduleError ? ", a schedule was not accepted" : ""}${resumed ? ", session continued" : ""}, $${cost.toFixed(4)}`);
-  return { answer: text, adapter: adapterName, model, session_id: res.sessionId, cost_usd: cost, resumed, run_id: runId, workflow: canvas ? change?.workflow ?? workflowName : null, change, change_error: changeError, schedule, schedule_error: scheduleError, options, conversation: assistantConversation(store) };
+  log(`assistant: question answered by ${adapterName}${model ? ` (${model})` : ""}${runId != null ? ` about run ${runId}` : ""}${canvas ? ` in the designer (${workflowName || "new workflow"})${change ? `, canvas changed: ${change.summary.join("; ")}` : changeError ? ", a change was not accepted" : ""}` : ""}${schedule ? `, schedule ${schedule.action === "create" ? "created" : "changed"}: ${schedule.description}` : scheduleError ? ", a schedule was not accepted" : ""}${fix ? `, step ${fix.step} updated` : fixError ? ", a step was not changed" : ""}${resumed ? ", session continued" : ""}, $${cost.toFixed(4)}`);
+  return { answer: text, adapter: adapterName, model, session_id: res.sessionId, cost_usd: cost, resumed, run_id: runId, workflow: canvas ? change?.workflow ?? workflowName : null, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, options, conversation: assistantConversation(store) };
 }
 
 function canvasOf(w: CanvasInput): { definition: any; baseDir: string | null } {
@@ -704,6 +762,31 @@ function checkScheduleReply(store: Store, canvasName: string | null, reply: { sc
   }
 }
 
+const STOPPED_FOR_FIX = ["failed", "paused", "interrupted", "waiting_gate"];
+
+/** Why a chief-fix block cannot be written, or none. Does not write. */
+function stepFixProblems(store: Store, run: RunRow | null, fix: StepFixRequest): string[] {
+  if (!run) return ["a step is changed only while its run is open"];
+  if (!STOPPED_FOR_FIX.includes(run.status)) return [`run ${run.id} is ${run.status}: a step can be changed only while the run is stopped`];
+  const node = (run.definition?.nodes ?? []).find((n: any) => n.id === fix.step);
+  if (!node) return [`step "${fix.step}" not found in run ${run.id}`];
+  const target = node.type === "agent" ? node : node.type === "for-each" && node.node?.type === "agent" ? node.node : null;
+  if (!target) return [`step "${fix.step}" is not an agent step: only an agent step's prompt or model can be changed`];
+  const last = store.latestNodeRun(run.id, fix.step);
+  if (last?.status === "completed") return [`step "${fix.step}" has already completed and its result is kept`];
+  if (fix.prompt !== undefined && !fix.prompt.trim()) return ["the prompt cannot be empty"];
+  if (fix.model) {
+    const to = fix.model.trim();
+    if (to && !/^[A-Za-z0-9._:/[\]-]{1,100}$/.test(to)) return [`"${to}" is not a model name`];
+  }
+  return [];
+}
+
+function fixSummary(step: string, changes: { field: string; to: string | null }[]): string {
+  const bits = changes.map((c) => c.field === "prompt" ? "its prompt" : `its model${c.to ? ` to ${c.to}` : " (the CLI's default)"}`);
+  return `Updated ${bits.join(" and ")} of step ${step} on this run. Press Resume to run the step again. The workflow in the designer is unchanged.`;
+}
+
 function cronPhrase(cron: string): string {
   const next = nextRun(cron);
   return `${describeCron(cron)}${next ? ` (next ${minuteKey(next)})` : ""}`;
@@ -748,7 +831,7 @@ function assistantFollowUp(run: RunRow | null, question: string): string {
   return [`Follow-up question (nothing has changed in Chief since your last answer${run ? `; the person is still looking at run #${run.id}` : ""}). Answer it the same way, from what you were given.`, "", question].join("\n");
 }
 
-function assistantPrompt(store: Store, run: RunRow | null, question: string, history: AssistantTurn[], reach?: { builtin: BuiltinTools; servers: McpServerRow[]; label: string }, memory?: string | null): string {
+function assistantPrompt(store: Store, run: RunRow | null, question: string, history: AssistantTurn[], reach?: Reach, memory?: string | null): string {
   const parts = [reach ? instructionsFor(reach) : INSTRUCTIONS.join("\n"), "", "## The question", "", run ? `(The person is looking at the page of run #${run.id}.)` : "(The person is not looking at a particular run.)", "", question, "", describeOverview(store, run?.id ?? null)];
   if (memory) parts.push("", memoryBlock(memory));
   if (run) parts.push("", "# The run the person is looking at", "", describeRun(store, run));

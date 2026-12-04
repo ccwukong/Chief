@@ -3,7 +3,7 @@ import { dbPath } from "../paths.ts";
 import { migrations } from "./migrations/index.ts";
 import type {
   AssistantThreadRow, EventRow, GateRow, McpServerRow, NodeRunRow, NodeRunStatus, RunRow, RunStatus,
-  MessageDirection, MessageRow, ScheduleRow, InputSetRow, SideEffectRow, TakeawayRow, WorkflowRow, AssistantRow, PatternsRow } from "./types.ts";
+  MessageDirection, MessageRow, ScheduleRow, InputSetRow, SideEffectRow, TakeawayRow, KnowledgeRow, WorkflowRow, AssistantRow, PatternsRow } from "./types.ts";
 
 const MAX_MESSAGE_CHARS = 2_000_000;
 /** A definition without its name and the canvas positions of its nodes (neither changes what runs). */
@@ -86,7 +86,7 @@ class Database {
   }
 }
 
-/** Repository over the single SQLite file; the only module that imports `node:sqlite`. Synchronous. */
+/** Repository over the single SQLite file. `node:sqlite` is imported only in this directory (`query.ts` opens a second, read-only connection). Synchronous. */
 export class Store {
   readonly db: Database;
 
@@ -173,6 +173,10 @@ export class Store {
     return (this.all("SELECT id FROM run__runs WHERE workflow_id = ? AND id != ? AND (status IN ('running', 'waiting_gate', 'paused', 'interrupted', 'reverting') OR (status = 'pending' AND owner_pid IS NOT NULL AND queued = 0)) ORDER BY id", [workflowId, excludeId ?? -1]) as { id: number }[]).map((r) => r.id);
   }
   countWorkflowRuns(id: number): number { return (this.one("SELECT COUNT(*) AS n FROM run__runs WHERE workflow_id = ?", [id]) as { n: number }).n; }
+  /** The newest run of each workflow, for the designer's workflow menu. */
+  latestRunPerWorkflow(): { workflow_id: number; id: number; status: string }[] {
+    return this.all("SELECT r.workflow_id AS workflow_id, r.id AS id, r.status AS status FROM run__runs r JOIN (SELECT workflow_id, MAX(id) AS id FROM run__runs GROUP BY workflow_id) m ON r.id = m.id");
+  }
   getWorkflow(nameOrId: string | number): WorkflowRow | null {
     return typeof nameOrId === "number" || /^\d+$/.test(String(nameOrId))
       ? this.one("SELECT * FROM workflow__definitions WHERE id = ?", [Number(nameOrId)]) ?? this.one("SELECT * FROM workflow__definitions WHERE name = ?", [String(nameOrId)])
@@ -397,6 +401,53 @@ export class Store {
   takeawaysSince(takeawayId: number): number { return (this.db.query("SELECT COUNT(*) AS n FROM digest__takeaways WHERE status = 'ready' AND id > ?").get(takeawayId) as any).n as number; }
   readyTakeaways(limit: number): TakeawayRow[] { return this.all("SELECT * FROM digest__takeaways WHERE status = 'ready' ORDER BY id DESC LIMIT ?", [limit]); }
 
+  // ── standing knowledge (24.1) ───────────────────────────────────────────
+  knowledgeFor(workflow: string): KnowledgeRow[] {
+    return this.all("SELECT * FROM digest__knowledge WHERE workflow_name = ? ORDER BY id", [workflow]);
+  }
+  knowledgeById(id: number): KnowledgeRow | null { return this.one("SELECT * FROM digest__knowledge WHERE id = ?", [id]); }
+  private knowledgeWhere(v: { workflow?: string; q?: string }): { sql: string; params: any[] } {
+    const parts = ["status IN ('standing', 'folded')"], params: any[] = [];
+    if (v.workflow) { parts.push("workflow_name = ?"); params.push(v.workflow); }
+    if (v.q?.trim()) {
+      parts.push("(statement LIKE ? OR why LIKE ? OR next LIKE ? OR note LIKE ? OR workflow_name LIKE ?)");
+      const like = `%${v.q.trim().replace(/[%_]/g, " ")}%`;
+      params.push(like, like, like, like, like);
+    }
+    return { sql: `WHERE ${parts.join(" AND ")}`, params };
+  }
+  listKnowledge(v: { workflow?: string; q?: string; limit: number; offset: number }): KnowledgeRow[] {
+    const w = this.knowledgeWhere(v);
+    return this.all(`SELECT * FROM digest__knowledge ${w.sql} ORDER BY (status = 'standing') DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?`, [...w.params, v.limit, v.offset]);
+  }
+  countKnowledge(v: { workflow?: string; q?: string } = {}): number {
+    const w = this.knowledgeWhere(v);
+    return (this.db.query(`SELECT COUNT(*) AS n FROM digest__knowledge ${w.sql}`).get(...w.params) as any).n as number;
+  }
+  insertKnowledge(v: { workflow_name: string; kind: string; status: string; statement: string; why?: string; next?: string; step?: string | null; proposal?: string; sources: any[] }): KnowledgeRow {
+    const t = now();
+    const id = this.insert(
+      `INSERT INTO digest__knowledge (workflow_name, kind, status, statement, why, next, step, proposal, pinned, note, sources_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?)`,
+      [v.workflow_name, v.kind, v.status, v.statement, v.why ?? "", v.next ?? "", v.step ?? null, v.proposal ?? "", j(v.sources), t, t]);
+    return this.knowledgeById(id)!;
+  }
+  updateKnowledge(id: number, v: { status?: string; statement?: string; why?: string; next?: string; step?: string | null; proposal?: string; sources?: any[]; pinned?: number; note?: string; replaced_by?: number | null }) {
+    const cur = this.knowledgeById(id);
+    if (!cur) return;
+    this.db.run(
+      `UPDATE digest__knowledge SET status = ?, statement = ?, why = ?, next = ?, step = ?, proposal = ?, sources_json = ?, pinned = ?, note = ?, replaced_by = ?, updated_at = ? WHERE id = ?`,
+      [v.status ?? cur.status, v.statement ?? cur.statement, v.why ?? cur.why, v.next ?? cur.next, v.step === undefined ? cur.step : v.step, v.proposal ?? cur.proposal, j(v.sources ?? cur.sources), v.pinned ?? cur.pinned, v.note ?? cur.note, v.replaced_by === undefined ? cur.replaced_by : v.replaced_by, now(), id]);
+  }
+  deleteKnowledge(id: number) { this.db.run("DELETE FROM digest__knowledge WHERE id = ?", [id]); }
+  /** Drop one takeaway from every idea it supports. The row stays, so a rewrite can reattach it and keep the note. */
+  detachTakeaway(takeawayId: number) {
+    const rows = this.all<KnowledgeRow>("SELECT * FROM digest__knowledge");
+    for (const row of rows) {
+      if (!row.sources.some((s) => s.takeaway_id === takeawayId)) continue;
+      this.updateKnowledge(row.id, { sources: row.sources.filter((s) => s.takeaway_id !== takeawayId) });
+    }
+  }
+
   /** The baseline for "new since last time". */
   previousTakeaway(workflowName: string, beforeRunId: number): TakeawayRow | null {
     return this.one("SELECT * FROM digest__takeaways WHERE workflow_name = ? AND run_id < ? AND status = 'ready' ORDER BY run_id DESC LIMIT 1", [workflowName, beforeRunId]);
@@ -594,10 +645,15 @@ export class Store {
   schedules(): (ScheduleRow & { workflow_name: string })[] {
     return this.all("SELECT s.*, w.name AS workflow_name FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id WHERE w.archived_at IS NULL ORDER BY s.id");
   }
-  listSchedules(limit: number, offset: number): (ScheduleRow & { workflow_name: string; workflow_archived: number })[] {
-    return this.all("SELECT s.*, w.name AS workflow_name, (w.archived_at IS NOT NULL) AS workflow_archived FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id ORDER BY s.id LIMIT ? OFFSET ?", [limit, offset]);
+  listSchedules(limit: number, offset: number, workflow = ""): (ScheduleRow & { workflow_name: string; workflow_archived: number })[] {
+    const filter = workflow ? "WHERE w.name = ?" : "";
+    const args = workflow ? [workflow, limit, offset] : [limit, offset];
+    return this.all(`SELECT s.*, w.name AS workflow_name, (w.archived_at IS NOT NULL) AS workflow_archived FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id ${filter} ORDER BY s.id LIMIT ? OFFSET ?`, args);
   }
-  countSchedules(): number { return (this.one("SELECT COUNT(*) AS n FROM workflow__schedules") as { n: number }).n; }
+  countSchedules(workflow = ""): number {
+    if (!workflow) return (this.one("SELECT COUNT(*) AS n FROM workflow__schedules") as { n: number }).n;
+    return (this.one("SELECT COUNT(*) AS n FROM workflow__schedules s JOIN workflow__definitions w ON w.id = s.workflow_id WHERE w.name = ?", [workflow]) as { n: number }).n;
+  }
   removeSchedule(id: number): boolean { return this.db.run("DELETE FROM workflow__schedules WHERE id = ?", [id]).changes > 0; }  setScheduleEnabled(id: number, enabled: boolean) { this.db.run("UPDATE workflow__schedules SET enabled = ? WHERE id = ?", [enabled ? 1 : 0, id]); }
   /** Only the given fields change. */
   updateSchedule(id: number, patch: { cron?: string; inputs?: any; enabled?: boolean; missed?: "skip" | "catch-up" }) {

@@ -8,6 +8,27 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-04
+
+### Added
+
+- **Knowledge.** The Library is now Knowledge: a short list of ideas that outlive a run, grouped by
+  workflow. The same idea from a later run joins the one already there. Open an idea for why it holds,
+  the runs it came from, and a correction of your own. The full takeaway stays on the run.
+- **Explain a failure with Chief bot.** On a failed run, **Explain with Chief bot** sends the errors,
+  and **Fix with Chief bot** on a failed step sends that step. The answer is in plain language. When
+  the fix is a new prompt (or a model, if that was the failure), Chief writes it onto this run; press
+  Resume to run the step again. Undo puts the old prompt back. The workflow in the designer is not changed.
+- **Chief bot can read Chief's directory and query its database.** With the default read-only tools it
+  may read `~/.chief` (the database, logs, workspace and the app's files) and run one read-only query,
+  `chief db`. It still cannot read credentials or the agent CLIs' own folders, and it cannot write.
+
+### Changed
+
+- **The workflow menu stays in the top bar** on Design, Runs and Schedules. It shows what each workflow
+  is for, and a mark when its latest run failed. Runs no longer has a workflow column. A new schedule
+  uses the workflow chosen there. A block's panel opens on the one field that defines it.
+
 ## [0.8.0] — 2026-12-03
 
 ### Added

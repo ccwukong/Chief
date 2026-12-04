@@ -101,6 +101,7 @@ and its body is one JSON object:
 ````text
 ```chief-workflow   the complete workflow
 ```chief-schedule   one schedule to create, change or delete
+```chief-fix        one step on the open run: a new prompt, and a model only when that is the failure
 ```chief-options    two to six choices to offer the person
 ````
 
@@ -108,8 +109,8 @@ A `chief-schedule` block carries `cron`, `inputs`, `enabled` and, since 21.1, `m
 `"catch-up"`). Since 21.7 a new schedule catches up unless it says `"skip"`, and the bot is told to say so for
 something only worth running on time, such as a reminder at a set hour. Its workflow format includes `max-concurrent` (21.2) for runs that must not overlap.
 
-The last block of each kind wins, and the blocks are removed from the prose the person reads. There are four
-outcomes, and only three of them change anything.
+The last block of each kind wins, and the blocks are removed from the prose the person reads. There are five
+outcomes. Prose and the choices change nothing; a workflow, a schedule and a step correction do.
 
 | In the reply | Means | Checked by | Written by |
 |---|---|---|---|
@@ -117,6 +118,7 @@ outcomes, and only three of them change anything.
 | a `chief-workflow` block | The **complete** workflow | `checkProposal()` | the page, through the canvas, then the designer's autosave |
 | a `chief-schedule` block | One schedule to create, change or delete | `checkScheduleReply()`, `checkSchedule()`, the cron parser | the server, immediately, through the same functions the Schedules page uses |
 | a `chief-options` block | Two to six short choices to offer the person | `readReply()` (truncated to six) | the panel, as buttons |
+| a `chief-fix` block | A new prompt (and, only when the failure is the model, a model) for one agent step of the **open, stopped** run | `readFixBlock()`, then the same checks as changing the step on the run page | the server, immediately, through `changeStep`. The workflow in the designer is not changed, and the run does not start: the person presses Resume. The card's **Undo** puts the previous prompt and model back |
 
 **In the designer**, a workflow block is a change to the canvas. chief checks it, notes what differs
 (`summarizeChange` → "Added: …", "Renamed to …"), and hands it to the page, which puts it on the canvas only
@@ -159,12 +161,12 @@ connection.
 ## What it may reach
 
 chief bot is an **agent**, not a prompt form: it has the CLI's own tools and, optionally, its MCP servers.
-What it gets is a setting, and the panel says which one is in force ("read-only tools in its folder, no
+What it gets is a setting, and the panel says which one is in force ("read-only tools in its folder and in Chief's directory, no
 MCP servers") beside the folder it works in.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `assistant-tools` | `read-only` | `none`; `read-only` (read and search **in its folder only**); `default` (everything the CLI offers, including writing and a shell, anywhere) |
+| `assistant-tools` | `read-only` | `none`; `read-only` (read and search **its folder and Chief's directory**, and query the databases there); `default` (everything the CLI offers, including writing and a shell, anywhere) |
 | `assistant-mcp` | `none` | `none`, or `all` — every server the chosen CLI is connected to in that folder |
 
 These are the bot's own limits, and they stay when workflow steps run with the agent CLI's own tools
@@ -175,19 +177,31 @@ The defaults are conservative on purpose. The bot can rewrite the canvas, and a 
 an untrusted file is how a workflow gets rewritten by something it was asked to read. The folder is the
 canvas's `base_dir`, else the run's, else chief's workspace.
 
-**Read-only means read-only in that folder** (18.9). Before, it meant every file on the machine: with its
-default tools the bot read a file outside its folder and confirmed that `~/.ssh/config` exists. A run's
-page hands the bot that run's record, which can hold text other people wrote in Slack or Jira, so a
-bot that can read anywhere is one instruction away from reading a secret into a change it proposes. On
-Claude Code the reads are held to the folder by path rules, and the protected paths of the script sandbox
-(credentials, the CLIs' own folders, Chief's home) are denied where they lie inside it; see
-[the adapter notes](adapters/claude-code.md#built-in-tools). The other CLIs cannot limit reading by path,
-so for them read-only is what their own read-only mode allows, and Settings says so.
+**Read-only means two places** (18.9, widened for Chief's own directory in 22.2). Before 18.9 it meant
+every file on the machine: with its default tools the bot read a file outside its folder and confirmed
+that `~/.ssh/config` exists. A run's page hands the bot that run's record, which can hold text other
+people wrote in Slack or Jira, so a bot that can read anywhere is one instruction away from reading a
+secret into a change it proposes. On Claude Code the reads are held to the folder it is working in
+**and** to Chief's directory (`~/.chief`: the database, the logs, the workspace and the desktop app's
+files) by path rules. The protected paths of the script sandbox (credentials, the CLIs' own folders)
+are still denied where they lie inside an allowed folder. Chief's own state is not: the bot may read
+it, which a check or script step still cannot. See
+[the adapter notes](adapters/claude-code.md#built-in-tools). The other CLIs cannot limit reading by
+path, so for them read-only is what their own read-only mode allows, and Settings says so.
+
+**Querying the database** is one shell command and no others (22.2). Claude Code is allowed
+`Bash(<this program> db:*)` — the same program that is serving, subcommand `db` — and `Bash` itself is
+not denied, because a deny would outrank the one command. An unmatched shell command is still refused
+under `--permission-prompts none`. `chief db "<sql>" [<database>]` opens the file read-only and accepts
+one SELECT, WITH, EXPLAIN or describing PRAGMA. The database must be inside Chief's directory; with no
+path it is `chief.db`. A statement that writes, attaches another file, or runs a second statement is
+refused. The prompt and the allow rule are built from the same command, so they cannot disagree.
 
 **Files the person links** (20.7) are the one exception to "its folder only". **Link a file** under the
 question, or `files: [paths]` on `POST /api/assistant`, links files by path to the conversation: each is
 resolved (symlinks followed), must be a file of at most 5 MB, at most ten to a question, and is refused in a
-protected place (the sandbox's secret paths, shell start-up files and other login items, Chief's home). The
+protected place (the sandbox's secret paths, shell start-up files and other login items). A file inside
+Chief's directory is not one of those places: the bot can already read it. The
 prompt names each with its size and says to read it when the question needs it; nothing is copied in. On
 Claude Code the read-only scope gains `Read(//<file>)` for exactly those files; the other CLIs read where
 their read-only mode lets them and are only told the paths. A link lasts for the conversation: every

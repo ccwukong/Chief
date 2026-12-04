@@ -8,7 +8,7 @@ test("E18.4-2 the Claude Code settings have a switch for the user's own settings
   const srv = await chief.serve();
   const settings = () => srv.api("GET", "/api/settings").then((r) => r.body);
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/agents`);
     await tid(page, "provider-claude-code").click();
     const box = tid(page, "setting-claude-code-user-settings");
     await expect(box, "on by default").toBeChecked();

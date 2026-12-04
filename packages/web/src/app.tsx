@@ -7,7 +7,8 @@ import { Settings } from "./pages/settings";
 import { Schedules } from "./pages/schedules";
 import { Library } from "./pages/library";
 import { Assistant } from "./assistant";
-import { useDraft, useHashRoute, useWindowWidth } from "./ui";
+import { WorkflowSwitcher } from "./designer/workflow-menu";
+import { go, readDraft, removeDraft, useDraft, useHashRoute, useWindowWidth, writeDraft } from "./ui";
 import { cn } from "./lib/utils";
 import { usePolling } from "./polling";
 import { Button } from "./components/ui/button";
@@ -16,10 +17,28 @@ import { Separator } from "./components/ui/separator";
 /** Must match API_LEVEL in the server. */
 const REQUIRED_API = 19;
 
-const NAV = [["workflows", "Workflows"], ["library", "Library"]] as const;
-/** One rail item, three tabs; each keeps its old address (`#/designer`, `#/runs`, `#/schedules`). */
+const NAV = [["workflows", "Workflows"], ["library", "Knowledge"]] as const;
+/** One rail item, three tabs. Each keeps its address, and the open workflow travels with the tab (23.3). */
 const WORKFLOW_TABS = [["designer", "Design"], ["runs", "Runs"], ["schedules", "Schedules"]] as const;
 const isWorkflowTab = (p: string) => WORKFLOW_TABS.some(([k]) => k === p);
+
+/** Design keeps the last workflow in the address. All workflows is a filter for Runs and Schedules, not a canvas. */
+function workflowTabHref(tab: string, workflow: string): string {
+  if (tab === "designer" && workflow) return `#/designer/${encodeURIComponent(workflow)}`;
+  if (tab === "runs" || tab === "schedules" || tab === "designer") return `#/${tab}`;
+  return "#/runs";
+}
+function carryWorkflow(tab: string, workflow: string, showingAll: boolean) {
+  if (tab !== "runs" && tab !== "schedules") return;
+  const filter = showingAll ? "" : workflow;
+  if (filter) {
+    writeDraft("runs:workflow", filter);
+    writeDraft("schedule:new:workflow", filter);
+  } else {
+    removeDraft("runs:workflow");
+    removeDraft("schedule:new:workflow");
+  }
+}
 const SETTINGS = ["settings", "Settings"] as const;
 const RAIL_RULE = "mx-2 my-2.5 w-auto";
 
@@ -90,6 +109,48 @@ export function App() {
   // Last Workflows tab, in memory only: nothing is stored in the browser (E9.6-3).
   const [lastTab, setLastTab] = useState("runs");
   useEffect(() => { if (isWorkflowTab(page)) setLastTab(page); }, [page]);
+  // The last concrete workflow. "" on the menu means every workflow, and Design still returns to this one.
+  const [workflow, setWorkflow] = useState(() => readDraft<string>("workflow:last") || readDraft<string>("runs:workflow") || "");
+  const [all, setAll] = useState(() => !readDraft<string>("runs:workflow"));
+  const [unsavedLabel, setUnsavedLabel] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setUnsavedLabel((e as CustomEvent<string>).detail || null);
+    window.addEventListener("chief:workflow-label", on);
+    return () => window.removeEventListener("chief:workflow-label", on);
+  }, []);
+  useEffect(() => {
+    if (page === "designer" && route[1]) {
+      setWorkflow(route[1]);
+      setAll(false);
+      writeDraft("workflow:last", route[1]);
+      writeDraft("runs:workflow", route[1]);
+      writeDraft("schedule:new:workflow", route[1]);
+    }
+  }, [page, route[1]]);
+  const chooseWorkflow = useCallback((name: string) => {
+    if (!name) {
+      setAll(true);
+      removeDraft("runs:workflow");
+      removeDraft("schedule:new:workflow");
+      return;
+    }
+    setAll(false);
+    setWorkflow(name);
+    writeDraft("workflow:last", name);
+    writeDraft("runs:workflow", name);
+    writeDraft("schedule:new:workflow", name);
+    if (page === "designer") go(`/designer/${encodeURIComponent(name)}`);
+  }, [page]);
+  // The open workflow was deleted: forget it, so Design does not open a missing canvas.
+  const forgetWorkflow = useCallback(() => {
+    setAll(true);
+    setWorkflow("");
+    removeDraft("workflow:last");
+    removeDraft("runs:workflow");
+    removeDraft("schedule:new:workflow");
+  }, []);
+  const menuValue = page === "designer" ? (route[1] ?? "") : (all ? "" : workflow);
+  const runFocus = all ? "" : workflow;
   const [waiting, setWaiting] = useState<{ id: number; run_id: number; node_id: string | null; kind: string; reason: string; payload: any }[]>([]);
   const [stale, setStale] = useState(false);
   /** Usable agent CLIs (found and switched on); empty means nothing can run (15.15). */
@@ -138,21 +199,25 @@ export function App() {
   }, [menuOpen]);
 
   const badgeCount = waiting.length + (noAgent ? 1 : 0);
-  const gatesHref = waiting.length ? `#/runs/${waiting[0].run_id}` : noAgent ? "#/settings" : "#/runs";
+  const gatesHref = waiting.length ? `#/runs/${waiting[0].run_id}` : noAgent ? "#/settings/agents" : "#/runs";
   const gatesText = noAgent && !waiting.length ? "No agent CLI configured" : `${waiting.length} gate${waiting.length === 1 ? "" : "s"} waiting`;
   const gatesTone = noAgent && !waiting.length ? "bg-red-100 text-red-900" : waiting.length ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-500";
 
 
-  /** Drawn once: in the header on wide windows, in a row of its own on narrow ones. */
-  const workflowTabs = (className: string) => isWorkflowTab(page) && (
-    <nav data-testid="workflows-tabs" aria-label="Workflows" className={cn("flex shrink-0 items-stretch gap-1", className)}>
-      {WORKFLOW_TABS.map(([key, text]) => (
-        <a key={key} href={`#/${key}`} data-testid={`workflows-tab-${key}`} aria-current={page === key ? "page" : undefined}
-          className={cn("-mb-px flex items-center border-b-2 px-3 py-2 text-sm", page === key ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-900")}>
-          {text}
-        </a>
-      ))}
-    </nav>
+  /** Tabs and the workflow menu: in the header on wide windows, in a row of their own on narrow ones. */
+  const workflowChrome = (className: string) => isWorkflowTab(page) && (
+    <div className={cn("flex min-w-0 items-center gap-2", className)}>
+      <nav data-testid="workflows-tabs" aria-label="Workflows" className="flex shrink-0 items-stretch gap-1 self-stretch">
+        {WORKFLOW_TABS.map(([key, text]) => (
+          <a key={key} href={workflowTabHref(key, workflow)} data-testid={`workflows-tab-${key}`} aria-current={page === key ? "page" : undefined}
+            onClick={() => carryWorkflow(key, workflow, all)}
+            className={cn("-mb-px flex items-center border-b-2 px-3 py-2 text-sm", page === key ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-900")}>
+            {text}
+          </a>
+        ))}
+      </nav>
+      <WorkflowSwitcher page={page} value={menuValue} unsavedLabel={page === "designer" ? unsavedLabel : null} onChoose={chooseWorkflow} />
+    </div>
   );
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -181,9 +246,9 @@ export function App() {
             const here = key === "workflows" ? isWorkflowTab(page) : page === key;
             return (
               <RailItem key={key} text={text} icon={<Icon name={key === "workflows" ? "designer" : key} className="h-[18px] w-[18px]" />}
-                href={`#/${key === "workflows" ? (here ? page : isWorkflowTab(lastTab) ? lastTab : "runs") : key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
+                href={key === "workflows" ? workflowTabHref(here ? page : isWorkflowTab(lastTab) ? lastTab : "runs", workflow) : `#/${key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
                 active={here && !assistantOpen} aria-current={here && !assistantOpen ? "page" : undefined}
-                onClick={() => { if (assistantOpen) setAssistantOpen(false); }} />
+                onClick={() => { if (key === "workflows") carryWorkflow(here ? page : isWorkflowTab(lastTab) ? lastTab : "runs", workflow, all); if (assistantOpen) setAssistantOpen(false); }} />
             );
           })}
           {/* chief bot: a toggle, not a page. */}
@@ -203,7 +268,7 @@ export function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <div data-testid="app-header" className="hidden h-12 shrink-0 items-center gap-3 border-b border-slate-200 bg-surface px-4 md:flex">
           {/* Pages portal their own controls into #page-bar. */}
-          {width >= 768 && workflowTabs("self-stretch")}
+          {width >= 768 && workflowChrome("self-stretch flex-nowrap")}
           <div id="page-bar" data-testid="page-bar" className="flex min-w-0 flex-1 items-center" />
           <Notifications waiting={waiting} noAgent={noAgent} found={found} route={routeKey} />
         </div>
@@ -218,7 +283,7 @@ export function App() {
                 <b>No agent CLI is set up, so Chief cannot run a workflow.</b> A step needs one of the agent CLIs
                 (Claude Code, Codex, Grok Build, Antigravity or OpenCode) installed.{" "}
               </>}
-              <a data-testid="no-agent-cli-settings" className="underline font-medium" href="#/settings">
+              <a data-testid="no-agent-cli-settings" className="underline font-medium" href="#/settings/agents">
                 Open Settings › Agent CLIs
               </a>{" "}
               {found.length ? "to switch one on." : "to see what Chief looked for."} You can still draw a workflow
@@ -231,14 +296,14 @@ export function App() {
             <div className="page-width"><b>The Chief server that is running is older than this page.</b> Some things will not work (for example model lists and autosave) until you restart it: stop <code>chief serve</code> and start it again, then reload.</div>
           </div>
         )}
-        {width < 768 && workflowTabs("border-b border-slate-200 bg-surface px-4")}
+        {width < 768 && workflowChrome("flex-wrap border-b border-slate-200 bg-surface px-4")}
         <main className="min-h-0 flex-1 overflow-auto" data-testid={`page-${page}`}>
           {/* #/runs/37 opens over the list; #/runs/37/full (or a narrow window) shows the run alone. */}
           {page === "runs" && (route[1] && (route[2] === "full" || width < 1024)
             ? <RunDetail key={route[1]} id={Number(route[1])} />
-            : <Runs openId={route[1] ? Number(route[1]) : null} />)}
+            : <Runs openId={route[1] ? Number(route[1]) : null} focus={runFocus} onFocus={forgetWorkflow} />)}
           {page === "designer" && <Designer name={route[1] ?? null} />}
-          {page === "schedules" && <Schedules />}
+          {page === "schedules" && <Schedules focus={runFocus} />}
           {page === "library" && <Library />}
           {page === "settings" && <Settings />}
           {!["runs", "designer", "schedules", "library", "settings"].includes(page) && <div className="p-6">Page not found.</div>}
@@ -276,7 +341,7 @@ function Notifications({ waiting, noAgent, found, route }: { waiting: { id: numb
         <div data-testid="notifications" role="menu" className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded border border-slate-200 bg-surface shadow-xl">
           <div className="border-b border-slate-100 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{urgent ? "Needs you" : "Notifications"}</div>
           {noAgent && (
-            <a role="menuitem" href="#/settings" data-testid="notification-no-agent" onClick={() => setOpen(false)}
+            <a role="menuitem" href="#/settings/agents" data-testid="notification-no-agent" onClick={() => setOpen(false)}
               className="block border-b border-red-200 bg-red-50 px-3 py-2 text-sm hover:bg-red-100">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-semibold text-red-800">{found.length ? "Every agent CLI is off" : "No agent CLI"}</span>

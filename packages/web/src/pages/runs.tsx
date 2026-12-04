@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { agentList, api, get, getPage, tokenCount, usd } from "../api";
 import { SHOW_COST } from "../features";
 import { ConfirmDeleteRuns, ErrorBox, FINISHED, go, hashQuery, Pager, PanelResizeHandle, readDraft, Status, TrashButton, useDraft, useRightPanelResize } from "../ui";
-import { InputSetPanel, inputSetMissing, useInputSets, WorkflowPanel, type InputSet } from "../input-sets";
+import { InputSetPanel, inputSetMissing, useInputSets, type InputSet } from "../input-sets";
 import { RunDetail } from "./run-detail";
 import { usePolling } from "../polling";
 import { Button } from "../components/ui/button";
@@ -11,15 +11,11 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from ".
 import { Checkbox } from "../components/ui/checkbox";
 
 /**
- * Runs and input data sets (15.122, 15.124–15.126): a workflow column, two tabs (runs, input data), and an opened run
- * in a right-hand panel (`#/runs/37`).
+ * Runs and input data sets (15.122, 15.124–15.126): two tabs (runs, input data), the workflow chosen in the top bar,
+ * and an opened run in a right-hand panel (`#/runs/37`).
  */
-export function Runs({ openId = null }: { openId?: number | null }) {
+export function Runs({ openId = null, focus, onFocus }: { openId?: number | null; focus: string; onFocus: (name: string) => void }) {
   const [workflows, setWorkflows] = useState<any[]>([]);
-  const [workflowsLoaded, setWorkflowsLoaded] = useState(false);
-  // Filters both lists and is the default workflow of a new input set.
-  const [focus, setFocus] = useDraft("runs:workflow", "");
-  const [panelOpen, setPanelOpen] = useDraft("runs:workflows-open", true);
   // Defaults to Runs; the tab lives in the address (`?tab=input-data`), deliberately not in a draft.
   const [tab, setTab] = useState<"input-sets" | "runs">(() => (hashQuery().get("tab") === "input-data" ? "input-sets" : "runs"));
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +23,11 @@ export function Runs({ openId = null }: { openId?: number | null }) {
   const [noAgent, setNoAgent] = useState(false);
   const [noAgentWhy, setNoAgentWhy] = useState("");
 
-  // Re-read after every change: the workflow column shows input-set counts.
+  // Re-read after every change: a new input set's form lists the workflows, and a deleted one leaves the filter.
   const refreshWorkflows = useCallback(() => get("/api/workflows").then((w) => {
     setWorkflows(w);
-    setWorkflowsLoaded(true);
-    setFocus((cur) => (cur && !w.some((x: any) => x.name === cur) ? "" : cur));
-  }).catch(() => {}), [setFocus]);
+    if (focus && !w.some((x: any) => x.name === focus)) onFocus("");
+  }).catch(() => {}), [focus, onFocus]);
 
   useEffect(() => { void refreshWorkflows();
     get("/api/meta").then((m) => {
@@ -66,7 +61,7 @@ export function Runs({ openId = null }: { openId?: number | null }) {
     if (page > last) return setPage(last);
     setRuns(items); setTotal(total);
     setSelected((cur) => new Set([...cur].filter((id) => items.some((r: any) => r.id === id && FINISHED.includes(r.status)))));
-  }).catch((e) => setError(e.message)), [focus, page, perPage]);
+  }).catch((e) => { if (!focus || !/not found/.test(e.message)) setError(e.message); }), [focus, page, perPage]);
   usePolling(load, 2000, [load]);
 
   // ── opened-run panel ───────────────────────────────────────────────────────
@@ -130,13 +125,12 @@ export function Runs({ openId = null }: { openId?: number | null }) {
 
   return (
     <div className="flex h-full min-h-0" data-testid="runs-layout">
-      <WorkflowPanel workflows={workflows} loaded={workflowsLoaded} selected={focus} onSelect={setFocus} open={!!panelOpen} setOpen={setPanelOpen} />
       <div className="page-width min-h-0 min-w-0 flex-1 overflow-y-auto py-6" data-testid="page-column">
         <h1 className="mb-3 text-xl font-semibold">Runs</h1>
         <ErrorBox error={error} />
         {noAgent && (
           <p data-testid="new-run-no-agent" className="mb-2 text-xs text-red-800">
-            {noAgentWhy} <a className="underline" href="#/settings">Open Settings › Agent CLIs</a>.
+            {noAgentWhy} <a className="underline" href="#/settings/agents">Open Settings › Agent CLIs</a>.
           </p>
         )}
         <Tabs value={tab} onValueChange={(v) => {

@@ -474,7 +474,7 @@ esac
     await page.goto(srv.url + "/#/designer");
     await tid(page, "nav-assistant").click();
     await expect(tid(page, "assistant-reach")).toContainText("grok-build");
-    await page.goto(srv.url + "/#/settings");
+    await page.goto(srv.url + "/#/settings/bot");
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "grok-build");
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
     await expect(tid(page, "setting-bot-model")).toContainText("grok-build-fast");
@@ -575,7 +575,7 @@ test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes i
   await expect(tid(page, "assistant-reach")).toContainText("read-only tools");
   await expect(tid(page, "assistant-reach")).toContainText("every MCP server");
   await expect(tid(page, "assistant-folder")).toContainText("in ");
-  await page.goto(srv.url + "/#/settings");
+  await page.goto(srv.url + "/#/settings/bot");
   await expect(tid(page, "setting-bot-tools")).toHaveValue("read-only");
   await expect(tid(page, "setting-bot-mcp")).toHaveValue("all");
 });
@@ -637,7 +637,7 @@ test("E15.78-1 a conversation reads as one asking and one answering: the turn th
 test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given with them", async ({ chief, boot, page }) => {
   const srv = await boot();
   try {
-    await page.goto(srv.url + "/#/settings");
+    await page.goto(srv.url + "/#/settings/bot");
     await expect(tid(page, "bot-settings")).toBeVisible();
     await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
     await expect(tid(page, "setting-bot-adapter").locator("option").first()).toHaveText("Auto — follow the page");
@@ -661,7 +661,7 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     await expect(tid(page, "assistant-reach")).toContainText("claude-code");
     await expect(tid(page, "assistant-reach")).toContainText("sonnet");
     await expect(tid(page, "assistant-reach")).toContainText("every MCP server");
-    await expect(tid(page, "assistant-settings-link")).toHaveAttribute("href", "#/settings");
+    await expect(tid(page, "assistant-settings-link")).toHaveAttribute("href", "#/settings/bot");
     for (const gone of ["assistant-tools", "assistant-mcp", "assistant-model"]) {
       await expect(tid(page, gone), `the panel has no ${gone} control`).toHaveCount(0);
     }
@@ -700,9 +700,12 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     // The `mcp__…` entries are the servers this case also allowed; nothing that writes or runs a command may appear.
     const allowed = argv.slice(at("--allowedTools") + 1, at("--disallowedTools"));
     // The read tools, in order, held to the folder the bot works in (18.9).
-    const reads = allowed.filter((t) => !t.startsWith("mcp__"));
+    const reads = allowed.filter((t) => /^(Read|Grep|Glob)\(/.test(t));
     expect(reads.map((t) => t.split("(")[0]), "the read tools, in order").toEqual(expect.arrayContaining(["Read", "Grep", "Glob"]));
     expect(reads.every((t) => /^(Read|Grep|Glob)\(\/\/.+\/\*\*\)$/.test(t)), reads.join(" ")).toBe(true);
+    const query = allowed.filter((t) => t.startsWith("Bash("));
+    expect(query, "the one shell command is the read-only query").toHaveLength(1);
+    expect(query[0]).toMatch(/ db:\*\)$/);
     expect(allowed.filter((t) => /^(Write|Edit|NotebookEdit|Bash)$/.test(t)), "nothing that acts").toEqual([]);
     // With "all" no server is excluded, so nothing is disallowed (scoped sessions are E15.74-1's).
     const disallowed = argv.slice(at("--disallowedTools") + 1).filter((t) => t.startsWith("mcp__"));

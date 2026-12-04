@@ -30,7 +30,7 @@ test("E20.9-2 Settings › Agent CLIs shows Claude Code's tools read-only, with 
   const srv0 = await chief.serve();
   const tid = (id: string) => page.getByTestId(id);
   try {
-    await page.goto(`${srv0.url}/#/settings`);
+    await page.goto(`${srv0.url}/#/settings/agents`);
     await tid("provider-claude-code").click();
     await expect(tid("reported-tools-none")).toContainText("Not seen yet");
   } finally {
@@ -40,7 +40,7 @@ test("E20.9-2 Settings › Agent CLIs shows Claude Code's tools read-only, with 
   expect(chief.run(["run", "one"], { env: TOOLS }).code).toBe(0);
   const srv = await chief.serve();
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/agents`);
     await tid("provider-claude-code").click();
     const card = tid("reported-tools-claude-code");
     await expect(card.getByTestId("reported-tools-list")).toHaveText(/Bash\s*Edit\s*Read/);

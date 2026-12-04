@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { chiefDbInvocation } from "../db-command.ts";
 import { runProcess, which } from "../util/proc.ts";
 import { compareVersions, emptyUsage, redact, slugServer, type AdapterInfo, type AgentAdapter, type AgentRequest, type AgentResult, type McpAuthPlan, type McpWritePlan, type McpWriteRequest, type ModelChoice } from "./types.ts";
 
@@ -239,7 +240,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       for (const dir of req.readScope.allow) for (const t of READ_TOOLS) allowed.push(`${t}(/${dir}/**)`);
       for (const file of req.readScope.files ?? []) allowed.push(`Read(/${file})`);
       for (const p of req.readScope.deny) for (const t of READ_TOOLS) disallowed.push(`${t}(/${p})`, `${t}(/${p}/**)`);
-      disallowed.push(...ACTING_TOOLS);
+      // 22.2: Bash stays off except the one read-only query. Denying `Bash` itself would take that rule away too.
+      disallowed.push(...ACTING_TOOLS.filter((t) => t !== "Bash"));
+      const query = chiefDbInvocation();
+      if (query) allowed.push(`Bash(${query}:*)`);
     } else {
       const keep = req.builtinTools === "none" ? [] : req.builtinTools === "read-only" ? READ_TOOLS : req.builtinTools;
       allowed.push(...keep);

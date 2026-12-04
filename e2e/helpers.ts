@@ -7,6 +7,19 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const ROOT_DIR = ROOT;
 export const CLI = join(ROOT, "packages/chief/src/cli.ts");
+/** Open a section of Settings. `#/settings` is General; the others are `#/settings/<tab>`, and a reload stays there. */
+/** The workflow menu in the top bar. An empty name is All workflows. */
+export async function chooseWorkflow(page: Page, name: string): Promise<void> {
+  await page.getByTestId("wf-picker").click();
+  await page.getByTestId(name ? `wf-picker-option-${name}` : "wf-picker-all").click();
+}
+
+export async function showSettings(page: Page, tab: "general" | "appearance" | "bot" | "agents" | "mcp"): Promise<void> {
+  const trigger = page.getByTestId(`settings-tab-${tab}`);
+  await expect(trigger).toBeVisible();
+  if ((await trigger.getAttribute("data-state")) !== "active") await trigger.click();
+}
+
 /**
  * Select a step's tab on a run's page.
  *

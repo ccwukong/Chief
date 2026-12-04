@@ -27,12 +27,11 @@ test("E15.2-1 a workflow with no runs is deleted, with a confirmation that names
     await tid(page, "delete-yes").click();
 
     await expect.poll(async () => (await srv.api("GET", "/api/workflows")).body.map((w: any) => w.name)).toEqual(["keeper"]);
-// The workflow panel is where a workflow is chosen (15.125).
-    await expect(page.locator('[data-testid^="workflow-panel-"]:not([data-testid="workflow-panel-all"]):not([data-testid="workflow-panel-manage"]):not([data-testid="workflow-panel-new"])')).toHaveCount(1);
-    await expect(tid(page, "workflow-panel-keeper")).toBeVisible();
+    await expect(page).toHaveURL(/#\/runs/);
     await page.goto(`${srv.url}/#/designer`);
-    await expect(page.locator('[data-testid="wf-picker"] > option')).toHaveCount(2); // the placeholder and keeper
-    await expect(page.locator('[data-testid="wf-picker"] > option').nth(1)).toHaveText("keeper");
+    await page.getByTestId("wf-picker").click();
+    await expect(page.getByTestId("wf-picker-option-keeper")).toBeVisible();
+    await expect(page.getByTestId("wf-picker-list").getByRole("option")).toHaveCount(1);
   } finally {
     await srv.stop();
   }
@@ -85,8 +84,10 @@ test("E15.2-2 a workflow that has runs is archived instead: every list forgets i
     expect(live.body.find((w: any) => w.name === "finished")).toBeUndefined();
     expect(gone.body.map((w: any) => w.name)).toEqual(["finished"]);
     expect(gone.body[0].runs, "the archived row still knows its runs").toBe(1);
-    await expect(page.locator('[data-testid="wf-picker"] optgroup[label="Archived"] option')).toHaveText("finished");
-    await expect(page.locator('[data-testid="wf-picker"] > option')).toHaveCount(1);
+    await page.getByTestId("wf-picker").click();
+    await expect(page.getByTestId("wf-picker-option-current")).toBeVisible();
+    await page.getByTestId("wf-picker-archived").click();
+    await expect(page.getByTestId("wf-picker-option-finished")).toBeVisible();
     const start = await srv.api("POST", "/api/runs", { workflow: "finished" });
     expect(start.status).toBe(400);
     expect(start.body.error).toContain("archived");

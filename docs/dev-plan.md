@@ -114,7 +114,7 @@ their record, and nothing a run writes can land inside the repository.
 ```
 
 - **Home** (`state/`): `~/.chief/state`, or `CHIEF_HOME` when that is set (the e2e suite gives every case its own). No code has to know which checkout it belongs to, so there is no "not built from a checkout" failure and no build-time path baked into the bundle.
-- **Workspace**: a `workspace` folder next to the home, unless the `workspace-dir` setting names another. A workflow may name its own working directory. The home and the workspace are separate folders because scripts may never read or write the home.
+- **Workspace**: a `workspace` folder next to the home, unless the `workspace-dir` setting names another. A workflow may name its own working directory. The home and the workspace are separate folders because scripts may never read or write the home. Chief bot may (22.2): with read-only tools it can read this whole directory and query its databases. A check or script step still cannot read the home.
 - **The desktop app reads the same folder** (`~/.chief`), so `chief serve` in a terminal and the app window see one set of workflows and runs. Only a test or a deliberately separate install sets `CHIEF_HOME`.
 - **It is not in a backup unless `~/.chief` is.** Deleting it deletes every workflow, run and the record with them; `chief doctor` prints the path it is using.
 - The folder paths are decided in one file, `packages/chief/src/paths.ts`.
@@ -552,6 +552,39 @@ The database is also the run's memory: every step's result, every gate answer an
 | 9.67 | **All JSON is shown as code, editable or not.** The JSON that was shown as plain text (the inputs a run ran with, a step's details in Replay, a replayed message that is JSON, an input gate's summary) now has the editor's frame, line numbers and colours, read-only (`JsonCode`); the editors (workflow inputs, a run's inputs, output schema, a script's input) are unchanged. The only difference between the two is whether the text can be changed. Results and previews were already coloured (9.45) | done | requested by the user 2026-11-19: "the Inputs this run ran with block should have JSON syntax highlight; all JSON code blocks should, the only difference is editable or not". cases E9.67-1 passed 2026-11-20 (headless Chromium) |
 | 9.68 | **How several runs at once are executed is written down.** §3 "Several runs at once", with a line in §5: one `chief serve` process drives every active run as an interleaved `async` loop over the one database (a run is never a process and never a worker); a run's steps are strictly one at a time, in dependency order; only a `map` step fans out (`max-parallel`); every agent or script step spawns a fresh CLI child that exits when the step is done, so nothing is resident between steps; ownership (`owner_pid` with `claimRun`) keeps two *processes* off one run, while inside one process the run's status ends the loop; a gate ends the loop and costs no process; crash recovery is per run; and there is no queue, no worker pool and no global cap on how many runs are driven at once | done | requested by the user 2026-11-20: asked whether parallel workflows are separate supervisor agents each handling one workflow, or one agent taking them in turn. The answer is neither. Docs only, no behaviour changed; its cases E9.68-1 and E9.68-2 were written in the same change and run against the code |
 
+
+### Phase 24 — Knowledge, distilled again (2026-12-04)
+
+Asked 2026-12-04: the Library read as a shelf of run reports, and a long history of runs would bury the
+few things worth keeping. The page is the short list. A later run that says the same thing joins the
+idea already there. The run's full takeaway stays on the run.
+
+| # | Task | Status | Notes |
+|---|---|---|---|
+| 24.1 | **Knowledge is the short list of ideas that outlive a run.** The rail item is Knowledge (the address stays `#/library`). Each workflow keeps up to seven standing ideas, folded in when a takeaway is written: the same sentence joins the idea it already belongs to, and a new one past the seven waits under Seen once until a later run repeats it or it is pinned. Opening an idea shows why, next time, the runs, a correction that saves itself, and dismiss. A change opens Design; a workflow worth making asks Chief bot to write it. Reading the runs together still adds what they say as one, onto this list. A workflow set to learn is taught this list | done | case E24.1-1 passes |
+
+### Phase 23 — The designer, for someone new to it (2026-12-04)
+
+Asked 2026-12-04, after the block settings and the workflow menu had both become hard to scan. No new page:
+the menu stays in the top bar on Design, Runs and Schedules, and the extra settings stay on the block's own panel.
+
+| # | Task | Status | Notes |
+|---|---|---|---|
+| 23.1 | **The workflow menu lists what each workflow is.** The top-bar control opens a menu instead of a plain dropdown: each row is the name, the workflow's description when it has one, and a mark when its latest run failed. Typing filters the rows. Archived workflows stay in a fold at the bottom. Choosing one stays on Design | done | case E23.1-1 passes. The list already returns `description`; it now also returns `last_run` |
+| 23.2 | **A block's panel opens on the one thing that defines it.** The prompt, the question, the command, or what a wait or a loop is waiting for, with one sentence of what the block is. Model, MCP, tools, schema, and the rest sit in **How far it may reach**. `when`, the time window, and "cannot be undone" sit in **When it runs**. Both start closed. A person opens the one they need; the canvas stays | done | case E23.2-1 passes. Under Playwright the sections start open, so the cases that already edit a model still find the field; a person, and E23.2-1, see them closed |
+| 23.3 | **Design, Runs and Schedules keep the open workflow.** The three tabs were `#/designer`, `#/runs` and `#/schedules` with no name, so leaving the canvas and coming back opened a blank one. Design returns to `#/designer/<name>`. Runs opens on that workflow, and Schedules selects it for a new schedule | done | case E23.3-1 passes |
+| 23.4 | **The workflow menu is in the top bar on Design, Runs and Schedules.** Runs no longer has a workflow column: the menu filters its runs and its input data, and All workflows lists every run. Schedules lists that workflow's schedules, and a new schedule uses the menu's workflow instead of asking again. All workflows lists every schedule, and adding one waits until a single workflow is chosen. New workflow stays beside the menu. Design has no All row; with All chosen, Design still returns to the last workflow | done | case E23.4-1 passes |
+
+### Phase 22 — Explain a failed run (2026-12-04)
+
+Asked 2026-12-04: the errors a run records are hard to read without an engineering background, and there
+was no short way to hand them to Chief bot. The bot also could not look at Chief's own database or files,
+so an explanation stopped at the clipped record.
+
+| # | Task | Status | Notes |
+|---|---|---|---|
+| 22.1 | **Send a run's errors, and a failed step, to Chief bot.** On a failed run, **Explain with Chief bot** opens the panel and sends every error captured on that run (the run's, and each failed step's). On a failed step, **Fix with Chief bot** sends that step. The question asks for plain language and a fix. When the answer ends with a `chief-fix` block (`step`, and `prompt` or `model`), Chief writes it onto that stopped run through the same path as editing the step on the page. The workflow in the designer is unchanged, and the run does not start: the person presses Resume. The card's **Undo** puts the previous prompt and model back. A block for a missing step, a step that is not an agent, or a run that is not open is refused, once, with the reason | done | cases E22.1-1 pass. The button is the person's act; the bot does not resume the run |
+| 22.2 | **Chief bot may read Chief's directory and query its databases.** With read-only tools, the allow list adds `~/.chief` (state, workspace, logs, the desktop profile). Claude Code gets Read, Grep and Glob there, and one shell command: `chief db`, which opens a database in that directory read-only and accepts a single SELECT, WITH, EXPLAIN or describing PRAGMA. Credentials and the agent CLIs' own folders stay denied. A check or script step still cannot read the home. Linking a file inside the directory is allowed; linking a key or a shell start-up file is still refused | done | cases E22.2-1 pass. `Bash` is not denied, because a deny outranks the one allowed command; an unmatched shell command is still refused |
 
 ### Phase 21 — Runs nobody watches (2026-12-03)
 

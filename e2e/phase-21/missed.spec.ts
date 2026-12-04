@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fake, test } from "../helpers";
+import { chooseWorkflow, expect, fake, test } from "../helpers";
 
 /** 21.1: a schedule missed while Chief was not running can run once when it is back. */
 const WF = `name: tick\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'tick ${fake({ output: { ok: true } })}' }\n`;
@@ -68,6 +68,7 @@ test("E21.1-2 Schedules: Catch up if missed, ticked for a new schedule (21.7) an
   const rows = async () => (await srv.api("GET", "/api/schedules")).body as any[];
   try {
     await page.goto(`${srv.url}/#/schedules`);
+    await chooseWorkflow(page, "tick");
     await expect(tid("schedule-missed"), "a new schedule catches up unless unticked").toBeChecked();
     await tid("schedule-cron").fill("0 9 * * 1");
     await tid("schedule-add").click();

@@ -311,10 +311,12 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   app.get("/api/workflows", (c) => {
     const only = c.req.query("archived");
     const rows = only === "1" ? store.archivedWorkflows() : only === "all" ? store.listWorkflows() : store.liveWorkflows();
+    const latest = new Map(store.latestRunPerWorkflow().map((r) => [r.workflow_id, { id: r.id, status: r.status }]));
     return c.json(rows.map((w) => ({
       name: w.name, version: w.version, description: w.definition.description ?? null, nodes: w.definition.nodes.length,
       updated_at: w.updated_at, archived: w.archived_at != null, archived_at: w.archived_at, runs: store.countWorkflowRuns(w.id),
       input_sets: store.countInputSets(w.id),
+      last_run: latest.get(w.id) ?? null,
     })));
   });
   app.post("/api/workflows/validate", async (c) => {
@@ -503,9 +505,58 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   });
   app.delete("/api/takeaways/:id", (c) => {
     const tid = id(c.req.param("id"), "takeaway id");
-    if (!store.takeawayById(tid)) throw new EngineError(`takeaway ${tid} not found`);
+    const row = store.takeawayById(tid);
+    if (!row) throw new EngineError(`takeaway ${tid} not found`);
+    store.detachTakeaway(tid);
+    for (const k of store.knowledgeFor(row.workflow_name)) {
+      if (!k.sources.length && !k.pinned && k.status !== "dismissed") store.deleteKnowledge(k.id);
+    }
     store.deleteTakeaway(tid);
     return c.json({ deleted: tid });
+  });
+  const knowledgeView = (k: any) => ({
+    ...k,
+    sources: (k.sources ?? []).map((s: any) => ({ ...s, deleted: !!store.takeawayById(s.takeaway_id)?.source_deleted_at || !store.takeawayById(s.takeaway_id) })),
+  });
+  app.get("/api/knowledge", (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 200);
+    const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
+    const filter = { workflow: c.req.query("workflow") || undefined, q: c.req.query("q") || undefined };
+    c.header("X-Total-Count", String(store.countKnowledge(filter)));
+    return c.json(store.listKnowledge({ ...filter, limit, offset }).map(knowledgeView));
+  });
+  app.patch("/api/knowledge/:id", async (c) => {
+    const kid = id(c.req.param("id"), "knowledge id");
+    if (!store.knowledgeById(kid)) throw new EngineError(`knowledge ${kid} not found`);
+    const b = await body(c);
+    if (typeof b.note !== "string") throw new EngineError("`note` must be text");
+    store.updateKnowledge(kid, { note: b.note.slice(0, 20_000) });
+    return c.json(knowledgeView(store.knowledgeById(kid)));
+  });
+  app.post("/api/knowledge/:id/dismiss", (c) => {
+    const kid = id(c.req.param("id"), "knowledge id");
+    if (!store.knowledgeById(kid)) throw new EngineError(`knowledge ${kid} not found`);
+    store.updateKnowledge(kid, { status: "dismissed" });
+    return c.json(knowledgeView(store.knowledgeById(kid)));
+  });
+  app.post("/api/knowledge/:id/pin", (c) => {
+    const kid = id(c.req.param("id"), "knowledge id");
+    const row = store.knowledgeById(kid);
+    if (!row) throw new EngineError(`knowledge ${kid} not found`);
+    store.updateKnowledge(kid, { pinned: 1, status: "standing" });
+    return c.json(knowledgeView(store.knowledgeById(kid)));
+  });
+  app.post("/api/knowledge/:id/apply", (c) => {
+    const kid = id(c.req.param("id"), "knowledge id");
+    const row = store.knowledgeById(kid);
+    if (!row) throw new EngineError(`knowledge ${kid} not found`);
+    if (row.kind !== "change" || !row.step) throw new EngineError("this idea does not name a step to add it to");
+    const wf = store.getWorkflow(row.workflow_name);
+    if (!wf) throw new EngineError(`workflow "${row.workflow_name}" no longer exists`);
+    const next = withLesson(wf.definition, row.step, row.statement);
+    if (!next) throw new EngineError(`step "${row.step}" has no prompt to add it to`);
+    const r = saveDefinition(store, next, wf.base_dir, { autosave: true });
+    return c.json({ workflow: r.workflow.name, step: row.step });
   });
   /** Writes a new working copy (draft), not a saved version. */
   app.post("/api/takeaways/:id/apply-lesson", async (c) => {
@@ -759,8 +810,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   app.get("/api/schedules", (c) => {
     const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 500);
     const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
-    c.header("X-Total-Count", String(store.countSchedules()));
-    return c.json(store.listSchedules(limit, offset).map(scheduleView));
+    const workflow = c.req.query("workflow") ?? "";
+    c.header("X-Total-Count", String(store.countSchedules(workflow)));
+    return c.json(store.listSchedules(limit, offset, workflow).map(scheduleView));
   });
   app.post("/api/schedules", async (c) => {
     const b = await body(c);

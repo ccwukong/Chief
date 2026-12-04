@@ -115,7 +115,7 @@ test("E21.4-3 Settings › MCP servers › Recommended: a side panel with the ma
   const tid = (id: string) => page.getByTestId(id);
   try {
     await page.setViewportSize({ width: 1400, height: 950 });
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/mcp`);
     await tid("mcp-presets-show").click();
     await tid("mcp-preset-open-brave-search").click();
     const panel = tid("mcp-preset-panel");

@@ -159,13 +159,15 @@ had to write or run a command was refused every call (found 2026-12-02 in a real
 call denied, three rounds of a loop paid for, nothing written). The user's own deny rules still apply,
 since a deny rule outranks an allow rule.
 
-**Chief bot's read-only tools are held to its folder** (18.9). For the bot, `read-only` passes
-`Read(//<folder>/**)`, `Grep(//<folder>/**)` and `Glob(//<folder>/**)` instead of the bare names, and
-denies the protected paths that lie inside the folder (`//` starts an absolute path in a permission
-rule). The bare names are neither allowed nor denied: a deny rule outranks every allow rule, so
-denying `Read` would take the folder's rule away too. Verified against the real CLI (haiku,
-2026-12-02): a read and a search outside the folder were denied and listed in `permission_denials`, a
-read inside it worked.
+**Chief bot's read-only tools are held to its folder and to Chief's directory** (18.9, 22.2). For the
+bot, `read-only` passes `Read(//<folder>/**)`, `Grep(//<folder>/**)` and `Glob(//<folder>/**)` for the
+folder it works in and again for `~/.chief`, instead of the bare names, and denies the protected paths
+that lie inside those folders except Chief's own directory (`//` starts an absolute path in a
+permission rule). The bare names are neither allowed nor denied: a deny rule outranks every allow
+rule, so denying `Read` would take the folder's rule away too. The same is why `Bash` is not denied:
+the one allowed shell command is `Bash(<program> db:*)`, a read-only query (`chief db`). Verified
+against the real CLI (haiku, 2026-12-02) for the folder rules: a read and a search outside the folder
+were denied and listed in `permission_denials`, a read inside it worked.
 
 **Files linked in Chief bot** (20.7) add `Read(//<file>)` to that scope, one rule per file, nothing else.
 

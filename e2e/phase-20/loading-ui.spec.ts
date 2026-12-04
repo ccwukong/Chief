@@ -18,33 +18,37 @@ test("E20.13-2 while its list is on its way, no page says there is nothing: the 
   const srv = await chief.serve();
   const tid = (id: string) => page.getByTestId(id);
   try {
-    // The canvas of a saved workflow.
+    // The canvas of a saved workflow, and the workflow menu, which asks for the list on the same first load.
+    const releaseList = await holdBack(page, /\/api\/workflows(\?.*)?$/);
     let release = await holdBack(page, /\/api\/workflows\/one$/);
     await page.goto(`${srv.url}/#/designer/one`);
+    await expect(tid("wf-picker")).toContainText("Loading workflows…");
+    await expect(tid("wf-picker")).not.toContainText("No workflows yet");
     await expect(tid("canvas-loading")).toContainText("Loading one");
     await expect(tid("canvas-empty")).toHaveCount(0);
+    releaseList();
+    await tid("wf-picker").click();
+    await expect(tid("wf-picker-option-one")).toBeVisible();
+    await page.keyboard.press("Escape");
     release();
     await expect(tid("flow-node-a")).toBeVisible();
     await expect(tid("canvas-loading")).toHaveCount(0);
     await page.unrouteAll({ behavior: "ignoreErrors" });
 
-    // Schedules: the workflow picker.
-    release = await holdBack(page, /\/api\/workflows(\?.*)?$/);
     await page.goto(`${srv.url}/#/schedules`);
-    await expect(tid("schedule-workflow")).toContainText("Loading workflows…");
-    await expect(tid("schedule-workflow")).not.toContainText("No workflows yet");
-    release();
-    await expect(tid("schedule-workflow").locator("option", { hasText: "one" })).toHaveCount(1);
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await expect(tid("wf-picker")).not.toContainText("No workflows yet");
+    await tid("wf-picker").click();
+    await expect(tid("wf-picker-option-one")).toBeVisible();
+    await page.keyboard.press("Escape");
 
-    // Runs: the workflow column.
-    release = await holdBack(page, /\/api\/workflows(\?.*)?$/);
+    // Runs uses the same menu, and does not say the list is empty once the workflows have arrived.
     await page.goto(`${srv.url}/#/runs`);
-    await expect(tid("workflows-panel")).toBeVisible();
-    await expect(tid("workflows-panel")).not.toContainText("No workflows yet");
-    release();
-    await expect(tid("workflow-panel-one")).toBeVisible();
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await expect(tid("wf-picker")).toBeVisible();
+    await expect(tid("wf-picker")).not.toContainText("No workflows yet");
+    await expect(tid("workflows-panel")).toHaveCount(0);
+    await tid("wf-picker").click();
+    await expect(tid("wf-picker-option-one")).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // The run record.
     release = await holdBack(page, /\/api\/runs\/1\/transcript/);

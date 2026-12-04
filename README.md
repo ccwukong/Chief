@@ -57,8 +57,8 @@ needs nothing in the engine.
 | [![The designer: building blocks on the left, the workflow as a graph, the selected step's settings on the right, and the agent CLI a step chose on its corner](docs/screenshots/designer.png)](docs/screenshots/designer.png) | [![A run waiting at a gate: the form to pick tasks is inside the step that waits](docs/screenshots/run-gate.png)](docs/screenshots/run-gate.png) |
 | **Schedules** | **Settings** |
 | [![The schedules: a workflow, its cron expression in words, when it last and next runs, and a switch](docs/screenshots/schedules.png)](docs/screenshots/schedules.png) | [![Settings: the agent CLIs as cards with a switch each, and their paths found for you](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
-| **Import a template** | **The Library** |
-| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![The Library: what the runs say together, with an idea that recurs, a workflow to change and a workflow worth making, above what one run taught](docs/screenshots/library.png)](docs/screenshots/library.png) |
+| **Import a template** | **Knowledge** |
+| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![Knowledge: ideas distilled from runs](docs/screenshots/library.png)](docs/screenshots/library.png) |
 
 ## Contents
 
@@ -553,9 +553,11 @@ The record contains whatever the agents read (for example Slack messages). It st
 - **A step that cannot do its task fails.** An agent whose tools were refused, or that cannot carry out
   its instructions, answers `blocked` with the reason; the step fails with it and the refused tools, and
   nothing after it runs on an empty result.
-- **Chief bot reads only its own folder.** With its default read-only tools on Claude Code, reading and
-  searching are limited to the folder it works in, and protected paths inside it (credentials, the
-  CLIs' own folders, Chief's home) are denied. The other CLIs cannot limit reading by path.
+- **Chief bot reads its folder and Chief's directory.** With its default read-only tools on Claude Code,
+  reading and searching are limited to the folder it works in and to `~/.chief` (the database, logs,
+  workspace and the app's files). It can query those databases, read-only (`chief db`). Credentials and
+  the CLIs' own folders stay closed. A check or script step still cannot read Chief's state. The other
+  CLIs cannot limit reading by path.
 - **Steps marked `irreversible`** need your confirmation before they run.
 - **Check steps always run in a sandbox.** No network, and file operations only in the step's
   working directory and a scratch directory, unless the step widens this and you approve it.

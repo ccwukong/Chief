@@ -104,7 +104,7 @@ test("E15.92-1 the MCP card on Settings is 20 px from the card above it, as ever
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1360, height: 1000 });
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/mcp`);
     const card = page.getByTestId("settings-mcp");
     await expect(card).toBeVisible();
     const gaps = await card.evaluate((el) => {
