@@ -57,8 +57,8 @@ needs nothing in the engine.
 | [![The designer: building blocks on the left, the workflow as a graph, the selected step's settings on the right, and the agent CLI a step chose on its corner](docs/screenshots/designer.png)](docs/screenshots/designer.png) | [![A run waiting at a gate: the form to pick tasks is inside the step that waits](docs/screenshots/run-gate.png)](docs/screenshots/run-gate.png) |
 | **Schedules** | **Settings** |
 | [![The schedules: a workflow, its cron expression in words, when it last and next runs, and a switch](docs/screenshots/schedules.png)](docs/screenshots/schedules.png) | [![Settings: the agent CLIs as cards with a switch each, and their paths found for you](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
-| **Import a template** | **Knowledge** |
-| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![Knowledge: ideas distilled from runs](docs/screenshots/library.png)](docs/screenshots/library.png) |
+| **Import a template** | **Gists** |
+| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![Gists: what you chose to keep from finished runs](docs/screenshots/library.png)](docs/screenshots/library.png) |
 
 ## Contents
 

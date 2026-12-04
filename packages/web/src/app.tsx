@@ -17,7 +17,7 @@ import { Separator } from "./components/ui/separator";
 /** Must match API_LEVEL in the server. */
 const REQUIRED_API = 19;
 
-const NAV = [["workflows", "Workflows"], ["library", "Knowledge"]] as const;
+const NAV = [["workflows", "Workflows"], ["library", "Gists"]] as const;
 /** One rail item, three tabs. Each keeps its address, and the open workflow travels with the tab (23.3). */
 const WORKFLOW_TABS = [["designer", "Design"], ["runs", "Runs"], ["schedules", "Schedules"]] as const;
 const isWorkflowTab = (p: string) => WORKFLOW_TABS.some(([k]) => k === p);
@@ -105,7 +105,7 @@ function RailItem({ text, icon, href, testid, captionTestid, active, pressed, ti
 
 export function App() {
   const route = useHashRoute();
-  const page = route[0] === "workflows" ? "designer" : route[0] ?? "runs";
+  const page = route[0] === "workflows" ? "designer" : route[0] === "gists" ? "library" : route[0] ?? "runs";
   // Last Workflows tab, in memory only: nothing is stored in the browser (E9.6-3).
   const [lastTab, setLastTab] = useState("runs");
   useEffect(() => { if (isWorkflowTab(page)) setLastTab(page); }, [page]);
@@ -246,7 +246,7 @@ export function App() {
             const here = key === "workflows" ? isWorkflowTab(page) : page === key;
             return (
               <RailItem key={key} text={text} icon={<Icon name={key === "workflows" ? "designer" : key} className="h-[18px] w-[18px]" />}
-                href={key === "workflows" ? workflowTabHref(here ? page : isWorkflowTab(lastTab) ? lastTab : "runs", workflow) : `#/${key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
+                href={key === "workflows" ? workflowTabHref(here ? page : isWorkflowTab(lastTab) ? lastTab : "runs", workflow) : key === "library" ? "#/gists" : `#/${key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
                 active={here && !assistantOpen} aria-current={here && !assistantOpen ? "page" : undefined}
                 onClick={() => { if (key === "workflows") carryWorkflow(here ? page : isWorkflowTab(lastTab) ? lastTab : "runs", workflow, all); if (assistantOpen) setAssistantOpen(false); }} />
             );

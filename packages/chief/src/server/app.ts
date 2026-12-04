@@ -14,6 +14,7 @@ import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES
 import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
 import { generatePatterns } from "../patterns.ts";
+import { saveGists } from "../knowledge.ts";
 import { generateTakeaway, takeawaysOn, withLesson } from "../takeaway.ts";
 import { defaultWorkspace } from "../paths.ts";
 import { runProcess } from "../util/proc.ts";
@@ -516,14 +517,35 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   });
   const knowledgeView = (k: any) => ({
     ...k,
-    sources: (k.sources ?? []).map((s: any) => ({ ...s, deleted: !!store.takeawayById(s.takeaway_id)?.source_deleted_at || !store.takeawayById(s.takeaway_id) })),
+    sources: (k.sources ?? []).map((s: any) => ({ ...s, deleted: s.run_id ? !store.getRun(s.run_id) : false })),
   });
-  app.get("/api/knowledge", (c) => {
+  const gistList = (c: any) => {
     const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 200);
     const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
-    const filter = { workflow: c.req.query("workflow") || undefined, q: c.req.query("q") || undefined };
+    const run = Number(c.req.query("run") || 0) || undefined;
+    const filter = { workflow: c.req.query("workflow") || undefined, q: c.req.query("q") || undefined, run };
     c.header("X-Total-Count", String(store.countKnowledge(filter)));
     return c.json(store.listKnowledge({ ...filter, limit, offset }).map(knowledgeView));
+  };
+  app.get("/api/gists", gistList);
+  app.get("/api/knowledge", gistList);
+  app.post("/api/runs/:id/gists", async (c) => {
+    const runId = id(c.req.param("id"), "run id");
+    const run = store.getRun(runId);
+    if (!run) throw new EngineError(`run ${runId} not found`);
+    if (run.status !== "completed") throw new EngineError(`run ${runId} is ${run.status}: gists are saved from a run that completed`);
+    const b = await body(c);
+    const picked = Array.isArray(b.picked) ? b.picked.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0) : [];
+    const note = typeof b.note === "string" ? b.note : "";
+    if (!picked.length && !note.trim()) throw new EngineError("pick a gist or write your own");
+    const saved = saveGists(store, run, store.getTakeaway(runId), picked, note);
+    return c.json(saved.map(knowledgeView), 201);
+  });
+  app.delete("/api/gists/:id", (c) => {
+    const gid = id(c.req.param("id"), "gist id");
+    if (!store.knowledgeById(gid)) throw new EngineError(`gist ${gid} not found`);
+    store.deleteKnowledge(gid);
+    return c.json({ deleted: gid });
   });
   app.patch("/api/knowledge/:id", async (c) => {
     const kid = id(c.req.param("id"), "knowledge id");

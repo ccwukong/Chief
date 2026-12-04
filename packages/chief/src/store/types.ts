@@ -53,7 +53,7 @@ export interface PatternsRow {
 export interface KnowledgeSource { takeaway_id: number; run_id: number; step: string | null; here: string }
 export interface KnowledgeRow {
   id: number; workflow_name: string; kind: "idea" | "change" | "workflow";
-  status: "standing" | "folded" | "retired" | "dismissed";
+  status: "standing" | "folded" | "retired" | "dismissed" | "saved";
   statement: string; why: string; next: string; step: string | null; proposal: string;
   pinned: number; note: string; sources: KnowledgeSource[]; replaced_by: number | null;
   created_at: string; updated_at: string;

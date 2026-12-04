@@ -178,7 +178,7 @@ export function Settings() {
         <Field label="Editor command" help="setting-editor-command" hint="Opens a failed run's copy of the repository. Empty: code, else the system's opener"><Input className="mono" data-testid="setting-editor-command" placeholder="code" value={f.editor ?? ""} onChange={set("editor")} /></Field>
         <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
         <NotifyCommand f={f} setValue={setValue} />
-        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call). What still holds is kept in Knowledge</label>
+        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call). It suggests gists you can save</label>
         <KeepAwake />
       </Card>
 

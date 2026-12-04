@@ -12,7 +12,8 @@ import { RunDiagram } from "../run-diagram";
 import { previewText } from "../reading";
 import { describeInputsOf, getPath, mergeInputs } from "../run-inputs";
 import { usePolling, useReveal } from "../polling";
-import { TakeawayCard, type Takeaway } from "../takeaway";
+import { type Takeaway } from "../takeaway";
+import { GistSaver } from "./library";
 import { hashQuery } from "../ui";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
@@ -484,26 +485,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         </div>
       )}
 
-      {s === "completed" && kept?.takeaway && (
-        <div className="mb-5" data-testid="run-takeaway"><TakeawayCard t={kept.takeaway} onChanged={loadKept} /></div>
-      )}
-      {s === "completed" && kept && !kept.takeaway && !expecting && (
-        <Card className="mb-5 border-primary/40" data-testid="run-takeaway-none">
-          <div className="flex flex-wrap items-start gap-4">
-            <div className="min-w-0 flex-1">
-              <h2 className="text-base font-semibold text-slate-900">What can you learn from this run?</h2>
-              <p className="mt-1 text-sm text-slate-700">
-                Chief can read the whole record and turn it into a few things worth knowing: the idea behind each finding,
-                why it holds, and when you will need it again — with a question to check it has landed. What still holds is kept in <a className="text-primary underline" href="#/library">Knowledge</a>.
-              </p>
-              <p className="mt-1 text-xs text-slate-500" data-testid="run-takeaway-why">
-                {kept.on ? "This run has none yet." : "Takeaways are not written automatically for this run (switched off in Settings or in the workflow), so it has none."} One short agent call; the run's record is not changed.
-              </p>
-            </div>
-            <AsyncButton variant="default" data-testid="run-takeaway-write" onClick={() => api("POST", `/api/runs/${id}/takeaway`).then(loadKept).catch((e) => setError(e.message))}>Write the takeaway</AsyncButton>
-          </div>
-        </Card>
-      )}
+      {s === "completed" && <GistSaver runId={id} takeaway={kept?.takeaway ?? null} pending={!!expecting || kept?.takeaway?.status === "pending"} onSuggest={() => api("POST", `/api/runs/${id}/takeaway`).then(loadKept)} />}
 
       {/* The run's result, one block per final step (16.2). */}
       {results.length > 0 && (

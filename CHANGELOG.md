@@ -8,6 +8,14 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-04
+
+### Added
+
+- **Gists.** A finished run suggests gists you might keep. Tick the ones you want, write your own, and
+  press **Save gists**. The card says how many were saved. The Gists page lists what you saved, for one
+  workflow or for all of them. Nothing is stored until you save it.
+
 ## [0.8.1] — 2026-12-04
 
 ### Added

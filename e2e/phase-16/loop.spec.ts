@@ -225,12 +225,13 @@ test("E16.8-1 on the run page a loop's gate offers Ask for changes, its rounds a
 
     await tid(page, "gate-approve").click();
     await chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === "completed");
-    await expect(tid(page, `takeaway-outcome-${id}`)).toHaveText("The text was approved in round two.", { timeout: 20_000 });
-    await expect(tid(page, "run-takeaway")).toBeVisible();
+    await expect(tid(page, "gist-pick-0")).toBeVisible({ timeout: 20_000 });
     await expect(tid(page, "run-result")).toBeVisible();
 
-    await page.goto(`${srv.url}/#/library`);
-    await page.locator("a[data-testid^='knowledge-source-']").first().click();
+    await tid(page, "gist-pick-0").click();
+    await tid(page, "gist-save").click();
+    await page.goto(`${srv.url}/#/gists`);
+    await page.locator("a[data-testid^='gist-run-']").click();
     await expect(page).toHaveURL(new RegExp(`#/runs/${id}/full\\?step=draft`));
     await expect(tid(page, "node-tab-cycle")).toHaveAttribute("aria-selected", "true");
     await expect(tid(page, "node-details-title")).toContainText("draft · round 2");

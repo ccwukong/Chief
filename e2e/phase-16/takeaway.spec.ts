@@ -86,7 +86,7 @@ test("E16.10-1 a completed run gets a takeaway, held to its limits, recorded, an
   }
 });
 
-test("E16.11-1 Knowledge lists the idea, keeps a correction through a rewrite, and outlives the run", async ({ chief, page }) => {
+test("E16.11-1 a finished run suggests gists, and the ones you save are listed and outlive the run", async ({ chief, page }) => {
   expect(chief.importWorkflow(WF).code).toBe(0);
   const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on", FAKE_CLAUDE_RULES: rules(chief) } });
   try {
@@ -95,37 +95,40 @@ test("E16.11-1 Knowledge lists the idea, keeps a correction through a rewrite, a
     await ready(chief, srv, id);
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/library`);
+    await page.goto(`${srv.url}/#/runs/${id}/full`);
+    await expect(tid(page, "gist-suggest")).toBeVisible();
+    await expect(tid(page, "gist-pick-0")).not.toBeChecked();
+    await expect(tid(page, "gist-save")).toBeDisabled();
+    await tid(page, "gist-pick-0").click();
+    await tid(page, "gist-own").fill("Item b is the one to watch.");
+    await tid(page, "gist-save").click();
+    await expect(tid(page, "gist-saved")).toHaveText(/Saved 2 gists/);
+    await expect(tid(page, "gist-kept")).toContainText("Item b is the one to watch.");
+    await expect.poll(async () => (await srv.api("GET", `/api/gists?run=${id}`)).body).toHaveLength(2);
+
+    await page.goto(`${srv.url}/#/gists`);
     await expect(tid(page, "nav-library")).toHaveAttribute("aria-current", "page");
-    await expect(tid(page, "nav-library")).toContainText("Knowledge");
-    const row = page.getByTestId(/^knowledge-\d+$/).filter({ hasText: "Item b is the one that slips." });
-    await expect(row).toContainText("weekly");
-    await expect(row).toContainText("seen in 1 run");
-    await expect(row.locator("a").first()).toHaveAttribute("href", `#/runs/${id}/full?step=collect`);
-    await row.getByTestId(/^knowledge-row-/).click();
-    await expect(tid(page, "knowledge-panel")).toContainText("When you brief, look for item b first.");
+    await expect(tid(page, "nav-library")).toContainText("Gists");
+    const suggested = page.getByTestId(/^gist-\d+$/).filter({ hasText: "Item b is the one that slips." });
+    const own = page.getByTestId(/^gist-\d+$/).filter({ hasText: "Item b is the one to watch." });
+    await expect(suggested).toContainText("weekly");
+    await expect(suggested.locator("a")).toHaveAttribute("href", `#/runs/${id}/full?step=collect`);
+    await expect(own).toBeVisible();
 
-    await tid(page, "knowledge-note").fill("Item b is the one to watch.");
-    await expect.poll(async () => (await srv.api("GET", "/api/knowledge")).body.find((k: any) => k.statement.startsWith("Item b")).note).toBe("Item b is the one to watch.");
-    await tid(page, "knowledge-rewrite").click();
-    await ready(chief, srv, id);
-    await expect(tid(page, "knowledge-note")).toHaveValue("Item b is the one to watch.");
-
-    await tid(page, "knowledge-close").click();
     await tid(page, "library-search").fill("one to watch");
-    await expect(row).toBeVisible();
+    await expect(own).toBeVisible();
+    await expect(suggested).toHaveCount(0);
     await tid(page, "library-search").fill("nothing like this");
     await expect(tid(page, "library-empty")).toHaveText("Nothing matches.");
     await tid(page, "library-search").fill("");
 
     expect((await srv.api("DELETE", `/api/runs/${id}`)).status).toBe(200);
-    await expect(row.locator("[data-testid^='knowledge-source-gone-']")).toContainText(`run #${id} (deleted)`);
-    await expect(row.locator("a")).toHaveCount(0);
-    expect((await srv.api("GET", "/api/takeaways")).body[0].source_deleted_at).toBeTruthy();
+    await expect(suggested.locator("[data-testid^='gist-gone-']")).toContainText(`run #${id} (deleted)`);
+    await expect(suggested.locator("a")).toHaveCount(0);
 
-    await row.getByTestId(/^knowledge-row-/).click();
-    await tid(page, "knowledge-dismiss").click();
-    await expect(row).toHaveCount(0);
+    await own.locator("[data-testid^='gist-remove-']").click();
+    await expect(own).toHaveCount(0);
+    await expect(suggested).toBeVisible();
   } finally {
     await srv.stop();
   }
@@ -173,28 +176,24 @@ test("E16.13-1 a takeaway teaches: ideas with why and when, a question to check 
     await finished(chief, srv, id);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${srv.url}/#/runs/${id}/full`);
-    const none = tid(page, "run-takeaway-none");
-    await expect(none.locator("h2")).toHaveText("What can you learn from this run?");
-    await expect(none).toContainText("why it holds");
-    await expect(tid(page, "run-takeaway-why")).toContainText("not written automatically");
-    const write = tid(page, "run-takeaway-write");
-    await expect(write).toHaveText("Write the takeaway");
-    expect((await none.boundingBox())!.y).toBeLessThan((await tid(page, "run-result").boundingBox())!.y);
+    const box = tid(page, "gist-suggest");
+    await expect(box.locator("h2")).toHaveText("Gists from this run");
+    await expect(tid(page, "gist-why")).toContainText("suggest a few gists");
+    const write = tid(page, "gist-suggest-write");
+    await expect(write).toHaveText("Suggest gists");
+    expect((await box.boundingBox())!.y).toBeLessThan((await tid(page, "run-result").boundingBox())!.y);
+    await expect(tid(page, "run-takeaway")).toHaveCount(0);
     await write.click();
 
-    // Held to three ideas and two questions; an idea without its sentence is dropped.
-    const learn = tid(page, `takeaway-learn-${id}`);
-    await expect(learn.locator("li")).toHaveCount(3);
-    await expect(tid(page, `takeaway-learn-${id}-0`)).toContainText("Idea 1 holds beyond this run.");
-    await expect(tid(page, `takeaway-learn-${id}-0`)).toContainText("Why: Because of mechanism 1.");
-    await expect(tid(page, `takeaway-learn-${id}-0`)).toContainText("Next time: When you brief again, first check 1.");
-    await expect(tid(page, `takeaway-learn-${id}-0`).locator("a")).toHaveAttribute("href", `#/runs/${id}/full?step=brief`);
-    await expect(tid(page, `takeaway-learn-${id}-1`).locator("a"), "a step the run does not have is not linked").toHaveCount(0);
-    expect((await learn.boundingBox())!.y, "before what happened").toBeLessThan((await tid(page, `takeaway-points-${id}`).boundingBox())!.y);
-    await expect(tid(page, `takeaway-check-${id}`).locator("li")).toHaveCount(2);
-    await expect(tid(page, `takeaway-check-${id}-0-answer`)).toHaveCount(0);
-    await tid(page, `takeaway-check-${id}-0-show`).click();
-    await expect(tid(page, `takeaway-check-${id}-0-answer`)).toHaveText("The reader, before the writer.");
+    // Held to three ideas; an idea without its sentence is dropped. A missing step is not linked.
+    await expect(tid(page, "gist-idea-0")).toBeVisible();
+    await expect(tid(page, "gist-idea-2")).toBeVisible();
+    await expect(tid(page, "gist-idea-3")).toHaveCount(0);
+    await expect(tid(page, "gist-idea-0")).toContainText("Idea 1 holds beyond this run.");
+    await expect(tid(page, "gist-idea-0")).toContainText("Because of mechanism 1.");
+    await expect(tid(page, "gist-idea-0")).toContainText("Next time: When you brief again, first check 1.");
+    await expect(tid(page, "gist-idea-0").locator("a")).toHaveAttribute("href", `#/runs/${id}/full?step=brief`);
+    await expect(tid(page, "gist-idea-1").locator("a"), "a step the run does not have is not linked").toHaveCount(0);
 
     const body = (await srv.api("GET", `/api/runs/${id}/takeaway`)).body.takeaway.body;
     expect(body.learn.map((l: any) => l.step)).toEqual(["brief", null, "brief"]);
@@ -205,7 +204,7 @@ test("E16.13-1 a takeaway teaches: ideas with why and when, a question to check 
   } finally { await srv.stop(); }
 });
 
-test("E16.14-1 the Library reads the runs together: ideas that recur, a workflow to change, a workflow to make, each resting on runs it was given", async ({ chief, page }) => {
+test("E16.14-1 the runs are read together: ideas that recur, a workflow to change, a workflow to make, each resting on runs it was given", async ({ chief }) => {
   expect(chief.importWorkflow(WF).code).toBe(0);
   // What the fake answers when the takeaways are read together. `A` and `B` stand for the two runs' numbers.
   const together = (a: number, b: number) => ({
@@ -227,14 +226,9 @@ test("E16.14-1 the Library reads the runs together: ideas that recur, a workflow
   ]));
   const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on", FAKE_CLAUDE_RULES: file(1, 2) } });
   try {
-    await page.setViewportSize({ width: 1280, height: 1000 });
     const a = (await srv.api("POST", "/api/runs", { workflow: "weekly" })).body.run.id;
     await finished(chief, srv, a);
     await ready(chief, srv, a);
-    await page.goto(`${srv.url}/#/library`);
-    await expect(tid(page, "patterns")).toHaveAttribute("data-state", "none");
-    await expect(tid(page, "patterns-lead")).toContainText("When two or more runs have a takeaway");
-    await expect(tid(page, "patterns-read")).toHaveCount(0);
     const early = await srv.api("POST", "/api/patterns");
     expect([early.status, early.body.error]).toEqual([400, "Patterns need at least two runs with a takeaway."]);
 
@@ -242,19 +236,17 @@ test("E16.14-1 the Library reads the runs together: ideas that recur, a workflow
     await finished(chief, srv, b);
     await ready(chief, srv, b);
     expect([a, b]).toEqual([1, 2]);
-    await page.reload();
-    await tid(page, "patterns-read").click();
-    await expect(tid(page, "patterns")).toHaveAttribute("data-state", "ready");
+    expect((await srv.api("POST", "/api/patterns")).status).toBe(202);
+    const v = await chief.until(async () => {
+      const got = (await srv.api("GET", "/api/patterns")).body;
+      return got.patterns && !got.pending ? got : undefined;
+    }) as any;
+    expect(v.patterns.body.ideas.map((x: any) => x.idea)).toEqual(["Briefs get read when the numbers lead."]);
+    expect(v.patterns.body.ideas[0].runs.sort()).toEqual([a, b]);
+    expect(v.patterns.body.improve.map((x: any) => x.step)).toEqual(["brief", null]);
+    expect(v.patterns.body.improve.some((x: any) => x.workflow === "nowhere")).toBe(false);
+    expect(v.patterns.body.create.map((x: any) => x.name)).toEqual(["send-the-brief"]);
 
-    const idea = page.getByTestId(/^knowledge-\d+$/).filter({ hasText: "Briefs get read when the numbers lead." });
-    await expect(idea.locator("a")).toHaveText([`run #${a}`, `run #${b}`]);
-    const change = page.getByTestId(/^knowledge-\d+$/).filter({ hasText: "Tell the brief step to open with the number of items." });
-    await expect(change).toContainText("step brief");
-    await expect(change.getByTestId(/^knowledge-design-/)).toHaveAttribute("href", "#/designer/weekly");
-    await expect(page.getByText("no-such-step")).toHaveCount(0);
-    await expect(page.getByText("send-the-brief")).toBeVisible();
-
-    const v = (await srv.api("GET", "/api/patterns")).body;
     expect([v.pending, v.error, v.fresh, v.patterns.covers]).toEqual([false, null, 0, [b, a]]);
     const prompt = chief.calls().filter((c) => c.prompt.includes("what the runs say TOGETHER")).at(-1)!.prompt;
     expect(prompt).toContain("Two items were collected and briefed.");
@@ -264,6 +256,5 @@ test("E16.14-1 the Library reads the runs together: ideas that recur, a workflow
     await finished(chief, srv, c);
     await ready(chief, srv, c);
     await expect.poll(async () => (await srv.api("GET", "/api/patterns")).body.fresh).toBe(1);
-    await expect(tid(page, "patterns-lead")).toContainText("1 newer run has not been read yet");
   } finally { await srv.stop(); }
 });

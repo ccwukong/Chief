@@ -5,7 +5,6 @@ import { extractJson } from "./engine/contract.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
 import { defaultWorkspace } from "./paths.ts";
-import { absorbPatterns } from "./knowledge.ts";
 import type { Store } from "./store/store.ts";
 import type { PatternsBody, PatternsRow } from "./store/types.ts";
 
@@ -121,7 +120,6 @@ export function generatePatterns(store: Store): Promise<PatternsRow> {
       const body = parsed.ok ? shapePatterns(parsed.value, new Set(covers), workflowSteps(store)) : null;
       if (!body) throw new Error("the reply was not in the expected shape");
       store.finishPatterns(row.id, { body, adapter: adapterName, model: r.usage?.model ?? model ?? null, usage: r.usage });
-      absorbPatterns(store, body);
       log(`patterns: ${covers.length} runs read — ${body.ideas.length} ideas, ${body.improve.length} changes, ${body.create.length} new workflows`);
     } catch (e: any) {
       store.finishPatterns(row.id, { error: String(e?.message ?? e).slice(0, 500), adapter: adapterName, model: model ?? null });

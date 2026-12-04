@@ -41,7 +41,7 @@ test("E20.8-1 with learn: true, agent steps are told what the last three runs' t
     const second = await runWithTakeaway(chief, srv, "learner");
     const draft = promptOf(chief, "draft");
     expect(draft).toContain("## What earlier runs of this workflow taught");
-    expect(draft).toContain(`From the standing knowledge of this workflow, drawn from run #${first}.`);
+    expect(draft).toContain(`From the takeaways of run #${first}.`);
     expect(draft).toContain("- Short drafts are polished faster (when drafting, keep it under a page)");
     expect(draft).toContain("- The audience is the support team");
     expect(draft).toContain("- For this step: Start with the customer's question.");
@@ -55,7 +55,7 @@ test("E20.8-1 with learn: true, agent steps are told what the last three runs' t
     const fourth = await runWithTakeaway(chief, srv, "learner");
     await runWithTakeaway(chief, srv, "learner");
     const latest = promptOf(chief, "draft");
-    expect(latest).toContain(`drawn from runs #${fourth}, #${third}, #${second}, #${first}.`);
+    expect(latest).toContain(`From the takeaways of runs #${fourth}, #${third}, #${second}.`);
     expect(latest.split("- The audience is the support team").length - 1).toBe(1);
 
     // Without learn: told nothing.

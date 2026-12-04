@@ -145,7 +145,7 @@ function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
 function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[] } {
   if (ctx.def.learn !== true) return { text: "", runs: [] };
   const run = getRun(ctx);
-  const standing = ctx.store.listKnowledge({ workflow: ctx.def.name, limit: 50, offset: 0 }).filter((k) => k.status === "standing" || k.pinned);
+  const standing = ctx.store.listKnowledge({ workflow: ctx.def.name, limit: 50, offset: 0 }).filter((k) => k.status === "saved");
   if (standing.length) {
     const lines: string[] = [];
     const runs = new Set<number>();
@@ -158,7 +158,7 @@ function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[] } {
     const unique = [...new Set(lines)];
     if (!unique.length) return { text: "", runs: ids };
     return {
-      text: ["", "", "## What earlier runs of this workflow taught", "", `From the standing knowledge of this workflow, drawn from run${ids.length === 1 ? "" : "s"} ${ids.map((id) => `#${id}`).join(", ") || "earlier runs"}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
+      text: ["", "", "## What earlier runs of this workflow taught", "", `From the gists kept from run${ids.length === 1 ? "" : "s"} ${ids.map((id) => `#${id}`).join(", ") || "earlier runs"}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
       runs: ids,
     };
   }

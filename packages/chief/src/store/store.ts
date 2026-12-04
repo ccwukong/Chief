@@ -406,9 +406,10 @@ export class Store {
     return this.all("SELECT * FROM digest__knowledge WHERE workflow_name = ? ORDER BY id", [workflow]);
   }
   knowledgeById(id: number): KnowledgeRow | null { return this.one("SELECT * FROM digest__knowledge WHERE id = ?", [id]); }
-  private knowledgeWhere(v: { workflow?: string; q?: string }): { sql: string; params: any[] } {
-    const parts = ["status IN ('standing', 'folded')"], params: any[] = [];
+  private knowledgeWhere(v: { workflow?: string; q?: string; run?: number }): { sql: string; params: any[] } {
+    const parts = ["status IN ('standing', 'folded', 'saved')"], params: any[] = [];
     if (v.workflow) { parts.push("workflow_name = ?"); params.push(v.workflow); }
+    if (v.run) { parts.push("run_id = ?"); params.push(v.run); }
     if (v.q?.trim()) {
       parts.push("(statement LIKE ? OR why LIKE ? OR next LIKE ? OR note LIKE ? OR workflow_name LIKE ?)");
       const like = `%${v.q.trim().replace(/[%_]/g, " ")}%`;
@@ -416,19 +417,19 @@ export class Store {
     }
     return { sql: `WHERE ${parts.join(" AND ")}`, params };
   }
-  listKnowledge(v: { workflow?: string; q?: string; limit: number; offset: number }): KnowledgeRow[] {
+  listKnowledge(v: { workflow?: string; q?: string; run?: number; limit: number; offset: number }): KnowledgeRow[] {
     const w = this.knowledgeWhere(v);
     return this.all(`SELECT * FROM digest__knowledge ${w.sql} ORDER BY (status = 'standing') DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?`, [...w.params, v.limit, v.offset]);
   }
-  countKnowledge(v: { workflow?: string; q?: string } = {}): number {
+  countKnowledge(v: { workflow?: string; q?: string; run?: number } = {}): number {
     const w = this.knowledgeWhere(v);
     return (this.db.query(`SELECT COUNT(*) AS n FROM digest__knowledge ${w.sql}`).get(...w.params) as any).n as number;
   }
-  insertKnowledge(v: { workflow_name: string; kind: string; status: string; statement: string; why?: string; next?: string; step?: string | null; proposal?: string; sources: any[] }): KnowledgeRow {
+  insertKnowledge(v: { workflow_name: string; kind: string; status: string; statement: string; why?: string; next?: string; step?: string | null; proposal?: string; note?: string; run_id?: number | null; sources: any[] }): KnowledgeRow {
     const t = now();
     const id = this.insert(
-      `INSERT INTO digest__knowledge (workflow_name, kind, status, statement, why, next, step, proposal, pinned, note, sources_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?)`,
-      [v.workflow_name, v.kind, v.status, v.statement, v.why ?? "", v.next ?? "", v.step ?? null, v.proposal ?? "", j(v.sources), t, t]);
+      `INSERT INTO digest__knowledge (workflow_name, kind, status, statement, why, next, step, proposal, pinned, note, sources_json, run_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      [v.workflow_name, v.kind, v.status, v.statement, v.why ?? "", v.next ?? "", v.step ?? null, v.proposal ?? "", v.note ?? "", j(v.sources), v.run_id ?? null, t, t]);
     return this.knowledgeById(id)!;
   }
   updateKnowledge(id: number, v: { status?: string; statement?: string; why?: string; next?: string; step?: string | null; proposal?: string; sources?: any[]; pinned?: number; note?: string; replaced_by?: number | null }) {

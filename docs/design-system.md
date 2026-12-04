@@ -15,8 +15,9 @@ breaking them fails CI.
   item for the three. A new view of a workflow is a tab here, not a rail item.
 - **chief bot panel (`assistant.tsx`)**: A first-class column beside the page (not a floating bubble),
   full-width below `768px`.
-- **Knowledge (`pages/library.tsx`, 24.1)**: the rail item is a short list of ideas distilled from runs,
-  grouped by workflow. A row opens in the right-hand panel. The run's full takeaway stays on the run.
+- **Gists (`pages/library.tsx`, 24.2)**: the rail item lists the gists a person saved from finished runs,
+  grouped by workflow, with a workflow filter. A finished run suggests some and **Save gists** stores the ones
+  that were ticked, plus anything written in **Your own**. Nothing is stored before that.
 - **Workflow menu (`workflow-menu.tsx`, 23.1, 23.4)**: the same control sits in the top bar on Design,
   Runs and Schedules, beside those tabs. It opens a menu (name, description, a mark when the latest run
   failed). Runs and Schedules start with All workflows. It is not a new page and not a rail item.
