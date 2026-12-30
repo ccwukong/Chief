@@ -22,13 +22,14 @@ import { answerMcpAuth, beginMcpAuth, cancelMcpAuth, mcpAuthState, planMcpAuth }
 import { cancelMcpCommand, commandTemplate, mcpCommandState, runMcpCommand } from "../mcp-run.ts";
 import { sandboxStatus } from "../sandbox/sandbox.ts";
 import type { Store } from "../store/store.ts";
+import { today } from "../today.ts";
 import { TERMINAL_RUN } from "../store/types.ts";
 import { parseText, toYaml, validateWorkflow } from "../workflow/load.ts";
 import { describeInputs, mergeInputs, unansweredInputs, unansweredInputsMessage } from "../workflow/inputs.ts";
 import { describeCron, minuteKey, nextRun } from "../util/cron.ts";
 
 /** See /api/meta. Keep in step with REQUIRED_API in packages/web/src/app.tsx. */
-export const API_LEVEL = 19;
+export const API_LEVEL = 20;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -240,6 +241,8 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const ok = r.code === 0 && !r.spawnError;
     // Verified by reading the list back, not by the exit code.
     const after = ok ? await refreshMcp(store, [adapter.name], [req.cwd]) : null;
+    // 25.9: every other folder sees the change too; its list is read again without holding the answer up.
+    if (ok) void refreshMcp(store, [adapter.name], knownFolders(store, workspace()).filter((f) => f !== req.cwd)).catch(() => { /* read again when it is next needed */ });
     return [{ command: plan.command, ok, ran: true, ...out, after: after?.[adapter.name] ?? null }, ok ? 200 : 400];
   };
   app.post("/api/mcp/apply", async (c) => { const [json, status] = await applyMcp(await body(c)); return c.json(json, status); });
@@ -260,7 +263,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
       if (typed) values[v.name] = typed;
     }
     const req = presetRequest(p, String(b?.name ?? p.id).trim(), values, unitDir());
-    const [json, status] = await applyMcp({ adapter: b?.adapter, action: "add", name: req.name, transport: req.transport, command: req.command, args: req.args, url: req.url, env: req.env, header: req.header, dryRun: !!b?.dryRun });
+    const [json, status] = await applyMcp({ adapter: b?.adapter, action: "add", name: req.name, transport: req.transport, command: req.command, args: req.args, url: req.url, env: req.env, header: req.header, scope: req.scope, dryRun: !!b?.dryRun });
     return c.json(json, status);
   });
 
@@ -317,6 +320,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
       name: w.name, version: w.version, description: w.definition.description ?? null, nodes: w.definition.nodes.length,
       updated_at: w.updated_at, archived: w.archived_at != null, archived_at: w.archived_at, runs: store.countWorkflowRuns(w.id),
       input_sets: store.countInputSets(w.id),
+      asks: describeInputs(w.definition).length,
       last_run: latest.get(w.id) ?? null,
     })));
   });
@@ -612,8 +616,10 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     if (!store.getRun(runId)) throw new EngineError(`run ${runId} not found`);
     return c.json(store.messages(runId, { afterId: Number(c.req.query("after") ?? 0) || 0, nodeId: c.req.query("node") || undefined }));
   });
-  app.post("/api/runs", async (c) => {
-    const b = await body(c);
+  /** 25.1: what waits for the person, what is ready and what comes next. */
+  app.get("/api/today", (c) => c.json(today(store)));
+
+  const begin = async (b: any) => {
     if (typeof b.workflow !== "string") throw new EngineError("`workflow` is required");
     const target = store.getWorkflow(b.workflow);
     if (target?.archived_at) throw new EngineError(`workflow "${target.name}" is archived. Unarchive it to run it.`);
@@ -635,7 +641,49 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     }
     const run = startRun(store, b.workflow, inputs, b.budget ?? null, null, null, fromInputSet);
     launch(run.id);
-    return c.json(runDetail(store, run.id), 201);
+    return run;
+  };
+  app.post("/api/runs", async (c) => c.json(runDetail(store, (await begin(await body(c))).id), 201));
+
+  /**
+   * 25.4: a workflow run once. It is stored and run like any other, then archived, so it is on no list until the person
+   * keeps it (`/unarchive`). A name in use gets a number: running something once never changes a workflow.
+   */
+  const beginOnce = async (definition: any, inputs: unknown) => {
+    const wanted = typeof definition?.name === "string" ? definition.name : "";
+    let name = wanted;
+    for (let n = 2; name && store.getWorkflow(name); n++) name = `${wanted}-${n}`;
+    save({ ...definition, name }, {});
+    const wf = wfOr404(name);
+    let run;
+    try { run = await begin({ workflow: name, inputs }); } catch (e) { store.deleteWorkflow(wf.id); throw e; }
+    store.setWorkflowArchived(wf.id, true);
+    return run;
+  };
+  app.post("/api/runs/once", async (c) => {
+    const b = await body(c);
+    if (!b.definition || typeof b.definition !== "object") throw new EngineError("`definition` is required: the workflow to run once");
+    return c.json(runDetail(store, (await beginOnce(b.definition, b.inputs)).id), 201);
+  });
+
+  /** 25.3: the person's Start on Chief bot's card. One card starts one run, whoever asks again. */
+  const starting = new Set<number>();
+  app.post("/api/assistant/turns/:id/start", async (c) => {
+    const turnId = id(c.req.param("id"), "answer id");
+    const b = await c.req.json().catch(() => ({}));
+    const turn = store.assistantMessage(turnId);
+    if (!turn || turn.role !== "assistant") throw new EngineError(`answer ${turnId} not found`);
+    const before = turn.meta?.started_run ? store.getRun(turn.meta.started_run) : null;
+    if (before) return c.json(runDetail(store, before.id));
+    if (starting.has(turnId)) return c.json({ error: "this run is already being started" }, 409);
+    starting.add(turnId);
+    try {
+      const { run_offer: offer, proposal } = turn.meta ?? {};
+      if (!offer && !proposal) throw new EngineError("this answer does not offer a run");
+      const run = offer ? await begin({ workflow: offer.workflow, inputs: b?.inputs ?? offer.inputs }) : await beginOnce(proposal.definition, b?.inputs);
+      store.patchAssistantMeta(turnId, { started_run: run.id });
+      return c.json(runDetail(store, run.id), 201);
+    } finally { starting.delete(turnId); }
   });
   /** A new run of the workflow as it is now, with the old run's inputs. */
   app.post("/api/runs/:id/rerun", async (c) => {

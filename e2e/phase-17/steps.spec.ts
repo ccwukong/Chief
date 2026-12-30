@@ -352,7 +352,7 @@ test("E17.7-1 the designer offers Wait and Workflow, any step can be made option
   } finally { await srv.stop(); }
 });
 
-test("E17.8-1 Workflows is one place in the rail, with Design, Runs and Schedules as its views", async ({ chief, page }) => {
+test("E17.8-1 Workflows is one place in the rail, with Overview, Runs, Schedules and Advanced as its views", async ({ chief, page }) => {
   expect(chief.importWorkflow(CHILD).code).toBe(0);
   const srv = await chief.serve();
   try {
@@ -360,9 +360,10 @@ test("E17.8-1 Workflows is one place in the rail, with Design, Runs and Schedule
     await page.goto(srv.url);
     await expect(tid(page, "nav-workflows")).toContainText("Workflows");
     for (const gone of ["nav-runs", "nav-designer", "nav-schedules"]) await expect(tid(page, gone)).toHaveCount(0);
+    await tid(page, "nav-workflows").click();
     await expect(tid(page, "nav-workflows")).toHaveAttribute("aria-current", "page");
-    await expect(tid(page, "workflows-tabs").locator("a")).toHaveText(["Design", "Runs", "Schedules"]);
-    await expect(tid(page, "workflows-tab-runs")).toHaveAttribute("aria-current", "page");
+    await expect(tid(page, "workflows-tabs").locator("a")).toHaveText(["Overview", "Runs", "Schedules", "Advanced"]);
+    await expect(tid(page, "workflows-tab-workflows")).toHaveAttribute("aria-current", "page");
 
     await tid(page, "workflows-tab-designer").click();
     await expect(page).toHaveURL(/#\/designer/);
@@ -378,7 +379,7 @@ test("E17.8-1 Workflows is one place in the rail, with Design, Runs and Schedule
     await tid(page, "nav-workflows").click();
     await expect(tid(page, "page-schedules")).toBeVisible();
     await page.goto(`${srv.url}/#/workflows`);
-    await expect(tid(page, "page-designer")).toBeVisible();
+    await expect(tid(page, "page-workflows")).toBeVisible();
   } finally { await srv.stop(); }
 });
 

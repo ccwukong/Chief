@@ -38,7 +38,7 @@ export interface StepFixRequest {
   model?: string | null;
 }
 
-export function readReply(text: string): { text: string; workflow?: unknown; workflowError?: string; options?: AssistantOptions; schedule?: ScheduleProposal; scheduleError?: string; fix?: StepFixRequest; fixError?: string } {
+export function readReply(text: string): { text: string; workflow?: unknown; workflowError?: string; options?: AssistantOptions; schedule?: ScheduleProposal; scheduleError?: string; fix?: StepFixRequest; fixError?: string; run?: RunRequest; runError?: string } {
   const out: ReturnType<typeof readReply> = { text };
   const wf = [...text.matchAll(BLOCK("chief-workflow"))].at(-1);
   if (wf) {
@@ -67,8 +67,26 @@ export function readReply(text: string): { text: string; workflow?: unknown; wor
     if (read.fix) out.fix = read.fix;
     else out.fixError = read.error!;
   }
-  out.text = text.replace(BLOCK("chief-workflow"), "").replace(BLOCK("chief-options"), "").replace(BLOCK("chief-schedule"), "").replace(BLOCK("chief-fix"), "").replace(/\n{3,}/g, "\n\n").trim();
+  const rn = [...text.matchAll(BLOCK("chief-run"))].at(-1);
+  if (rn) {
+    const read = readRunBlock(rn[1]);
+    if (read.run) out.run = read.run;
+    else out.runError = read.error!;
+  }
+  out.text = text.replace(BLOCK("chief-run"), "").replace(BLOCK("chief-workflow"), "").replace(BLOCK("chief-options"), "").replace(BLOCK("chief-schedule"), "").replace(BLOCK("chief-fix"), "").replace(/\n{3,}/g, "\n\n").trim();
   return out;
+}
+
+/** A run the bot offers (25.3). Checked against the workflow's inputs, then started by the person's click, never by the bot. */
+export interface RunRequest { workflow?: string; inputs: Record<string, unknown> }
+
+export function readRunBlock(json: string): { run?: RunRequest; error?: string } {
+  let v: any;
+  try { v = JSON.parse(json); } catch (e: any) { return { error: `the chief-run block is not valid JSON: ${e.message}` }; }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "the chief-run block must hold one JSON object" };
+  if (v.workflow !== undefined && (typeof v.workflow !== "string" || !v.workflow.trim())) return { error: "`workflow` must be the name of a workflow" };
+  if (v.inputs !== undefined && (!v.inputs || typeof v.inputs !== "object" || Array.isArray(v.inputs))) return { error: "`inputs` must be one JSON object" };
+  return { run: { ...(v.workflow ? { workflow: v.workflow.trim() } : {}), inputs: v.inputs ?? {} } };
 }
 
 /** Shape only. The run, the step and the prompt are checked later, against the store. */
@@ -207,6 +225,26 @@ export const SCHEDULE_INSTRUCTIONS = [
   "",
 ];
 
+/** Shared by the designer and the panel elsewhere (25.3). */
+export const RUN_INSTRUCTIONS = [
+  "## Starting a workflow",
+  "You cannot start a run yourself, but you can offer one. When the person asks to run, start or do something that one of the workflows does, end your reply with a fenced block whose first line is ```chief-run holding one JSON object, and Chief shows it with a Start button:",
+  '- {"workflow": "weekly-summary", "inputs": {"summary": {"team": "north"}}} — the workflow\'s name, and the values the person gave, each at the path its input has in the list below. Leave `workflow` out only when this conversation is about one workflow.',
+  "- Fill in what the person said, or what one of the workflow's saved data sets holds when they name it. Leave out what you do not know: Chief asks the person for it. Never invent a value, and do not ask for one yourself first.",
+  "- One or two short sentences are enough: say what will run and with what. Do not do the workflow's work in your reply as well. Do not say it has started. Send no block when they only ask about a workflow, or when no workflow fits.",
+  "",
+];
+
+/** 25.8: a person gives names; the workflow finds the ids. */
+export const LOOK_THINGS_UP = [
+  "## Ask for names, look up the rest",
+  "- A workflow asks the person only for what they would say out loud: a name, a topic, a period, a choice. Never make an input, or ask the person in this conversation, for an id, a link, an account handle, a list of those, or a JSON object, when a step can find it with the agent's tools and MCP servers.",
+  "- Instead, make the first step an `agent` that finds them from the name and returns them in an `output-schema`, with what it was unsure about. Then, when a wrong match would spoil the rest, a `gate` of kind `input` whose `message` asks whether this is right and whose `summary` is what was found; the steps after it read both the findings ({{nodes.<find id>.output}}) and the correction ({{nodes.<gate id>.output.text}}). Leave the gate out when a wrong match would be obvious and harmless.",
+  "- When which things to look at is itself the question (which places matter, what is worth reading), let the step work it out from what the person takes part in or has used lately, and say in its result what it left out.",
+  '- Declare every input that is left in `input-fields` at the top level: [{"path": "summary.team", "label": "Team", "type": "text", "required": true, "description": "Its name, as you would say it"}]. `type` is text, long-text, number, yes-no, choose-one or choose-many (the last two with `options`: [{"label": "…", "value": "…"}]). Give a default in `inputs` wherever a sensible one exists, and mark `required` only what the workflow cannot do without. The best workflow asks for nothing.',
+  "",
+];
+
 /** A failed step on the run in view (22.1). Chief writes it onto that run; the person presses Resume. */
 export const FIX_INSTRUCTIONS = [
   "## Fixing a failed step",
@@ -260,16 +298,18 @@ export const DESIGN_INSTRUCTIONS = [
   "- Change what was asked and nothing else. Do not reword prompts, rename steps or drop fields the person did not ask you to touch.",
   "- Prompts are yours to write and rewrite: a step's `prompt` is plain language for another agent, and writing a good one is most of the job. Make it specific: what to look at, what to produce, what not to do.",
   "- When the request leaves a real choice open (which of several designs, which data, where a person should be asked), or when you see an improvement worth making that was not asked for, do not guess: make the part that is clear, and offer the choice. End your reply with a block whose first line is ```chief-options holding {\"question\": \"…\", \"options\": [\"…\", \"…\"]}: two to four short options, each a complete instruction you can carry out as it is written. The person picks one or types something else, so do not add an \"other\" option yourself. Offer options only when they help; most replies need none.",
-  "- You have no tools. You cannot run the workflow, read files or reach any service, and you must not pretend to. You cannot write script files either.",
+  "- You have no tools. You cannot run the workflow (you can offer to, below), read files or reach any service, and you must not pretend to. You cannot write script files either.",
   "",
+  ...RUN_INSTRUCTIONS,
   ...SCHEDULE_INSTRUCTIONS,
   ...ASK_WHEN_THIN,
+  ...LOOK_THINGS_UP,
   ...WORKFLOW_FORMAT,
   "Each step is its own agent session: steps share stored results, not a conversation. Chief adds the instructions about returning JSON and reporting changes made, so prompts need not ask for them.",
   "Leave these alone, exactly as they are and never on a new step: `model` and `agent` (the person picks them from the agent CLI's lists), and a check's `sandbox` (the person grants and approves it). When asked for one of them, say where it is set: the step's panel in the designer.",
 ].join("\n");
 
-export const DESIGN_REMINDER = "Reply as before: a few sentences; when the canvas should change, the COMPLETE workflow in a ```chief-workflow block at the end; when a schedule should be added or changed, a ```chief-schedule block; options in a ```chief-options block only when a choice is really open.";
+export const DESIGN_REMINDER = "Reply as before: a few sentences; when the canvas should change, the COMPLETE workflow in a ```chief-workflow block at the end; when a schedule should be added or changed, a ```chief-schedule block; when they ask to run it, a ```chief-run block; options in a ```chief-options block only when a choice is really open.";
 
 export function describeCanvas(v: { definition: any; version: number | null; baseDir: string | null; servers: { name: string; status: string }[]; taken: string[]; schedules?: { id: number; cron: string; inputs: any; enabled: boolean; missed?: string }[] }): string {
   const def = withoutLayout(v.definition);

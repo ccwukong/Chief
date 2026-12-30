@@ -74,7 +74,7 @@ material.
 |---|---|---|
 | In the designer | The workflow **on the canvas** exactly as it is now, valid or not: steps, prompts, schemas, edges, inputs, budget, the workflow's validity errors, the MCP servers the CLI reports for its folder, its schedules with their `#id`s, and the workflow names already taken | `describeCanvas()` |
 | On a run's page | That run described in full: the steps as drawn, each attempt with its status, the prompt it was sent, its result, the text it wrote besides the result, tool calls, gate questions and answers, side effects, and the events of note | `describeRun()` |
-| Anywhere else | Chief as a whole: every workflow with its steps, every schedule with its `#id`, the newest 20 runs with status and error, and the gates waiting for the person | `describeOverview()` |
+| Anywhere else | Chief as a whole: every workflow with its description, its steps, the inputs it asks for and its saved data sets, every schedule with its `#id`, the newest 20 runs with status and error, and the gates waiting for the person | `describeOverview()` |
 
 On a run's page and in the designer it is also given **Chief as a whole** (`describeOverview`), so a question
 asked while designing ("which runs failed?") is answered about this machine instead of refused. That was a
@@ -109,14 +109,15 @@ A `chief-schedule` block carries `cron`, `inputs`, `enabled` and, since 21.1, `m
 `"catch-up"`). Since 21.7 a new schedule catches up unless it says `"skip"`, and the bot is told to say so for
 something only worth running on time, such as a reminder at a set hour. Its workflow format includes `max-concurrent` (21.2) for runs that must not overlap.
 
-The last block of each kind wins, and the blocks are removed from the prose the person reads. There are five
-outcomes. Prose and the choices change nothing; a workflow, a schedule and a step correction do.
+The last block of each kind wins, and the blocks are removed from the prose the person reads. There are six
+outcomes. Prose, the choices and an offered run change nothing; a workflow, a schedule and a step correction do.
 
 | In the reply | Means | Checked by | Written by |
 |---|---|---|---|
 | prose | An answer, an explanation, a question back | — | nowhere |
 | a `chief-workflow` block | The **complete** workflow | `checkProposal()` | the page, through the canvas, then the designer's autosave |
 | a `chief-schedule` block | One schedule to create, change or delete | `checkScheduleReply()`, `checkSchedule()`, the cron parser | the server, immediately, through the same functions the Schedules page uses |
+| a `chief-run` block (25.3) | A run to **offer**: a workflow and the values the person gave | `readRunBlock()`, then `checkRunReply()`: the workflow exists and is not archived, and it asks for every value given | nobody, until the person presses **Start** on the card. A value still needed opens the start form with the rest filled in. One card starts one run |
 | a `chief-options` block | Two to six short choices to offer the person | `readReply()` (truncated to six) | the panel, as buttons |
 | a `chief-fix` block | A new prompt (and, only when the failure is the model, a model) for one agent step of the **open, stopped** run | `readFixBlock()`, then the same checks as changing the step on the run page | the server, immediately, through `changeStep`. The workflow in the designer is not changed, and the run does not start: the person presses Resume. The card's **Undo** puts the previous prompt and model back |
 
@@ -126,8 +127,9 @@ if the canvas has not been edited by hand in the meantime. The designer's own au
 there is one way a workflow is written. Each change is listed under the answer with **Undo**.
 
 **Outside the designer**, the same block is a **proposal**: a new workflow, checked against an empty
-definition, offered in a card with the step count, and created with one click that opens it in the designer.
-Nothing exists until the person presses that. This is the half that was missing until 2026-11-23, when
+definition, offered in a card with one sentence per step. **Run it once** (25.4) starts it and keeps it off the
+list of workflows; its run has **Keep this workflow**. **Create it and open the designer** stores it on the list.
+Nothing exists until the person presses one of them. This is the half that was missing until 2026-11-23, when
 asking for a workflow from the run list got "chief hasn't given me a format for workflow changes in this
 conversation" — true, and useless.
 
@@ -138,7 +140,7 @@ recoverable in place, so the answer records what went and what to write to bring
 
 **One correction, not a loop.** If a block is not acceptable, chief sends the reasons back to the same
 session and asks for that block again — once. If the corrected block does not come, the reasons are still
-kept and shown to the person (`change_error`, `proposal_error`, `schedule_error`), because "nothing was
+kept and shown to the person (`change_error`, `proposal_error`, `schedule_error`, `run_offer_error`), because "nothing was
 changed" without a reason is a dead end.
 
 ### What a change may not touch
@@ -336,6 +338,7 @@ Errors are the CLI's words plus chief's reading of them (`explainAgentError`), b
 - **No autonomous change.** A workflow changes only through a block chief checked and the page applied, and
   a schedule only through a block chief checked. The bot cannot edit the database, the files or the CLI's
   configuration.
+- **No run of its own.** It offers a run; the button that starts it is the person's (decision 12, 25.3).
 - **No MCP configuration.** The servers are the CLI's; chief reads them and holds none of its own.
 - **No script files.** It can put a check that runs a script in a workflow, but it cannot create the script. It no longer proposes `script` steps (20.10); it leaves existing ones as they are.
 - **No use-case logic.** Nothing in `ask.ts` or `assistant-design.ts` knows what a workflow is for; the

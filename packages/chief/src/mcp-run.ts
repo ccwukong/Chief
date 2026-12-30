@@ -144,6 +144,6 @@ export function cancelMcpCommand(id: string): CmdRun {
 export function commandTemplate(store: Store, adapterName: string): string {
   const bin = adapterBin(store, adapterName);
   return adapterName === "claude-code"
-    ? `${bin} mcp add --transport stdio <name> -- npx -y <package>`
+    ? `${bin} mcp add --scope user --transport stdio <name> -- npx -y <package>`
     : `${bin} mcp add <name> npx -y <package>`;
 }

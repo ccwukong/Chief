@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, test as base, type Server, roomyLayout, openInputSetPanel } from "../helpers";
+import { expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, pressRun } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -55,15 +55,19 @@ nodes:
 
   await page.goto(srv.url + "/#/designer/review");
   await expect(tid(page, "flow-node-review")).toBeVisible();
+  // 25.2: Run asks for what is missing instead of failing on it.
   await tid(page, "btn-run").click();
-  await expect(tid(page, "designer-error")).toContainText("inputs.prlink");
-  await expect(tid(page, "start-run")).toHaveCount(0);
-  await expect(tid(page, "tab-workflow")).toHaveAttribute("aria-selected", "true");
+  await expect(tid(page, "start-run-inputs-repo-input")).toHaveValue("my-org/app");
+  await expect(tid(page, "start-run-start")).toBeDisabled();
+  await expect(tid(page, "start-run-hint")).toContainText("Still needed");
+  await page.keyboard.press("Escape");
+  await expect(tid(page, "start-run-panel")).toHaveCount(0);
+  await tid(page, "tab-workflow").click();
   await tid(page, "wf-inputs-adopt").click();
   await expect(tid(page, "wf-input-field-0")).toBeVisible();
   await tid(page, "wf-field-value-0-input").fill("https://x/pull/8");
   await expect.poll(async () => (await srv.api("GET", "/api/workflows/review")).body.definition.inputs?.prlink).toBe("https://x/pull/8");
-  await tid(page, "btn-run").click();
+  await pressRun(page);
   await expect(page).toHaveURL(/#\/runs\/2$/);
   await expect(tid(page, "run-status")).toHaveText("completed");
   expect(chief.calls()[1].prompt).toContain("Review https://x/pull/8 in my-org/app");
@@ -74,7 +78,7 @@ nodes:
   await tid(page, "wf-inputs-adopt").click();
   await tid(page, "wf-field-value-0-input").fill("everyone");
   await expect.poll(async () => (await srv.api("GET", "/api/workflows/plain")).body.definition.inputs).toEqual({ who: "everyone" });
-  await tid(page, "btn-run").click();
+  await pressRun(page);
   await expect(page).toHaveURL(/#\/runs\/3$/);
   await expect(tid(page, "run-status")).toHaveText("completed");
   expect(chief.calls()[2].prompt).toContain("hello everyone");

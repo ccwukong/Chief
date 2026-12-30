@@ -14,7 +14,7 @@ test("E10.1-1 one window from the app's own server, and a second launch does not
   const d = await desktop.launch();
   expect(d.page.url()).not.toMatch(/^file:/);
   expect(await d.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()))).toEqual(["Chief"]);
-  await expect(d.page.getByRole("link", { name: "Runs" }).first()).toBeVisible({ timeout: 15_000 });
+  await expect(d.page.getByRole("link", { name: "Today" }).first()).toBeVisible({ timeout: 15_000 });
   const meta = await d.api("/api/meta");
   expect(meta.api).toBeGreaterThanOrEqual(14);
   expect(meta.adapters.length).toBeGreaterThan(0);
@@ -272,7 +272,7 @@ test("E10.5-1 the .dmg holds an ad-hoc signed app, and a copy of it outside the 
   }
   try {
     const d = await desktop.launch({ executable: join(copy, "Contents/MacOS/Chief") });
-    await expect(d.page.getByRole("link", { name: "Runs" }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(d.page.getByRole("link", { name: "Today" }).first()).toBeVisible({ timeout: 20_000 });
     expect(d.log()).toContain(join(copy, "Contents/Resources/server/chief.mjs"));
     expect((await d.api("/api/meta")).adapters.length).toBeGreaterThan(0);
     const view = await d.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((i) => i.label === "View")!.submenu!.items.map((i) => i.label));

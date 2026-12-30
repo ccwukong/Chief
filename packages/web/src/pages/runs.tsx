@@ -5,6 +5,7 @@ import { ConfirmDeleteRuns, ErrorBox, FINISHED, go, hashQuery, Pager, PanelResiz
 import { InputSetPanel, inputSetMissing, useInputSets, type InputSet } from "../input-sets";
 import { RunDetail } from "./run-detail";
 import { usePolling } from "../polling";
+import { RunButton } from "../start-run";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../components/ui/table";
@@ -239,6 +240,7 @@ export function Runs({ openId = null, focus, onFocus }: { openId?: number | null
                 <TrashButton testid="runs-delete" disabled={!selected.size}
                   label={selected.size ? `Delete ${selected.size} selected run${selected.size === 1 ? "" : "s"}` : "Delete the selected runs"}
                   title={selected.size ? "Delete the ticked runs…" : "Tick finished runs to delete them"} onClick={() => setConfirming([...selected].sort((a, b) => a - b))} />
+                {focus && !noAgent && <RunButton workflow={focus} testid="runs-start" variant="default" />}
               </div>
             </div>
             <div className="overflow-x-auto rounded border border-slate-200 bg-surface">

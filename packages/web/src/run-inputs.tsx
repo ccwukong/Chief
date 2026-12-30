@@ -283,13 +283,15 @@ export function InputFormWithJson({ fields, text, setText, stem, disabled, child
 }
 
 /** Every field, always shown (never folded away). Whether a run may start is `missingRequired`'s call, not this form's. */
-export function InputForm({ fields, value, onChange, stem = "input", disabled, note }: {
+export function InputForm({ fields, value, onChange, stem = "input", disabled, note, plain = false }: {
   fields: InputField[];
   value: Obj;
   onChange: (next: Obj) => void;
   stem?: string;
   disabled?: boolean;
   note?: (f: InputField) => string | undefined;
+  /** For someone starting a run, not designing one (25.2): no placeholder names. */
+  plain?: boolean;
 }) {
   const one = (f: InputField) => {
     const n = note?.(f);
@@ -301,7 +303,7 @@ export function InputForm({ fields, value, onChange, stem = "input", disabled, n
         <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
           <span className="text-sm font-semibold">{labelOf(f)}</span>
           {f.required && <span className="text-red-700" title="needs a value">*</span>}
-          {showPath(f) && <code className="mono text-2xs text-slate-500">{`{{inputs.${f.path}}}`}</code>}
+          {!plain && showPath(f) && <code className="mono text-2xs text-slate-500">{`{{inputs.${f.path}}}`}</code>}
           {fromWorkflow && (
             <span data-testid={`${stem}-from-workflow-${f.path}`} className="rounded bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-600"
               title="The value the workflow itself holds. Change it for this run, or leave it.">workflow default</span>
@@ -319,7 +321,7 @@ export function InputForm({ fields, value, onChange, stem = "input", disabled, n
     <div data-testid={`${stem}-form`} data-fields={fields.length}>
       {sections.map((g, i) => (
         <div key={g.section ?? `top-${i}`} className="min-w-0">
-          {g.section && fields.length > 1 && <div data-testid={`${stem}-section-${g.section}`} className="mb-1 mt-1 text-2xs font-semibold uppercase tracking-wide text-slate-500">{g.section}</div>}
+          {!plain && g.section && fields.length > 1 && <div data-testid={`${stem}-section-${g.section}`} className="mb-1 mt-1 text-2xs font-semibold uppercase tracking-wide text-slate-500">{g.section}</div>}
           {g.fields.map(one)}
         </div>
       ))}

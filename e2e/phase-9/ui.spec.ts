@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { chooseWorkflow, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showSettings, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet } from "../helpers";
+import { chooseWorkflow, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showSettings, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet, pressRun } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -703,7 +703,7 @@ test("E9.10-1 there is no Save button: a workflow built in the designer exists a
 
   await stepTab(page);
   await tid(page, "node-model").selectOption("opus");
-  await tid(page, "btn-run").click();
+  await pressRun(page);
   await expect(page).toHaveURL(/#\/runs\/1$/);
   await expect(tid(page, "run-status")).toHaveText("completed");
   expect(chief.calls()[0].argv[chief.calls()[0].argv.indexOf("--model") + 1]).toBe("opus");
@@ -1983,19 +1983,18 @@ test("E9.36-1 a waiting gate is answered inside the row of its step", async ({ c
   const check = await id("check");
 
   await showStep(page, "check");
-  const form = tid(page, "timeline").locator('[data-reason="node"][data-kind="input"]');
+  const form = tid(page, "gate-notice").locator('[data-reason="node"][data-kind="input"]');
   await expect(form).toBeVisible();
-  await expect(tid(page, `node-gate-${check}`).locator("[data-reason]")).toHaveCount(1);
+  await expect(tid(page, `node-gate-${check}`)).toContainText("at the top of this page");
   await expect(page.locator("[data-reason]")).toHaveCount(1);
   const [f, g] = [(await form.boundingBox())!, (await tid(page, `node-run-${check}`).boundingBox())!];
-  expect(f.y, "the form sits under its step's row").toBeGreaterThan(g.y);
+  expect(f.y, "the question is above the steps (25.5)").toBeLessThan(g.y);
   await expect(tid(page, `node-out-${check}`)).toHaveText("(waiting for your answer)");
   const order = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="node-tab-"]')].map((t) => t.getAttribute("data-node-id")));
   expect(order).toEqual(["plan", "check"]);
 
   await expect(tid(page, "gate-notice")).toContainText("waiting for your answer at step check");
   expect((await tid(page, "gate-notice").boundingBox())!.y, "the notice is above the steps").toBeLessThan((await tid(page, "node-tabs").boundingBox())!.y);
-  await tid(page, "gate-notice-go").click();
   await expect(form).toBeInViewport();
 
   await tid(page, "gate-text").fill("all good");
@@ -2558,9 +2557,9 @@ edges: [planner -> runner]
   await expect(tid(page, "help-text-wf-inputs")).toContainText("What a run of this workflow is asked for");
   await page.keyboard.press("Escape");
 
-  await tid(page, "btn-run").click();
+  await pressRun(page);
   await expect(tid(page, "run-status")).toHaveText("completed");
-  await expect(tid(page, "start-run")).toHaveCount(0);
+  await expect(tid(page, "start-run-panel")).toHaveCount(0);
   expect(chief.calls()[0].prompt).toContain("Plan https://x/pull/1");
   expect(chief.calls()[1].prompt).toContain("Run in mode dry");
 });
@@ -3348,7 +3347,7 @@ test("E15.56-1 an MCP command is run from a box you can edit, and its output is 
   await expect(tid(page, "settings-mcp-command-grok-build")).toHaveCount(0);
 
   const line = tid(page, "mcp-command-line-claude-code");
-  await expect(line).toHaveValue(/mcp add --transport stdio <name> -- npx -y <package>/);
+  await expect(line).toHaveValue(/mcp add --scope user --transport stdio <name> -- npx -y <package>/);
 
   await line.fill(`${fake} mcp add --transport stdio slack -- npx -y @modelcontextprotocol/server-slack`);
   await tid(page, "mcp-command-run-claude-code").click();
@@ -3473,7 +3472,7 @@ test("E15.64-1 the CLI's own command is editable in place, runs on demand, and i
   await expect(box).toBeVisible();
 
   const line = tid(page, "mcp-command-line-claude-code");
-  await expect(line).toHaveValue(/mcp add --transport stdio <name> -- npx -y <package>/);
+  await expect(line).toHaveValue(/mcp add --scope user --transport stdio <name> -- npx -y <package>/);
   await expect(box).toContainText("no shell, no variables, no pipes");
 
   await line.fill(`${fake} mcp add --transport stdio slack -- npx -y @modelcontextprotocol/server-slack`);

@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useState } from "react";
+import { get, getPage } from "../api";
+import { stepsInWords, type StepWords } from "../plain-words";
+import { usePolling } from "../polling";
+import { type InputField } from "../run-inputs";
+import { RunButton } from "../start-run";
+import { ErrorBox, go, Status } from "../ui";
+import { ScheduleThis } from "../when-picker";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+
+/** Workflows in words (25.7): the list, or one of them. The canvas is the Advanced tab. */
+export function WorkflowPage({ name, onMissing }: { name: string | null; onMissing: () => void }) {
+  return name ? <OneWorkflow key={name} name={name} onMissing={onMissing} /> : <WorkflowList />;
+}
+
+function WorkflowList() {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => get("/api/workflows").then(setRows).catch((e) => setError(e.message)), []);
+  usePolling(load, 5000, [load]);
+  return (
+    <div className="page-width py-6" data-testid="page-column">
+      <h1 className="mb-3 text-xl font-semibold">Workflows</h1>
+      <ErrorBox error={error} />
+      {rows?.length === 0 && (
+        <p data-testid="workflows-empty" className="text-sm text-slate-600">No workflows yet. <a className="text-primary underline" href="#/today">Say what you want done</a> and keep the ones worth repeating, or draw one with New workflow.</p>
+      )}
+      {!!rows?.length && (
+        <Card className="p-0" data-testid="workflows-list">
+          {rows.map((w) => (
+            <div key={w.name} data-testid={`workflow-row-${w.name}`} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-3 py-3 text-sm last:border-b-0">
+              <span className="min-w-[12rem] flex-1">
+                <a className="font-medium hover:underline" href={`#/workflows/${encodeURIComponent(w.name)}`}>{w.name}</a>
+                <span className="line-clamp-2 text-slate-600">{w.description || "No description."}</span>
+              </span>
+              {w.last_run && <a href={`#/runs/${w.last_run.id}/full`} title={`Its latest run, #${w.last_run.id}`}><Status value={w.last_run.status} /></a>}
+              <RunButton workflow={w.name} testid={`workflow-run-${w.name}`} />
+            </div>
+          ))}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+const WHO: Record<StepWords["who"], { text: string; tone: string }> = {
+  agent: { text: "Agent", tone: "bg-accent text-primary" },
+  you: { text: "You", tone: "bg-amber-100 text-amber-900" },
+  chief: { text: "Chief", tone: "bg-slate-100 text-slate-700" },
+};
+
+/** Shared with Chief bot's card for a workflow it proposes. */
+export function StepList({ steps, compact = false }: { steps: StepWords[]; compact?: boolean }) {
+  return (
+    <ol className={compact ? "space-y-1" : "space-y-2.5"}>
+      {steps.map((s) => (
+        <li key={s.id} data-testid={`step-words-${s.id}`} data-who={s.who} className="flex min-w-0 items-start gap-2">
+          <span className={`mt-px w-12 shrink-0 rounded px-1 py-0.5 text-center text-2xs font-semibold ${WHO[s.who].tone}`}>{WHO[s.who].text}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {s.text}
+            {!compact && s.notes.map((n) => <span key={n} className="block text-xs text-slate-500">{n}</span>)}
+            {s.inner.length > 0 && <span className="mt-1.5 block"><StepList steps={s.inner} compact={compact} /></span>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function OneWorkflow({ name, onMissing }: { name: string; onMissing: () => void }) {
+  const [w, setW] = useState<any | null>(null);
+  const [last, setLast] = useState<any | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    get(`/api/workflows/${encodeURIComponent(name)}`).then(setW).catch((e) => { if (/not found/.test(e.message)) onMissing(); setError(e.message); });
+  }, [name]);
+  const loadLast = useCallback(() => getPage(`/api/runs?workflow=${encodeURIComponent(name)}`, 1, 1).then(({ items }) => setLast(items[0] ?? null)).catch(() => {}), [name]);
+  usePolling(loadLast, 5000, [loadLast]);
+
+  if (!w) return <div className="page-width py-6" data-testid="page-column"><ErrorBox error={error} />{error ? <a className="text-sm text-primary underline" href="#/workflows">All workflows</a> : <p className="text-sm text-slate-500">Loading…</p>}</div>;
+  const fields: InputField[] = w.input_refs ?? [];
+  // It can run by itself when nothing it asks for is missing without the person.
+  const alone = fields.every((f) => f.has_default || (f.declared && !f.required));
+  const values = last?.status === "completed" && last.inputs ? last.inputs : {};
+  const change = () => { go(`/designer/${encodeURIComponent(name)}`); window.dispatchEvent(new CustomEvent("chief:open-assistant")); };
+  return (
+    <div className="page-width py-6" data-testid="page-column">
+      <div className="mb-1 flex flex-wrap items-start gap-3">
+        <h1 className="min-w-0 flex-1 text-xl font-semibold [overflow-wrap:anywhere]" data-testid="workflow-title">{w.name}</h1>
+        {w.archived ? <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-700" data-testid="workflow-archived">Archived: not on your list</span> : <RunButton workflow={w.name} testid="workflow-run" variant="default" />}
+      </div>
+      <p className="mb-5 max-w-3xl text-sm text-slate-700" data-testid="workflow-description">{w.definition.description || "No description yet."}</p>
+
+      <Card className="mb-5" data-testid="workflow-steps">
+        <h2 className="mb-3 text-sm font-semibold text-slate-700">What it does</h2>
+        <div className="text-sm"><StepList steps={stepsInWords(w.definition)} /></div>
+        <Button variant="link" type="button" className="mt-3 h-auto px-0" data-testid="workflow-change" onClick={change}>Change it with Chief bot</Button>
+      </Card>
+
+      <Card className="mb-5" data-testid="workflow-asks">
+        <h2 className="mb-2 text-sm font-semibold text-slate-700">What it asks you for</h2>
+        {fields.length === 0 ? <p className="text-sm text-slate-600">Nothing. Press Run and it starts.</p> : (
+          <ul className="space-y-1.5 text-sm">
+            {fields.map((f) => (
+              <li key={f.path} data-testid={`workflow-asks-${f.path}`}>
+                <span className="font-medium">{f.label}</span>
+                <span className="text-slate-500">{f.has_default && f.default !== "" ? ", already filled in" : f.required || !f.declared ? "" : ", optional"}</span>
+                {f.description && <span className="block text-xs text-slate-500">{f.description}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {last && (
+        <Card className="mb-5" data-testid="workflow-last">
+          <h2 className="mb-2 text-sm font-semibold text-slate-700">Last time</h2>
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <Status value={last.status} />
+            <span className="text-slate-600">{new Date(last.created_at).toLocaleString()}</span>
+            <a className="text-primary underline" href={`#/runs/${last.id}/full`}>{last.status === "completed" ? "Read the result" : last.status === "waiting_gate" ? "Answer it" : "Open it"}</a>
+          </div>
+        </Card>
+      )}
+
+      {!w.archived && (alone || Object.keys(values).length > 0) && (
+        <Card className="mb-5"><ScheduleThis workflow={w.name} inputs={values} title="Run it by itself" /></Card>
+      )}
+    </div>
+  );
+}

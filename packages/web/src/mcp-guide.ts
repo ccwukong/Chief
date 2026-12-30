@@ -15,11 +15,11 @@ export const MCP_GUIDE: Record<string, McpGuide> = {
   "claude-code": {
     where: "Claude Code's own configuration, written by `claude mcp`: local scope applies to this folder, user scope to every folder.",
     add: [
-      "claude mcp add --transport stdio <name> -- npx -y <package>",
-      'claude mcp add --transport http <name> https://example.com/mcp --header "Authorization: Bearer …"',
+      "claude mcp add --scope user --transport stdio <name> -- npx -y <package>",
+      'claude mcp add --scope user --transport http <name> https://example.com/mcp --header "Authorization: Bearer …"',
     ],
     remove: "claude mcp remove <name>",
-    note: "Add --scope user to reach every folder, or leave it out to keep the server to the folder you are in. A claude.ai connector is not one of these: it is a connection your account provides, authenticated per connector at claude.ai/customize/connectors.",
+    note: "`--scope user` reaches every folder; leave it out to keep the server to the folder you are in. A claude.ai connector is not one of these: it is a connection your account provides, authenticated per connector at claude.ai/customize/connectors.",
   },
   antigravity: {
     where: "Antigravity's own configuration (`agy mcp`), one list for every folder.",

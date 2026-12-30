@@ -181,7 +181,7 @@ test("E16.13-1 a takeaway teaches: ideas with why and when, a question to check 
     await expect(tid(page, "gist-why")).toContainText("suggest a few gists");
     const write = tid(page, "gist-suggest-write");
     await expect(write).toHaveText("Suggest gists");
-    expect((await box.boundingBox())!.y).toBeLessThan((await tid(page, "run-result").boundingBox())!.y);
+    expect((await box.boundingBox())!.y, "the result comes first (25.5)").toBeGreaterThan((await tid(page, "run-result").boundingBox())!.y);
     await expect(tid(page, "run-takeaway")).toHaveCount(0);
     await write.click();
 

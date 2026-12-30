@@ -11,6 +11,7 @@ import { SHOW_BUDGETS } from "../features";
 import { useAppTheme } from "../theme";
 import { autoLayout, cleanNode, newNode, placeNodes, type NodeDef } from "../designer/model";
 import { designerBridge } from "../designer/bridge";
+import { startRun } from "../start-run";
 import { NodePanel } from "../designer/panel";
 import { AsyncButton, COMPACT_BELOW, ErrorBox, go, Help, Modal, PanelResizeHandle, Spinner, readDraft, removeDraft, TrashButton, useDraft, useRightPanelResize, useWindowWidth, writeDraft } from "../ui";
 import { FieldInput, getPath, inferFieldType, inputRefsOf, parseInputs, setInputPath } from "../run-inputs";
@@ -633,7 +634,7 @@ function DesignerInner({ name }: { name: string | null }) {
   const run = async () => {
     const name = await readyToRun();
     if (!name) return;
-    try { const d = await api("POST", "/api/runs", { workflow: name, inputs: {} }); go(`/runs/${d.run.id}`); }
+    try { await startRun({ workflow: name }); }
     catch (e: any) { setError(e.message); setTab("workflow"); }
   };
 

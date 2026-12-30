@@ -9,22 +9,29 @@ breaking them fails CI.
 - **Left navigation rail (`app.tsx`)**: Fixed `72px` icon-and-caption rail on `md:` and wider, with no
   expand/collapse control. Below `768px` (`md`), it collapses into a slide-over menu opened from the
   top mobile bar.
-- **Workflows tab strip (`app.tsx`, 17.8)**: on `#/designer`, `#/runs` and `#/schedules` three links
-  (**Design**, **Runs**, **Schedules**) sit at the left of the header bar, before the page's own controls;
+- **Workflows tab strip (`app.tsx`, 17.8)**: on `#/workflows`, `#/runs`, `#/schedules` and `#/designer` four links
+  (**Overview**, **Runs**, **Schedules**, **Advanced**) sit at the left of the header bar, before the page's own controls;
   below `768px`, where there is no header bar, they are a row of their own above the page. The rail has one
-  item for the three. A new view of a workflow is a tab here, not a rail item.
+  item for the four. A new view of a workflow is a tab here, not a rail item.
 - **chief bot panel (`assistant.tsx`)**: A first-class column beside the page (not a floating bubble),
   full-width below `768px`.
+- **Today (`pages/today.tsx`, 25.1)**: the default page. One box, then what needs the person, what is ready to
+  read, what comes next, and the workflows. A group with nothing in it is not drawn.
+- **The answer first (25.5, 25.7)**: a page opens on what the person came for (a question, a result, a description in
+  words). The machinery is one press away: **How it ran** on a run, **Advanced** for a workflow.
+- **Starting a run (`start-run.tsx`, 25.2)**: every Run button goes through `startRun`: at once when nothing is
+  asked, else one side panel. Do not add a second start form.
+- **Times (`when-picker.tsx`, 25.6)**: days and a time in words; the cron expression is the second way in.
 - **Gists (`pages/library.tsx`, 24.2)**: the rail item lists the gists a person saved from finished runs,
   grouped by workflow, with a workflow filter. A finished run suggests some and **Save gists** stores the ones
   that were ticked, plus anything written in **Your own**. Nothing is stored before that.
-- **Workflow menu (`workflow-menu.tsx`, 23.1, 23.4)**: the same control sits in the top bar on Design,
-  Runs and Schedules, beside those tabs. It opens a menu (name, description, a mark when the latest run
+- **Workflow menu (`workflow-menu.tsx`, 23.1, 23.4)**: the same control sits in the top bar on Overview,
+  Runs, Schedules and Advanced, beside those tabs. It opens a menu (name, description, a mark when the latest run
   failed). Runs and Schedules start with All workflows. It is not a new page and not a rail item.
   New workflow is the button beside it.
 - **Block panel (`designer/panel.tsx`, 23.2)**: a selected block shows the one field that defines it.
   **When it runs** and **How far it may reach** start closed on that same panel.
-- **Optional left secondary column** (e.g., `palette` on Workflows › Design):
+- **Optional left secondary column** (e.g., `palette` on Workflows › Advanced):
   - Width `w-56` (`224px`) when expanded on `lg:` (`>= 1024px`).
   - Collapsed strip (`w-9`) shown when closed **and** below `1024px` (`lg:hidden`), so tablet widths
     (`768–1023px`) never lose the column.

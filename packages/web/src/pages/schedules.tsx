@@ -3,6 +3,7 @@ import { api, get, getPage } from "../api";
 import { AsyncButton, ErrorBox, Field, Help, Modal, Pager, readDraft, TrashButton, useDraft, writeDraft } from "../ui";
 import { InputFormWithJson, missingRequired, parseInputs, templateText, type InputField } from "../run-inputs";
 import { usePolling } from "../polling";
+import { WhenPicker } from "../when-picker";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Card } from "../components/ui/card";
@@ -110,7 +111,8 @@ export function Schedules({ focus }: { focus: string }) {
         </p>
         <div className="flex flex-wrap items-start gap-3">
           <div className="min-w-[14rem] flex-1">
-            <Field label="When" help="schedule-cron" hint="Five fields: minute hour day month weekday, local time.">
+            <div className="mb-2"><WhenPicker cron={cron} testid="schedule-when" onChange={(c) => { setCron(c); setFormError(null); }} /></div>
+            <Field label="Or as a cron expression" help="schedule-cron" hint="Five fields: minute hour day month weekday, local time.">
               <Input className="mono" data-testid="schedule-cron"  placeholder="0 9 * * 1-5" value={cron}
                 onChange={(e) => { setCron(e.target.value); setFormError(null); }} />
             </Field>

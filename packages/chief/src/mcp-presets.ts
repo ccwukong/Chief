@@ -89,7 +89,8 @@ const written = (v: PresetValue, value: string) => (v.format ? v.format.replace(
 export function presetRequest(p: Preset, name: string, values: Record<string, string>, cwd: string): McpWriteRequest {
   const val = (v: PresetValue) => written(v, values[v.name] ?? placeholder(v));
   return {
-    action: "add", name, cwd, transport: p.transport,
+    // 25.9: without a scope Claude Code keeps the server for this one folder; a CLI without scopes ignores it.
+    action: "add", name, cwd, transport: p.transport, scope: "user",
     ...(p.transport === "stdio" ? { command: p.command, args: p.args ?? [] } : { url: p.url }),
     env: p.values.filter((v) => v.kind === "env").map((v) => `${v.name}=${val(v)}`),
     header: p.values.filter((v) => v.kind === "header").map((v) => `${v.name}: ${val(v)}`),

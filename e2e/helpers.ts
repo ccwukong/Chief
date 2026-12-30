@@ -14,6 +14,14 @@ export async function chooseWorkflow(page: Page, name: string): Promise<void> {
   await page.getByTestId(name ? `wf-picker-option-${name}` : "wf-picker-all").click();
 }
 
+/** Run on the canvas: it starts at once, or opens the form of what the workflow asks for, already filled in (25.2). */
+export async function pressRun(page: Page): Promise<void> {
+  await page.getByTestId("btn-run").click();
+  const start = page.getByTestId("start-run-start");
+  await expect(start.or(page.getByTestId("run-title")).first()).toBeVisible();
+  if (await start.count()) await start.click();
+}
+
 export async function showSettings(page: Page, tab: "general" | "appearance" | "bot" | "agents" | "mcp"): Promise<void> {
   const trigger = page.getByTestId(`settings-tab-${tab}`);
   await expect(trigger).toBeVisible();

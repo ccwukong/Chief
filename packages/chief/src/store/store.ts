@@ -577,6 +577,12 @@ export class Store {
     if (v.role === "user") this.db.run("UPDATE assistant__threads SET title = CASE WHEN title = '' THEN ? ELSE title END, updated_at = ? WHERE id = ?", [content.replace(/\s+/g, " ").slice(0, 120), ts, thread]);
     return id;
   }
+  assistantMessage(id: number): AssistantRow | null { return this.one("SELECT * FROM assistant__messages WHERE id = ?", [id]); }
+  /** 25.3: what became of an answer's offer (the run it started) is kept on the answer. */
+  patchAssistantMeta(id: number, patch: Record<string, unknown>) {
+    const row = this.assistantMessage(id);
+    if (row) this.db.run("UPDATE assistant__messages SET meta_json = ? WHERE id = ?", [j({ ...(row.meta ?? {}), ...patch }), id]);
+  }
   /** New chat creates a thread rather than deleting; history is only deleted when asked. */
   clearAssistant(): number { return this.db.run("DELETE FROM assistant__messages").changes; }
   deleteAssistantThread(id: number): number {

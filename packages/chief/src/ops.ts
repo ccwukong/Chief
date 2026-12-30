@@ -629,7 +629,7 @@ export function runDetail(store: Store, runId: number) {
     if (m.kind === "gate_answer") answers.set(m.node_run_id, m.content);
   }
   return {
-    run: { ...run, workflow_name: wf?.name ?? null },
+    run: { ...run, workflow_name: wf?.name ?? null, workflow_archived: wf?.archived_at != null },
     node_runs: store.nodeRuns(runId).map((n) => ({
       ...n,
       // `appended_at`: where the step's own prompt ends and chief's appended text starts.

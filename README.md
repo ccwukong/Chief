@@ -310,7 +310,7 @@ Ready-made workflows are in a public repository,
 category: Productivity, Engineering, Education, Lifestyle and Research. Each template has its workflow
 file, a README that says what it does, what it needs and who supports it, and a changelog.
 
-To use one, in **Workflows › Design** choose **Import**: the dialog opens on **From templates** and lists every
+To use one, in **Workflows › Advanced** choose **Import**: the dialog opens on **From templates** and lists every
 template in the repository by category, with what each does. Pick one and choose **Load onto the
 canvas**. The workflow is shown on the canvas before anything is saved. The
 **YAML** tab is the other way in: an editor with syntax colours, for a workflow you paste or write. From
@@ -327,8 +327,16 @@ services each step may use, any script — because using it is your own responsi
 
 `chief serve` starts it on <http://127.0.0.1:8080> (`--port n` for another port) and opens that page in your default browser (`--no-open` to skip; `CHIEF_BROWSER=<command>` to open it with another program).
 
-- **Workflows** is one page with three views, as tabs: **Design**, **Runs** and **Schedules**.
-- **Design.** The bar at the top picks an existing workflow, runs it (**Run**), imports or exports
+- **Today** is the page Chief opens on. Say what you want in the box: a workflow that matches is offered as you
+  type, with **Run**, and Enter asks Chief bot, which offers a run or puts a workflow together. Under it are the
+  questions waiting for you, the newest results, what runs next, and your workflows.
+- **Run** starts a workflow that asks for nothing at once. Otherwise one form opens with the defaults filled in.
+- **A run** opens on its question or its result. The inputs, the diagram, the steps and the replay are under
+  **How it ran**. A finished run can be put on a schedule there, in days and a time.
+- **Workflows** is one page with four views, as tabs: **Overview**, **Runs**, **Schedules** and **Advanced**.
+- **Overview** describes each workflow in words: what it does step by step, what it asks you for, how it went last
+  time and when it runs next.
+- **Advanced** is the canvas. The bar at the top picks an existing workflow, runs it (**Run**), imports or exports
   it as YAML, makes a new one (**New workflow** opens a resizable panel from the right) or copies the open one
   (**Clone**). The panel on the right (also horizontally resizable) has two tabs: the open workflow's settings and its declared input fields (plus a JSON view of defaults), and
   the selected step. On a laptop-sized window the designer makes room for the canvas by itself: the
@@ -507,7 +515,7 @@ itself (Claude Code: `claude mcp` or the connector settings of your claude.ai ac
   step's own `cwd`. Claude Code's local-scope servers apply only to the exact folder they were added
   in, and a `.mcp.json` applies to its folder and those below it. Chief asks the CLI in that folder,
   so a server you add for a workflow's folder (`cd <folder> && claude mcp add …`) is offered for that
-  workflow only. The designer says which folder its list is for.
+  workflow only. A server added in Chief's Settings is added with `--scope user`, so every workflow can use it. The designer says which folder its list is for.
 - By default an agent step may use every server the CLI is connected to, and the agent decides
   which ones a task needs. There is nothing to set up.
 - A step can be restricted with `mcp:` to some servers (by the short name `chief mcp list` shows,

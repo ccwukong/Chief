@@ -3,6 +3,10 @@ import { api, get, usd } from "./api";
 import { SHOW_COST } from "./features";
 import { AsyncButton, ErrorBox, go, Modal, Spinner, TrashButton, useDraft } from "./ui";
 import { FormattedMarkdown } from "./text-view";
+import { StepList } from "./pages/workflow";
+import { stepsInWords } from "./plain-words";
+import { describeInputsOf } from "./run-inputs";
+import { startNow, startRun } from "./start-run";
 
 interface Action { tool: string; input: unknown; result: string | null; isError: boolean }
 import { designerBridge } from "./designer/bridge";
@@ -18,9 +22,11 @@ interface Proposal { name: string; definition: any; steps: number }
 interface Schedule { action: "create" | "update" | "delete"; workflow: string; id: number | null; cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; description: string }
 /** A step the bot corrected on the open run. `changes` is what Undo puts back. */
 interface StepFix { run_id: number; step: string; summary: string; changes: { field: "prompt" | "model"; from: string | null; to: string | null }[] }
+/** A run the bot offers (25.3). Only the person's click starts it, once. */
+interface RunOffer { workflow: string; inputs: Record<string, unknown>; values: { label: string; value: unknown }[]; missing: string[]; asks: number }
 const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder and in Chief's directory", default: "all the CLI's tools" };
 
-interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; files?: { path: string; size: number }[] | null } }
+interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; files?: { path: string; size: number }[] | null } }
 
 const sameCanvas = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -61,7 +67,8 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   useEffect(() => {
     const follow = () => { void load(); };
     window.addEventListener("chief:settings", follow);
-    return () => window.removeEventListener("chief:settings", follow);
+    window.addEventListener("chief:assistant-changed", follow);
+    return () => { window.removeEventListener("chief:settings", follow); window.removeEventListener("chief:assistant-changed", follow); };
   }, []);
   useEffect(() => { if (!open) return; void load(); input.current?.focus(); }, [open]);
   // Auto-grow; min/max height are set on the element.
@@ -156,6 +163,15 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   const [refined, setRefined, clearRefined] = useDraft<{ mine: string; refined: string; cost: number } | null>("refine:assistant:question", null);
   const [creating, setCreating] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [offerProblem, setOfferProblem] = useState<{ turn: number; text: string } | null>(null);
+  /** `now`: as the card says. Otherwise the start panel, with the card's values filled in. */
+  const offerStart = async (t: Turn, now: boolean) => {
+    const o = t.meta?.run_offer;
+    if (!o) return;
+    setOfferProblem(null);
+    try { await (now ? startNow : startRun)({ workflow: o.workflow, inputs: o.inputs, turn: t.id }); }
+    catch (e: any) { setOfferProblem({ turn: t.id, text: e.message }); }
+  };
   const [refining, setRefining] = useState(false);
   const [refineError, setRefineError] = useState<string | null>(null);
   const refine = async () => {
@@ -255,8 +271,8 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
             {turns.length === 0 && !pending && (
               <div className="text-sm text-slate-600" data-testid="assistant-empty">
                 {inDesigner
-                  ? <p>Tell me what the workflow should do, or what to change, and I'll build it on the canvas — and ask me anything else while you work: a question about Chief, a run, or something you want to look up. I can also add or change a schedule for it ("every weekday at 9am"). Every change I make can be undone here. I run nothing and choose no models.</p>
-                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}. I explain a failure in plain language, and on a stopped run I can correct a step — you press Resume to run it again.</p>}
+                  ? <p>Tell me what the workflow should do, or what to change, and I'll build it on the canvas — and ask me anything else while you work: a question about Chief, a run, or something you want to look up. I can also add or change a schedule for it ("every weekday at 9am"). Every change I make can be undone here. I start nothing without you and choose no models.</p>
+                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}, or tell me what you want done: I show what would run, and you press Start. I explain a failure in plain language, and on a stopped run I can correct a step — you press Resume to run it again.</p>}
               </div>
             )}
             {turns.map((t, i) => t.role === "user" ? (
@@ -290,9 +306,22 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                   // Never created unseen: only on the person's click.
                   <div data-testid="assistant-proposal" className="mt-2 rounded border border-purple-200 bg-purple-50 px-2 py-1.5 text-xs text-purple-950">
                     <div className="font-semibold">New workflow “{t.meta.proposal.name}”</div>
-                    <div className="mt-0.5">{t.meta.proposal.steps} {t.meta.proposal.steps === 1 ? "step" : "steps"}: {(t.meta.proposal.definition.nodes ?? []).map((n: any) => `${n.id} (${n.type})`).join(", ")}</div>
+                    <div className="mt-1" data-testid="assistant-proposal-steps"><StepList compact steps={stepsInWords(t.meta.proposal.definition)} /></div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                      <AsyncButton data-testid="assistant-proposal-create" variant="default" className="px-2 py-0.5 text-xs"
+                      {t.meta.started_run
+                        ? <a className="font-medium underline" data-testid="assistant-started" href={`#/runs/${t.meta.started_run}/full`}>Started: run #{t.meta.started_run}</a>
+                        : (
+                          <AsyncButton data-testid="assistant-proposal-once" variant="default" className="px-2 py-0.5 text-xs"
+                            title="Run it now. It is not added to your workflows; keep it afterwards if it was good"
+                            onClick={async () => {
+                              const p = t.meta?.proposal;
+                              if (!p) return;
+                              setProblem(null);
+                              try { await startRun({ workflow: p.name, turn: t.id, fields: describeInputsOf(p.definition) }); } catch (e: any) { setProblem(e.message); }
+                            }}>Run it once</AsyncButton>
+                        )}
+                      {!t.meta.started_run && <>
+                      <AsyncButton data-testid="assistant-proposal-create" variant="outline" className="px-2 py-0.5 text-xs"
                         busy={creating === t.id}
                         onClick={async () => {
                           if (!t.meta?.proposal) return;
@@ -304,10 +333,42 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                         }}>
                         Create it and open the designer
                       </AsyncButton>
-                      <span className="text-purple-800">Nothing is created until you press it.</span>
+                      <span className="text-purple-800">Nothing runs or is created until you press one.</span>
+                      </>}
                     </div>
                     {problem && <div data-testid="assistant-proposal-error" className="mt-1 text-destructive">{problem}</div>}
                   </div>
+                )}
+                {t.meta?.run_offer && (
+                  <div data-testid="assistant-run" className="mt-2 rounded border border-teal-200 bg-teal-50 px-2 py-1.5 text-xs text-teal-950">
+                    <div className="font-semibold">Run {t.meta.run_offer.workflow}</div>
+                    {t.meta.run_offer.values.length > 0 && (
+                      <ul className="mt-0.5">
+                        {t.meta.run_offer.values.map((v) => <li key={v.label} className="[overflow-wrap:anywhere]"><span className="font-medium">{v.label}:</span> {typeof v.value === "string" ? v.value : JSON.stringify(v.value)}</li>)}
+                      </ul>
+                    )}
+                    {t.meta.started_run
+                      ? <a className="mt-1 inline-block font-medium underline" data-testid="assistant-started" href={`#/runs/${t.meta.started_run}/full`}>Started: run #{t.meta.started_run}</a>
+                      : (
+                        <>
+                          {t.meta.run_offer.missing.length > 0 && <div className="mt-0.5" data-testid="assistant-run-missing">Still needed: {t.meta.run_offer.missing.join(", ")}</div>}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                            {t.meta.run_offer.missing.length === 0 && (
+                              <AsyncButton data-testid="assistant-run-start" variant="default" className="px-2 py-0.5 text-xs" onClick={() => offerStart(t, true)}>Start</AsyncButton>
+                            )}
+                            {t.meta.run_offer.asks > 0 && (
+                              <AsyncButton data-testid="assistant-run-form" variant={t.meta.run_offer.missing.length ? "default" : "outline"} className="px-2 py-0.5 text-xs" onClick={() => offerStart(t, false)}>
+                                {t.meta.run_offer.missing.length ? "Fill it in and start" : "Change the values"}
+                              </AsyncButton>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    {offerProblem?.turn === t.id && <div data-testid="assistant-run-problem" className="mt-1 whitespace-pre-wrap text-destructive">{offerProblem.text}</div>}
+                  </div>
+                )}
+                {t.meta?.run_offer_error && (
+                  <div data-testid="assistant-run-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>Nothing was offered to run.</b> Chief did not accept what I wrote:{"\n"}{t.meta.run_offer_error}</div>
                 )}
                 {t.meta?.proposal_error && (
                   <div data-testid="assistant-proposal-error-box" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>That workflow was not accepted.</b> Chief did not take what I wrote:{"\n"}{t.meta.proposal_error}</div>
@@ -395,7 +456,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
               </div>
             )}
             <Textarea ref={input} data-testid="assistant-question" rows={4} className="block w-full resize-none text-sm leading-5" style={{ minHeight: "6rem", maxHeight: "33vh" }}
-              placeholder={inDesigner ? (offered ? "Your own answer…" : "Describe the workflow, or a change…") : runId != null ? `Ask about run #${runId}…` : "Ask about your runs…"}
+              placeholder={inDesigner ? (offered ? "Your own answer…" : "Describe the workflow, or a change…") : runId != null ? `Ask about run #${runId}…` : "Ask, or say what you want done…"}
               value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={onKey} disabled={!!pending} />
             {/* Read-only: the CLI, model and reach are chosen in Settings › chief bot. */}
             {info && (

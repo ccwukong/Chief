@@ -8,6 +8,27 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-30
+
+### Added
+
+- **Today.** Chief opens on what needs you, what is ready to read and what runs next. Say what you want in the
+  box at the top, and Chief finds the workflow or asks Chief bot.
+- **Start in one step.** Run starts a workflow at once when it asks for nothing. Otherwise one form opens with
+  the defaults filled in, and **Same as last time** puts back what you typed before.
+- **Chief bot offers runs.** Ask for something in your own words and the answer has a **Start** button with the
+  values filled in. Nothing runs until you press it.
+- **Run it once.** A workflow Chief bot puts together can be run without adding it to your list. Keep it
+  afterwards if it was good.
+- **Schedule from a result.** A finished run can be put on a schedule in days and a time, without cron.
+
+### Changed
+
+- A run opens on its question or its result. The steps and the diagram are under **How it ran**.
+- Workflows has an **Overview** that describes each workflow in words. The canvas is the **Advanced** tab.
+- Chief bot designs workflows that ask for a name and look up the ids and links themselves.
+- An MCP server added in Settings is added for every folder, not only the one it was added from.
+
 ## [0.8.2] — 2026-12-04
 
 ### Added

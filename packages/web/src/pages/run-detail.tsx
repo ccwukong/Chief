@@ -12,6 +12,7 @@ import { RunDiagram } from "../run-diagram";
 import { previewText } from "../reading";
 import { describeInputsOf, getPath, mergeInputs } from "../run-inputs";
 import { usePolling, useReveal } from "../polling";
+import { ScheduleThis } from "../when-picker";
 import { type Takeaway } from "../takeaway";
 import { GistSaver } from "./library";
 import { hashQuery } from "../ui";
@@ -56,6 +57,15 @@ const ownPrompt = (t: string | null | undefined, at?: number | null) => {
   return cut > 0 ? text.slice(0, cut) : text;
 };
 
+/**
+ * 25.5: a person sees a finished or waiting run with this closed. Playwright leaves it open, so the cases that read the
+ * steps find them; `sessionStorage['chief-run-fold']='closed'` shows the person's view (as the block panel does, 23.2).
+ */
+function foldStartsOpen(): boolean {
+  try { if (sessionStorage.getItem("chief-run-fold") === "closed") return false; } catch { /* storage off */ }
+  return typeof navigator !== "undefined" && navigator.webdriver;
+}
+
 async function streamEvents(runId: number, after: number, onEvent: (e: any) => void, signal: AbortSignal) {
   const res = await fetch(`/api/runs/${runId}/events?after=${after}`, { signal, headers: { Accept: "text/event-stream" } });
   if (!res.ok || !res.body) return;
@@ -92,6 +102,8 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   // Resume normally adopts the designer's newer prompt/model for unfinished steps; this keeps the run's own.
   const [keepOwn, setKeepOwn] = useState(false);
   const [streamKey, setStreamKey] = useState(0);
+  // `undefined` until the person opens or closes "How it ran"; the run's state decides until then (25.5).
+  const [how, setHow] = useState<boolean | undefined>(() => (foldStartsOpen() ? true : undefined));
   // Step tab in view, by attempt id (a rerun makes a second attempt of a step). Declared with the other hooks, above
   // the `if (!d) return`: a hook after an early return is React error #310.
   const [stepTab, setStepTab] = useState<string>("");
@@ -118,6 +130,12 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     wantStep.current = null;
     openStepRef.current?.(step);
   }, [loaded]);
+  // The same link followed from this page itself changes only the address.
+  useEffect(() => {
+    const on = () => { const step = hashQuery().get("step"); if (step) openStepRef.current?.(step); };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -255,6 +273,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   const usedInputs = mergeInputs(run.definition?.inputs, run.inputs);
   const usedFields = describeInputsOf(run.definition);
   const openStep = (nodeId: string) => {
+    setHow(true);
     const latest = roots.filter((n: any) => n.node_id === nodeId && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
     // A nested step (loop/for-each): its newest attempt, in its top-level step's tab.
     const inner = latest ? null : (d.node_runs as any[]).filter((n: any) => n.node_id === nodeId && n.parent_node_run_id != null && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
@@ -279,6 +298,12 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     })
     .map((def: any) => def.id as string)
     .filter((nodeId: string) => !(d.node_runs as any[]).some((r: any) => r.node_id === nodeId && r.status === "completed"));
+
+  const asked = [...loose, ...forYou];
+  const howOpen = how ?? !(s === "completed" || asked.length > 0);
+  const total = (run.definition?.nodes ?? []).length;
+  const running = roots.findLast((n: any) => n.status === "running");
+  const at = running ? (run.definition?.nodes ?? []).findIndex((x: any) => x.id === running.node_id) + 1 : 0;
 
   const row = (n: any, depth: number) => {
     const u = n.usage;
@@ -327,9 +352,10 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             , then press Resume: only this step and the ones after it run again.
           </div>
         )}
+        {/* A question for the person is at the top of the page (25.5); a wait shows its next check here. */}
         {gatesOf(n.id).map((g: any) => (
-          <div key={g.id} data-testid={`node-gate-${n.id}`} className="px-3 pb-3" style={{ paddingLeft: 12 + depth * 24 }}>
-            <GateCard gate={g} onAnswered={answered} onChangeStep={g.reason === "needs_input" && changeable(n) ? () => setOpen(n.id) : undefined} />
+          <div key={g.id} data-testid={`node-gate-${n.id}`} className="px-3 pb-3 text-xs text-amber-800" style={{ paddingLeft: 12 + depth * 24 }}>
+            {g.reason === "wait" ? <GateCard gate={g} onAnswered={answered} /> : "Waiting for your answer, at the top of this page."}
           </div>
         ))}
         {openId === n.id && (
@@ -415,8 +441,8 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           {s === "failed" && run.worktree?.dir && <AsyncButton data-testid="btn-open-folder" variant="outline" title={`Open this run's copy of the repository (${run.worktree.dir}) in your editor`} onClick={openFolder}>Open the folder</AsyncButton>}
           {shows("rerun") && (
             <span className="relative">
-              <AsyncButton data-testid="btn-rerun" variant="outline" title="Start a new run of this workflow with the inputs this run ran with. This run stays as it is" onClick={() => void rerun()}>Run again — new run</AsyncButton>
-              {rerunFrom.length > 1 && (
+              <AsyncButton data-testid="btn-rerun" variant="outline" disabled={run.workflow_archived} title={run.workflow_archived ? "Its workflow is not on your list: keep it first, then run it again" : "Start a new run of this workflow with the inputs this run ran with. This run stays as it is"} onClick={() => void rerun()}>Run again — new run</AsyncButton>
+              {rerunFrom.length > 1 && !run.workflow_archived && (
                 <>
                   <Button variant="outline" type="button" data-testid="btn-rerun-menu" aria-label="Run again from a step" aria-expanded={rerunMenu}
                     className="ml-1 h-9 px-1.5" onClick={() => setRerunMenu((v) => !v)}>
@@ -469,24 +495,26 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           <Button variant="outline" type="button" data-testid="run-keep-own"  onClick={() => setKeepOwn(!keepOwn)}>{keepOwn ? `Use version ${d.current.version} instead` : "Keep this run's version"}</Button>
         </div>
       )}
-      {loose.map((g: any) => <GateCard key={g.id} gate={g} onAnswered={answered} />)}
+      {/* The question first: it is what a waiting run is opened for (25.5). */}
+      {asked.length > 0 && (
+        <div data-testid="gate-notice" className="mb-5">
+          <p className="mb-2 text-sm text-slate-700">This run is waiting for your answer{forYou.length > 0 && <> at {forYou.length === 1 ? "step" : "steps"} <b>{forYou.map((g: any) => g.node_id ?? "?").join(", ")}</b></>}.</p>
+          {asked.map((g: any) => {
+            const n = g.node_run_id == null ? undefined : byId.get(g.node_run_id);
+            return <GateCard key={g.id} gate={g} onAnswered={answered} onChangeStep={g.reason === "needs_input" && n && changeable(n) ? () => openStep(n.node_id) : undefined} />;
+          })}
+        </div>
+      )}
+      {(s === "running" || s === "pending") && run.queued !== 1 && (
+        <p data-testid="run-progress" role="status" className="mb-4 text-sm text-slate-700">{running ? <>Working on <b>{running.node_id}</b>{at > 0 && total > 1 ? `, step ${at} of ${total}` : ""}. The result appears here.</> : "Starting…"}</p>
+      )}
       {forYou.length === 0 && (onClock.length > 0 || onRuns.length > 0) && (
         <div data-testid="wait-notice" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-slate-300 bg-surface px-3 py-2 text-sm text-slate-700">
           {onClock.length > 0 && <span>Waiting at <b>{onClock.map((g: any) => g.node_id ?? "?").join(", ")}</b>: Chief checks again by itself. Nothing is needed from you.</span>}
           {onRuns.length > 0 && <span>Waiting for {onRuns.map((n: any, i: number) => <span key={n.id}>{i ? ", " : ""}<a className="text-primary underline" data-testid={`wait-notice-run-${n.state.run_id}`} href={`#/runs/${n.state.run_id}`}>run #{n.state.run_id}</a></span>)}, which this run started. Open it to see what it is waiting for.</span>}
-          {onClock.length > 0 && <Button variant="outline" size="sm" data-testid="wait-notice-go" onClick={() => { const g = onClock[0]; if (g?.node_run_id != null) selectStep(rootOf(g.node_run_id)?.id ?? g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>}
+          {onClock.length > 0 && <Button variant="outline" size="sm" data-testid="wait-notice-go" onClick={() => { setHow(true); const g = onClock[0]; if (g?.node_run_id != null) selectStep(rootOf(g.node_run_id)?.id ?? g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>}
         </div>
       )}
-      {forYou.length > 0 && (
-        <div data-testid="gate-notice" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <span>This run is waiting for your answer at {forYou.length === 1 ? "step" : "steps"} <b>{forYou.map((g: any) => g.node_id ?? "?").join(", ")}</b>.</span>
-          {/* Select the step's tab before scrolling: the gate form is not in the DOM until then (15.93). */}
-          <Button variant="outline" data-testid="gate-notice-go" onClick={() => { const g = forYou[0]; if (g?.node_run_id != null) selectStep(rootOf(g.node_run_id)?.id ?? g.node_run_id); reveal(`gate-${g.id}`); }}>Go to it</Button>
-        </div>
-      )}
-
-      {s === "completed" && <GistSaver runId={id} takeaway={kept?.takeaway ?? null} pending={!!expecting || kept?.takeaway?.status === "pending"} onSuggest={() => api("POST", `/api/runs/${id}/takeaway`).then(loadKept)} />}
-
       {/* The run's result, one block per final step (16.2). */}
       {results.length > 0 && (
         <Card className="mb-5 [&>div:last-child]:mb-0" data-testid="run-result">
@@ -497,6 +525,45 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         </Card>
       )}
 
+      {d.side_effects.length > 0 && (
+        <Card className="mb-5" data-testid="side-effects">
+          <div className="label">Side effects</div>
+          <ul className="text-sm">
+            {d.side_effects.map((e: any) => (
+              <li key={e.id} data-testid={`effect-${e.id}`}>
+                <span className="font-medium">{e.kind}</span> {e.ref} {e.url && <a className="text-primary underline" href={e.url} target="_blank" rel="noreferrer">link</a>}
+                {e.irreversible ? <span className="ml-2 rounded bg-red-100 px-1.5 text-xs text-red-800">irreversible</span> : null}
+                {e.reverted_at ? <span className="ml-2 rounded bg-orange-100 px-1.5 text-xs text-orange-800">reverted</span> : null}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {s === "completed" && run.caller_run_id == null && (
+        <Card className="mb-5" data-testid="run-next">
+          {run.workflow_archived ? (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="min-w-0 flex-1"><b>{run.workflow_name}</b> is not on your list of workflows. Keep it to run it again, or on a schedule.</span>
+              <AsyncButton data-testid="run-keep" variant="default" onClick={async () => {
+                setError(null);
+                try { await api("POST", `/api/workflows/${encodeURIComponent(run.workflow_name)}/unarchive`); window.dispatchEvent(new CustomEvent("chief:workflows")); await load(); }
+                catch (e: any) { setError(e.message); }
+              }}>Keep this workflow</AsyncButton>
+            </div>
+          ) : <ScheduleThis workflow={run.workflow_name} inputs={run.inputs ?? {}} title="Run this again by itself" />}
+        </Card>
+      )}
+
+      {s === "completed" && <GistSaver runId={id} takeaway={kept?.takeaway ?? null} pending={!!expecting || kept?.takeaway?.status === "pending"} onSuggest={() => api("POST", `/api/runs/${id}/takeaway`).then(loadKept)} />}
+
+      <section data-testid="run-how" data-open={howOpen}>
+        <Button variant="ghost" type="button" data-testid="run-how-toggle" aria-expanded={howOpen} className="mb-2 h-9 gap-2 px-1 text-sm font-semibold text-slate-700" onClick={() => setHow(!howOpen)}>
+          <svg viewBox="0 0 12 12" aria-hidden="true" className={`h-3 w-3 shrink-0 ${howOpen ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 2l4 4-4 4" /></svg>
+          How it ran
+          <span className="font-normal text-slate-500">{total} {total === 1 ? "step" : "steps"}</span>
+        </Button>
+        {howOpen && <>
       {Object.keys(usedInputs).length > 0 && (
         <Card asChild className="mb-5 py-2"><details data-testid="run-inputs" open={run.input_set_name ? true : undefined}>
           <summary className="cursor-pointer text-xs font-semibold uppercase text-slate-500">
@@ -595,22 +662,9 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         )}
       </Card>
 
-      {d.side_effects.length > 0 && (
-        <Card className="mb-5" data-testid="side-effects">
-          <div className="label">Side effects</div>
-          <ul className="text-sm">
-            {d.side_effects.map((e: any) => (
-              <li key={e.id} data-testid={`effect-${e.id}`}>
-                <span className="font-medium">{e.kind}</span> {e.ref} {e.url && <a className="text-primary underline" href={e.url} target="_blank" rel="noreferrer">link</a>}
-                {e.irreversible ? <span className="ml-2 rounded bg-red-100 px-1.5 text-xs text-red-800">irreversible</span> : null}
-                {e.reverted_at ? <span className="ml-2 rounded bg-orange-100 px-1.5 text-xs text-orange-800">reverted</span> : null}
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       <Replay runId={id} count={d.messages ?? 0} />
+        </>}
+      </section>
     </div>
   );
 }

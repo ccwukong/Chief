@@ -48,8 +48,8 @@ test("E21.4-1 chief mcp presets prints each preset's command for Claude Code and
     const r = chief.run(["mcp", "presets"], { env });
     expect(r.code, r.stderr).toBe(0);
     for (const id of ["brave-search", "chrome-devtools", "github", "fetch"]) expect(r.stdout).toContain(`${id} — `);
-    expect(r.stdout).toContain('mcp add --transport stdio -e "BRAVE_API_KEY=<your Brave Search API key>" brave-search -- npx -y @brave/brave-search-mcp-server');
-    expect(r.stdout).toContain('mcp add --transport http -H "Authorization: Bearer <your GitHub personal access token>" github https://api.githubcopilot.com/mcp/');
+    expect(r.stdout).toContain('mcp add --scope user --transport stdio -e "BRAVE_API_KEY=<your Brave Search API key>" brave-search -- npx -y @brave/brave-search-mcp-server');
+    expect(r.stdout).toContain('mcp add --scope user --transport http -H "Authorization: Bearer <your GitHub personal access token>" github https://api.githubcopilot.com/mcp/');
     expect(r.stdout).toContain("needs: uv");
     expect(mcpAdds(chief), "nothing was run").toEqual([]);
 
@@ -77,7 +77,7 @@ test("E21.4-2 the preview is the argv the add runs, with the key masked; the CLI
     const apply = (id: string, b: object) => srv.api("POST", `/api/mcp/presets/${id}/apply`, { adapter: "claude-code", ...b });
     const preview = await apply("brave-search", { name: "brave-search", values: { BRAVE_API_KEY: KEY }, dryRun: true });
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
-    expect(preview.body.command).toMatch(/mcp add --transport stdio -e BRAVE_API_KEY=•+ brave-search -- npx -y @brave\/brave-search-mcp-server$/);
+    expect(preview.body.command).toMatch(/mcp add --scope user --transport stdio -e BRAVE_API_KEY=•+ brave-search -- npx -y @brave\/brave-search-mcp-server$/);
     expect(JSON.stringify(preview.body)).not.toContain(KEY);
     expect(mcpAdds(chief), "a preview runs nothing").toEqual([]);
 
@@ -86,7 +86,7 @@ test("E21.4-2 the preview is the argv the add runs, with the key masked; the CLI
     expect(added.body.command, "what ran is what was previewed").toBe(preview.body.command);
     const got = mcpAdds(chief);
     expect(got).toHaveLength(1);
-    expect(got[0].argv).toEqual(["mcp", "add", "--transport", "stdio", "-e", `BRAVE_API_KEY=${KEY}`, "brave-search", "--", "npx", "-y", "@brave/brave-search-mcp-server"]);
+    expect(got[0].argv).toEqual(["mcp", "add", "--scope", "user", "--transport", "stdio", "-e", `BRAVE_API_KEY=${KEY}`, "brave-search", "--", "npx", "-y", "@brave/brave-search-mcp-server"]);
     expect(added.body.stdout, "the CLI echoed the key; Chief masks it").toContain("BRAVE_API_KEY=••••••");
     expect(JSON.stringify(added.body)).not.toContain(KEY);
     expect(added.body.after?.count ?? (await srv.api("GET", "/api/mcp")).body.filter((r: any) => r.name === "brave-search").length).toBeTruthy();
@@ -124,7 +124,7 @@ test("E21.4-3 Settings › MCP servers › Recommended: a side panel with the ma
     await expect(tid("mcp-preset-value-BRAVE_API_KEY")).toHaveAttribute("type", "password");
     await expect(tid("mcp-preset-add")).toBeDisabled();
     await tid("mcp-preset-value-BRAVE_API_KEY").fill(KEY);
-    await expect(tid("mcp-preset-preview")).toHaveText(/mcp add --transport stdio -e BRAVE_API_KEY=•+ brave-search -- npx -y @brave\/brave-search-mcp-server/);
+    await expect(tid("mcp-preset-preview")).toHaveText(/mcp add --scope user --transport stdio -e BRAVE_API_KEY=•+ brave-search -- npx -y @brave\/brave-search-mcp-server/);
     await expect(panel).not.toContainText(KEY);
     await tid("mcp-preset-add").click();
     await expect(tid("mcp-preset-result")).toHaveAttribute("data-ok", "true");

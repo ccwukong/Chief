@@ -45,12 +45,9 @@ test("E15.93-1 a run's steps are tabs, the step asking is the one selected, and 
     await expect(tid(page, "waiting-elsewhere")).toContainText("Waiting for your answer in: ask");
     await tid(page, "waiting-go-ask").click();
     expect(await activeStep(page), "the link selects the step that is asking").toBe("ask");
-    await expect(page.locator('[data-reason="node"]'), "and its form is in that step's panel").toBeVisible();
 
     await showStep(page, "collect");
-    await tid(page, "gate-notice-go").click();
-    expect(await activeStep(page)).toBe("ask");
-    await expect(page.locator('[data-reason="node"]')).toBeInViewport();
+    await expect(tid(page, "gate-notice").locator('[data-reason="node"]'), "the form is at the top, whichever step is selected (25.5)").toBeVisible();
 
     await tid(page, "node-tab-pending").click();
     await expect(tid(page, "not-started")).toContainText("write");

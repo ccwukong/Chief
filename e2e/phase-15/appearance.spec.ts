@@ -317,14 +317,14 @@ test("E15.70-1 the rail is the icon column always: no collapse control, names un
   await expect(tid(page, "rail-rule-settings")).toHaveCount(1);
   const order = await page.locator('[data-testid="sidenav"] [data-testid^="nav-"]').evaluateAll((els) =>
     els.map((e) => e.getAttribute("data-testid")).filter((id) => !String(id).includes("caption") && !String(id).includes("close")));
-  expect(order).toEqual(["nav-workflows", "nav-library", "nav-assistant", "nav-settings"]);
+  expect(order).toEqual(["nav-today", "nav-workflows", "nav-library", "nav-assistant", "nav-settings"]);
   // The caption sits close to its glyph: a couple of pixels.
   const gi = (await tid(page, "nav-workflows").locator("svg").first().boundingBox())!;
   const gc = (await tid(page, "nav-workflows-caption").boundingBox())!;
   expect(Math.round(gc.y - (gi.y + gi.height)), "caption is tight under the icon").toBeLessThanOrEqual(4);
 
   // A name missing from `Icon`'s PATHS renders a blank box, and an empty `d` paints nothing.
-  const items = ["nav-workflows", "nav-library", "nav-settings"];
+  const items = ["nav-today", "nav-workflows", "nav-library", "nav-settings"];
   for (const id of items) {
     const paths = await tid(page, id).locator("svg path").evaluateAll((els) => els.map((e) => e.getAttribute("d") ?? ""));
     expect(paths.length, `${id} has a glyph`).toBeGreaterThan(0);
@@ -354,13 +354,13 @@ test("E15.71-1 the rail has Figma's structure: a rule under the brand, and Setti
   await expect(foot).toHaveCount(1);
 
   const box = async (id: string) => (await tid(page, id).boundingBox())!;
-  expect((await box("rail-rule-top")).y, "the top rule is above Workflows").toBeLessThan((await box("nav-workflows")).y);
+  expect((await box("rail-rule-top")).y, "the top rule is above Today").toBeLessThan((await box("nav-today")).y);
   expect((await box("rail-rule-settings")).y, "the foot rule is above Settings").toBeGreaterThan((await box("nav-assistant")).y);
   expect((await box("rail-rule-settings")).y).toBeLessThan((await box("nav-settings")).y);
 
   const order = await page.locator('[data-testid="sidenav"] [data-testid^="nav-"]').evaluateAll((els) =>
     els.map((e) => e.getAttribute("data-testid")).filter((id) => !String(id).includes("caption") && !String(id).includes("close")));
-  expect(order).toEqual(["nav-workflows", "nav-library", "nav-assistant", "nav-settings"]);
+  expect(order).toEqual(["nav-today", "nav-workflows", "nav-library", "nav-assistant", "nav-settings"]);
 
   const gi = (await tid(page, "nav-workflows").locator("svg").first().boundingBox())!;
   const gc = (await tid(page, "nav-workflows-caption").boundingBox())!;
@@ -496,7 +496,7 @@ test("E15.80-1 the rail's rules are dividers: clear on both sides, inset, and on
     await page.goto(srv.url + "/#/runs");
     await expect(tid(page, "sidenav")).toBeVisible();
     const rail = (await tid(page, "sidenav").boundingBox())!;
-    for (const [rule, above, below] of [["rail-rule-top", "brand", "nav-workflows"], ["rail-rule-settings", "nav-assistant", "nav-settings"]] as const) {
+    for (const [rule, above, below] of [["rail-rule-top", "brand", "nav-today"], ["rail-rule-settings", "nav-assistant", "nav-settings"]] as const) {
       const r = (await tid(page, rule).boundingBox())!;
       const a = (await tid(page, above).boundingBox())!;
       const b = (await tid(page, below).boundingBox())!;

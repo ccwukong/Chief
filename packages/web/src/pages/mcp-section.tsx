@@ -391,6 +391,7 @@ function McpPresetPanel({ preset, agents, writable, onClose, onAdded }: { preset
               <label className="block"><span className="label">Server name</span>
                 <Input className="mono" data-testid="mcp-preset-name" value={name} onChange={(e) => setName(e.target.value)} />
               </label>
+              {agent === "claude-code" && <p className="text-xs text-slate-500" data-testid="mcp-preset-scope">It is added for your account on this Mac, so every workflow can use it, whatever folder it runs in.</p>}
               {preset.values.map((v) => (
                 <label key={v.name} className="block"><span className="label">{v.label}</span>
                   <Input className="mono" data-testid={`mcp-preset-value-${v.name}`} type={v.secret ? "password" : "text"} autoComplete="off" spellCheck={false}

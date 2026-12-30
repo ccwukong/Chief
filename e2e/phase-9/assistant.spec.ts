@@ -772,7 +772,7 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
     await expect(card).toBeVisible({ timeout: 20_000 });
     await expect(card).toContainText("New workflow");
     await expect(card).toContainText("peer-feedback");
-    await expect(card).toContainText("collect (agent), review (gate), write (agent)");
+    await expect(tid(page, "assistant-proposal-steps").locator("[data-who]"), "one sentence per step (25.7)").toHaveCount(3);
     expect((await srv.api("GET", "/api/workflows")).body, "offered, not created").toEqual([]);
 
     const prompt = chief.calls().at(-1)!.prompt;

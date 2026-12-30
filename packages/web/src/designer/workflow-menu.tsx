@@ -15,7 +15,7 @@ export interface WorkflowChoice {
  * The workflow control in the top bar (23.1, 23.4). A menu, not a new page: name, what it is for, and a mark
  * when its latest run failed. Archived workflows stay in a fold. Runs and Schedules add an "All workflows" row.
  */
-export function WorkflowMenu({ workflows, archived, value, unsavedLabel, onChoose, allowAll = false, loaded = true }: {
+export function WorkflowMenu({ workflows, archived, value, unsavedLabel, onChoose, allowAll = false, allLabel = "Every run and every schedule", loaded = true }: {
   workflows: WorkflowChoice[];
   archived: WorkflowChoice[];
   /** The chosen workflow, or "" for every workflow (Runs and Schedules) or a canvas that is not saved yet. */
@@ -25,6 +25,7 @@ export function WorkflowMenu({ workflows, archived, value, unsavedLabel, onChoos
   onChoose: (name: string) => void;
   /** Runs and Schedules can list every workflow. Design always opens one canvas. */
   allowAll?: boolean;
+  allLabel?: string;
   loaded?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -95,7 +96,7 @@ export function WorkflowMenu({ workflows, archived, value, unsavedLabel, onChoos
                 onClick={() => choose("")}>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-sm">All workflows</span>
-                  <span className="truncate text-xs font-normal text-slate-500">Every run and every schedule</span>
+                  <span className="truncate text-xs font-normal text-slate-500">{allLabel}</span>
                 </span>
               </Button>
             )}
@@ -120,8 +121,8 @@ export function WorkflowMenu({ workflows, archived, value, unsavedLabel, onChoos
 }
 
 /**
- * The menu and New workflow, beside the Design / Runs / Schedules tabs (23.4). One control for all three:
- * Design opens that workflow, Runs and Schedules list it, and All workflows lists every one.
+ * The menu and New workflow, beside the tabs (23.4). One control for all of them: Overview and Advanced
+ * open that workflow, Runs and Schedules list it, and All workflows lists every one.
  */
 export function WorkflowSwitcher({ page, value, unsavedLabel, onChoose }: {
   page: string;
@@ -153,7 +154,7 @@ export function WorkflowSwitcher({ page, value, unsavedLabel, onChoose }: {
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-2" data-testid="workflow-switcher">
       <WorkflowMenu workflows={workflows} archived={archived} value={value} unsavedLabel={unsavedLabel}
-        allowAll={page !== "designer"} loaded={loaded} onChoose={onChoose} />
+        allowAll={page !== "designer"} allLabel={page === "workflows" ? "The whole list" : undefined} loaded={loaded} onChoose={onChoose} />
       <Button variant="outline" type="button" data-testid="btn-new" onClick={startNew} aria-haspopup="dialog"
         title="Start a new workflow on an empty canvas"
         className="h-9 shrink-0 gap-1.5 border-border px-2.5 font-medium text-primary hover:border-ring hover:bg-accent">

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { showSettings, showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet } from "../helpers";
+import { showSettings, showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet, pressRun } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -75,7 +75,7 @@ test("E6.1-7 the built web app is served at /", async ({ boot, page }) => {
   expect(res!.headers()["content-type"]).toContain("text/html");
   await expect(page).toHaveTitle("Chief");
   await expect(tid(page, "brand")).toHaveText("Chief");
-  await expect(tid(page, "page-runs")).toBeVisible();
+  await expect(tid(page, "page-today")).toBeVisible();
   // Assets are served, and unknown paths fall back to the app (API paths do not).
   const script = await page.locator('script[type="module"]').getAttribute("src");
   const asset = await page.request.get(srv.url + script);
@@ -531,7 +531,7 @@ test("E6.5-5 a saved workflow survives a reload and can be run from the designer
   await expect(tid(page, "node-prompt")).toHaveValue(/Say hello/);
   await expect(tid(page, "node-mcp-slack")).toBeChecked();
 
-  await tid(page, "btn-run").click();
+  await pressRun(page);
   await expect(page).toHaveURL(/#\/runs\/1$/);
   await expect(tid(page, "run-title")).toContainText("Run #1 · from-designer");
   await expect(tid(page, "run-status")).toHaveText("completed");
