@@ -4,18 +4,18 @@
  *
  * Outputs:
  *   - ../chief-site/assets/chief-demo.mp4        (H.264, yuv420p, faststart, no audio, < 2.5 MB)
- *   - ../chief-site/assets/chief-demo-poster.png (crisp PNG frame of the DAG + Gate state)
+ *   - ../chief-site/assets/chief-demo-poster.png (crisp PNG frame of the run at its question)
  *   - docs/screenshots/chief-demo.gif            (2-pass palette GIF, 12 fps, 960px wide)
  *
  * Run from the chief repository root:
  *   node scripts/record-demo.mjs
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { demoRules, demoWorkflows } from "../e2e/fixtures/demo.mjs";
 
 if (process.platform === "darwin" && process.arch === "arm64" && !process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE) {
   process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = "mac15-arm64";
@@ -77,57 +77,12 @@ const fakeStateDir = join(workDir, "fake-state");
 mkdirSync(stateDir, { recursive: true });
 mkdirSync(fakeStateDir, { recursive: true });
 
-/**
- * Mirrors the templates repository's `index.json`, served locally. `daily-slack` is loaded from
- * `examples/daily-slack.yaml`, which the published template was made from.
- */
-const TEMPLATES = { version: 1, categories: [
-  { name: "Productivity", templates: [{ name: "daily-slack", description: "Summarise the last day of Slack, pick what to act on, do it with your approval, collect feedback." }] },
-  { name: "Lifestyle", templates: [{ name: "trip-planner", description: "Brainstorm trip highlights, pick your favourites, and get a day-by-day itinerary." }] },
-  { name: "Education", templates: [{ name: "study-plan", description: "Write a week-by-week study plan, approve or change it, then take a short self-quiz on week one." }] },
-  { name: "Engineering", templates: [
-    { name: "daily-github", description: "Review requests and mentions on GitHub, then act on the ones you pick." },
-    { name: "daily-jira", description: "Jira tickets assigned to you or waiting on you, then act on the ones you pick." },
-    { name: "feature-to-jira", description: "Review one feature's requirements with their author until signed off, then plan it in Jira as an epic, stories and subtasks, revise with the team, and estimate." },
-  ] },
-  { name: "Research", templates: [{ name: "topic-brief", description: "Research a topic on the web, choose the angle, and get a one-page brief with sources." }] },
-  { name: "Finance", templates: [{ name: "peter-lynch-stock-analysis", description: "Analyse one stock ticker with Peter Lynch's six categories and checklists, and get a verdict with the evidence behind it." }] },
-] };
-for (const c of TEMPLATES.categories) for (const t of c.templates) t.folder = `${c.name}/${t.name}`;
-const templatesServer = createServer((req, res) => {
-  if (req.url === "/index.json") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(TEMPLATES)); }
-  if (req.url === "/Productivity/daily-slack/daily-slack.yaml") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end(readFileSync(join(root, "examples/daily-slack.yaml"))); }
-  res.writeHead(404); res.end("not found");
-});
-await new Promise((ok) => templatesServer.listen(0, "127.0.0.1", ok));
-
-const ITEMS = [
-  { title: "Review the pull request for the export API", kind: "code-review", priority: "P1", url: "https://example.test/pr/12" },
-  { title: "Reply to Dana about the release date", kind: "other", priority: "P1", url: "https://example.test/thread/881" },
-  { title: "Write the ADR for the queue migration", kind: "doc", priority: "P2", url: "https://example.test/thread/902" },
-  { title: "Update the ticket for the login bug", kind: "jira", priority: "P3", url: "https://example.test/browse/APP-431" },
-];
 const rulesPath = join(workDir, "rules.json");
-writeFileSync(
-  rulesPath,
-  JSON.stringify([
-    {
-      match: "Summarise what happened in my Slack",
-      turns: [{
-        sleep_ms: 1400,
-        text: "Four things need you today. The pull request and the reply to Dana are the urgent ones.\n\n```json\n" + JSON.stringify({ summary: "A quiet day: one review, one reply, one document and one ticket.", items: ITEMS, side_effects: [] }, null, 2) + "\n```",
-        cost: 0.04,
-        tokens: { in: 6400, out: 480 },
-      }],
-    },
-    { match: "Action item:", turns: [{ sleep_ms: 1100, output: { result: "Done. Nothing was posted without asking." }, cost: 0.03, tokens: { in: 4100, out: 390 } }] },
-  ]),
-);
+writeFileSync(rulesPath, JSON.stringify(demoRules(true)));
 
 const serverEnv = {
   ...process.env,
   CHIEF_HOME: stateDir,
-  CHIEF_TEMPLATES_RAW: `http://127.0.0.1:${templatesServer.address().port}`,
   CHIEF_CLAUDE_BIN: join(root, "e2e/fixtures/fake-claude.ts"),
   CHIEF_CODEX_BIN: "/nonexistent/codex",
   CHIEF_GROK_BIN: "/nonexistent/grok",
@@ -144,6 +99,10 @@ const serverEnv = {
 const cliPath = join(root, "packages/chief/src/cli.ts");
 // Set `DEMO_PORT` to record beside a Chief already on 8080.
 const DEMO_PORT = process.env.DEMO_PORT ?? "8080";
+for (const file of demoWorkflows(workDir)) {
+  const res = spawnSync(process.execPath, [cliPath, "workflow", "import", file], { env: serverEnv, encoding: "utf8" });
+  if (res.status !== 0) throw new Error(`import failed:\n${res.stdout}${res.stderr}`);
+}
 const server = spawn(process.execPath, [cliPath, "serve", "--port", DEMO_PORT, "--no-open"], {
   cwd: root,
   env: serverEnv,
@@ -201,74 +160,72 @@ try {
     },
   });
 
+  // As a person sees a run: Playwright otherwise starts with "How it ran" open (25.5).
+  await context.addInitScript(() => sessionStorage.setItem("chief-run-fold", "closed"));
+  // The folder under Chief bot's box is this script's temporary one.
+  await context.addInitScript(() => addEventListener("DOMContentLoaded", () => {
+    const style = document.createElement("style");
+    style.textContent = '[data-testid="assistant-folder"] { visibility: hidden }';
+    document.head.append(style);
+  }));
+  // One result already on Today, so the page is not empty when it opens.
+  await fetch(`${baseUrl}/api/runs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workflow: "topic-brief", inputs: { brief: { topic: "heat pumps" } } }) });
+  await waitUntil(async () => (await (await fetch(`${baseUrl}/api/runs/1`)).json()).run?.status === "completed");
+
   const page = await context.newPage();
   const video = page.video();
+  const tid = (id) => page.locator(`[data-testid="${id}"]`);
 
-  // 1. Open Workflows › Design on an empty canvas.
-  await page.goto(`${baseUrl}/#/designer`, { waitUntil: "networkidle" });
-  await page.locator('[data-testid="palette"][data-ready="true"]').waitFor({ timeout: 15_000 });
-  await page.waitForTimeout(1100);
+  // 1. Today: say it in your own words.
+  await page.goto(`${baseUrl}/#/today`, { waitUntil: "networkidle" });
+  await tid("today-ready-1").waitFor();
+  await page.waitForTimeout(1600);
+  await tid("today-ask").click();
+  await page.keyboard.type("Write this week's update for the export project", { delay: 45 });
+  await page.waitForTimeout(700);
+  await page.keyboard.press("Enter");
 
-  // 2. Import: browse the template list, then pick one.
-  await page.locator('[data-testid="btn-import"]').click();
-  const list = page.locator('[data-testid="import-template-list"]');
-  await list.waitFor({ timeout: 10_000 });
-  await page.waitForTimeout(1300);
-  await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }));
-  await page.waitForTimeout(1500);
-  await list.evaluate((el) => el.scrollTo({ top: 0, behavior: "smooth" }));
-  await page.waitForTimeout(900);
-  await page.locator('[data-testid="import-template-option-daily-slack"]').click();
-  await page.waitForTimeout(800);
+  // 2. Chief bot answers with the run, its value filled in. Start is the person's.
+  await tid("assistant-run-start").waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(2200);
+  await tid("assistant-run-start").click();
+  await tid("run-title").waitFor();
+  await page.waitForTimeout(600);
+  await tid("assistant-close").click();
 
-  // 3. Load it onto the canvas. Hold 1500ms+.
-  await page.locator('[data-testid="import-template-load"]').click();
-  await page.locator('[data-testid="flow-node-plan"]').waitFor({ timeout: 20_000 });
-  await page.locator('[data-testid="designer-status"][data-state="saved"]').waitFor({ timeout: 15_000 });
-  await page.waitForTimeout(1900);
-
-  // 4. Run it until it stops at its gate.
-  await page.locator('[data-testid="btn-run"]').click();
-  const firstItem = page.locator('[data-testid="gate-item-0"]');
-  await firstItem.waitFor({ timeout: 20_000 });
-  await page.locator('[data-testid="gate-select-submit"]').scrollIntoViewIfNeeded();
+  // 3. The question, at the top of the run.
+  await tid("gate-item-0").waitFor({ timeout: 20_000 });
   await page.mouse.move(10, 10);
-  await page.waitForTimeout(400);
-
-  // Capture crisp PNG poster frame of the run stopped at its gate.
+  await page.waitForTimeout(500);
   await page.screenshot({ path: outPoster });
   console.log(`Captured poster frame: ${outPoster}`);
-
-  // Hold 2000ms so the gate is unmistakable.
-  await page.waitForTimeout(2000);
-
-  // 5. Choose two items and submit.
-  await firstItem.click();
-  await page.waitForTimeout(500);
-  await page.locator('[data-testid="gate-item-1"]').click();
-  await page.waitForTimeout(650);
-  await page.locator('[data-testid="gate-select-submit"]').click();
-  const done = page.locator('[data-testid="gate-option-done"]');
-  await done.waitFor({ timeout: 30_000 });
-  await done.scrollIntoViewIfNeeded();
   await page.waitForTimeout(1500);
-  await done.click();
+  await tid("gate-item-0").click();
+  await page.waitForTimeout(500);
+  await tid("gate-item-2").click();
+  await page.waitForTimeout(700);
+  await tid("gate-select-submit").click();
 
-  await page.waitForFunction(
-    () => {
-      const el = document.querySelector('[data-testid="run-status"]');
-      return el && /completed/i.test(el.textContent ?? "");
-    },
-    { timeout: 20_000 },
-  );
-  await page.evaluate(() => document.querySelector('[data-testid="run-title"]')?.scrollIntoView({ block: "center", behavior: "smooth" }));
-  await page.waitForTimeout(2400);
+  // 4. The result, then a schedule from it.
+  await tid("run-result").waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(3000);
+  await tid("schedule-this-when-days").selectOption("5");
+  await page.waitForTimeout(700);
+  await tid("schedule-this-when-time").fill("16:00");
+  await page.waitForTimeout(800);
+  await tid("schedule-this-add").click();
+  await page.locator('[data-testid="schedule-this"][data-scheduled="true"]').waitFor();
+  await page.waitForTimeout(2200);
+
+  // 5. Back to Today: the result to read, and when it runs next.
+  await tid("nav-today").click();
+  await tid("today-ready-2").waitFor();
+  await page.waitForTimeout(2800);
 
   await context.close();
   rawWebmPath = await video.path();
   await browser.close();
 } finally {
-  templatesServer.close();
   await stopServer();
   rmSync(workDir, { recursive: true, force: true });
 }

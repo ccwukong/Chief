@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test } from "../helpers";
 
 test("E25.8-1 Chief bot is told to ask for names and look up the rest, on the canvas and off it", async ({ chief }) => {
@@ -20,7 +22,12 @@ test("E25.8-1 Chief bot is told to ask for names and look up the rest, on the ca
 
 test("E25.9-1 A server added in Settings is added for every folder, in the command shown and the one that runs", async ({ chief, page }) => {
   const list = [{ id: "files", name: "Files", description: "Reads files.", transport: "stdio", command: "npx", args: ["-y", "files-server"], values: [] }];
-  const srv = await chief.serve({ env: { CHIEF_MCP_PRESETS: chief.file("mcp-presets.json", JSON.stringify(list)) } });
+  const files = createServer((req, res) => {
+    res.writeHead(req.url === "/mcp-presets.json" ? 200 : 404, { "Content-Type": "text/plain" });
+    res.end(JSON.stringify({ version: 1, presets: list }));
+  });
+  await new Promise<void>((ok) => files.listen(0, "127.0.0.1", ok));
+  const srv = await chief.serve({ env: { CHIEF_TEMPLATES_RAW: `http://127.0.0.1:${(files.address() as AddressInfo).port}` } });
   try {
     await page.goto(`${srv.url}/#/settings/mcp`);
     await page.getByTestId("mcp-presets-show").click();
@@ -30,5 +37,5 @@ test("E25.9-1 A server added in Settings is added for every folder, in the comma
     await page.getByTestId("mcp-preset-add").click();
     await expect(page.getByTestId("mcp-preset-result")).toHaveAttribute("data-ok", "true");
     expect(chief.mcpAdds().at(-1)!.argv.join(" ")).toContain("--scope user");
-  } finally { await srv.stop(); }
+  } finally { await srv.stop(); files.close(); }
 });

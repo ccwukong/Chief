@@ -87,6 +87,25 @@ async function streamEvents(runId: number, after: number, onEvent: (e: any) => v
   }
 }
 
+/**
+ * A completed run's result: the latest output of each top-level step with no outgoing edge. A run that ends on a question
+ * has the work before it as its result, not the answer that was given. The same rule as `runResults` on the server.
+ */
+function resultSteps(def: any, roots: any[]): any[] {
+  const nodes: any[] = def?.nodes ?? [], edges: any[] = def?.edges ?? [], seen = new Set<string>();
+  const latest = (id: string) => roots.findLast((n) => n.node_id === id && n.phase === "forward" && n.status === "completed" && n.output != null);
+  const work = (id: string): any[] => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    if (nodes.find((n) => n.id === id)?.type !== "gate") return [latest(id)].filter(Boolean);
+    return edges.filter((e) => e?.to === id).flatMap((e) => work(e.from));
+  };
+  return nodes.filter((n) => !edges.some((e) => e?.from === n.id)).flatMap((n) => {
+    const found = work(n.id);
+    return found.length ? found : [latest(n.id)].filter(Boolean);
+  });
+}
+
 export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }) {
   const [d, setD] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -264,11 +283,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   // Until the person chooses, the step in view opens when it has output to read (16.2).
   const inView = roots.find((n: any) => String(n.id) === shownTab);
   const openId: number | null = open !== undefined ? open : inView && inView.output != null ? inView.id : null;
-  // A completed run's result: the latest output of each top-level step with no outgoing edge.
-  const results: any[] = s !== "completed" ? [] : (run.definition?.nodes ?? [])
-    .filter((def: any) => !(run.definition?.edges ?? []).some((e: any) => e?.from === def.id))
-    .map((def: any) => roots.findLast((n: any) => n.node_id === def.id && n.phase === "forward" && n.status === "completed" && n.output != null))
-    .filter(Boolean);
+  const results: any[] = s === "completed" ? resultSteps(run.definition, roots) : [];
 
   const usedInputs = mergeInputs(run.definition?.inputs, run.inputs);
   const usedFields = describeInputsOf(run.definition);

@@ -921,6 +921,8 @@ function DesignerInner({ name }: { name: string | null }) {
               ))}
             </TabsList>
           </Tabs>
+          {/* Disabled while a workflow loads: what is typed before it arrives would be replaced by it. */}
+          <fieldset disabled={!!loadingName} className="contents" data-testid="panel-form">
           {tab === "workflow" && (
           <section data-testid="wf-settings" role="tabpanel">
             <div className="grid grid-cols-3 gap-x-2 gap-y-2">
@@ -1067,6 +1069,7 @@ function DesignerInner({ name }: { name: string | null }) {
             : <div className="text-sm text-slate-500" data-testid="panel-empty">Select a node to edit it. Connect nodes by dragging from the bottom handle of one to the top handle of another: the arrow points to the node that runs after. Nodes marked “runs first” have nothing pointing to them.</div>}
           </div>
           )}
+          </fieldset>
         </aside>
       </div>
 

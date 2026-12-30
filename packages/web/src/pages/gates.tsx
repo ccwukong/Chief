@@ -138,7 +138,7 @@ function SelectGate({ gate, busy, answer }: Props) {
       <div className="flex flex-wrap items-center gap-2">
         {modes.includes("one-by-one") && (
           <AsyncButton data-testid="gate-select-submit" variant="default" disabled={busy} onClick={() => answer({ mode: "one-by-one", selected: picked })}>
-            Run selected ({picked.length}), one by one
+            {modes.length === 1 ? `Continue with ${picked.length} selected` : `Run selected (${picked.length}), one by one`}
           </AsyncButton>
         )}
         {modes.includes("all") && <AsyncButton data-testid="gate-mode-all" variant="outline" disabled={busy} onClick={() => answer({ mode: "all" })}>Run all in parallel</AsyncButton>}

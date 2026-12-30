@@ -25,7 +25,7 @@ gates for your approval before acting. No cloud account, no extra API keys, no t
 The marks above are the vendors' own, shown to say which CLIs Chief drives — see
 [docs/logos](docs/logos/readme.md) for where each came from, and why Codex and Antigravity have none.
 
-![Chief demo: pick a workflow template from the list, run it locally, and answer its Human-in-the-Loop Gate](docs/screenshots/chief-demo.gif)
+![Chief demo: ask for this week's update in one sentence, start the run Chief bot offers, answer its Human-in-the-Loop Gate, read the result and put it on a schedule](docs/screenshots/chief-demo.gif)
 
 ### What you can automate
 
@@ -52,9 +52,13 @@ needs nothing in the engine.
   may use, and runs it with full autonomy or with the CLI's own rules (Settings › Agent CLIs).
 - **Everything is local.** One process and one SQLite file. No cloud service, no account.
 
+| Today | A workflow in plain words |
+|---|---|
+| [![Today: a box to say what you want done, a question waiting for an answer, results ready to read, and what runs next](docs/screenshots/today.png)](docs/screenshots/today.png) | [![A workflow's page: what it does step by step in sentences, what it asks for, how it went last time and when it runs next](docs/screenshots/workflow.png)](docs/screenshots/workflow.png) |
+
 | Design a workflow | Answer a gate while it runs |
 |---|---|
-| [![The designer: building blocks on the left, the workflow as a graph, the selected step's settings on the right, and the agent CLI a step chose on its corner](docs/screenshots/designer.png)](docs/screenshots/designer.png) | [![A run waiting at a gate: the form to pick tasks is inside the step that waits](docs/screenshots/run-gate.png)](docs/screenshots/run-gate.png) |
+| [![The designer: building blocks on the left, the workflow as a graph, the selected step's settings on the right, and the agent CLI a step chose on its corner](docs/screenshots/designer.png)](docs/screenshots/designer.png) | [![A run waiting at a gate: the form to pick tasks is at the top of the page](docs/screenshots/run-gate.png)](docs/screenshots/run-gate.png) |
 | **Schedules** | **Settings** |
 | [![The schedules: a workflow, its cron expression in words, when it last and next runs, and a switch](docs/screenshots/schedules.png)](docs/screenshots/schedules.png) | [![Settings: the agent CLIs as cards with a switch each, and their paths found for you](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 | **Import a template** | **Gists** |
@@ -224,7 +228,10 @@ from that run's own record: the step, the error, the cause in a few lines, and t
 it knows your workflows, the recent runs and the gates waiting for you ("which runs failed, and why?",
 "what is waiting for me?"). Also on the command line: `chief runs ask <id> "<question>"`.
 
-It **runs nothing and changes nothing during a run**: it writes workflows and their schedules before a run
+Ask for something one of your workflows does and it offers that run, with the values you gave filled in and a **Start**
+button. Ask for something new and it puts a workflow together, which you can run once and keep only if it was good.
+
+It **starts nothing by itself and changes nothing during a run**: it writes workflows and their schedules before a run
 and reads records after one. It can look at the code too — read and search by default, and optionally the
 CLI's MCP servers, both in Settings › Chief bot — because "why is this step failing?" is a question about
 the repository the step runs in. Every change it makes to a workflow is listed under its answer with Undo.

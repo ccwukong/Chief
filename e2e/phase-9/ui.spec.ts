@@ -1971,7 +1971,7 @@ test("E9.34-2 the designer lists the MCP servers of the workflow's folder", asyn
   await expect(tid(page, "palette-mcp-localgit")).toBeVisible();
 });
 
-test("E9.36-1 a waiting gate is answered inside the row of its step", async ({ chief, boot, page }) => {
+test("E9.36-1 a waiting gate is answered at the top of its run, and its step says so", async ({ chief, boot, page }) => {
   chief.importWorkflow(`name: inline\nnodes:\n  - { id: plan, type: agent, mcp: [], prompt: 'Plan ${fake({ output: { ok: 1 } })}' }\n  - { id: check, type: gate, kind: input, message: Anything to change? }\nedges: [plan -> check]\n`);
   chief.importWorkflow(`name: costly\nbudget: { max-usd: 0.5 }\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'A ${fake({ output: { ok: 1 }, cost: 1 })}' }\n  - { id: b, type: agent, mcp: [], prompt: 'B ${fake({ output: { ok: 2 } })}' }\nedges: [a -> b]\n`);
   const srv = await boot();
@@ -1995,8 +1995,6 @@ test("E9.36-1 a waiting gate is answered inside the row of its step", async ({ c
 
   await expect(tid(page, "gate-notice")).toContainText("waiting for your answer at step check");
   expect((await tid(page, "gate-notice").boundingBox())!.y, "the notice is above the steps").toBeLessThan((await tid(page, "node-tabs").boundingBox())!.y);
-  await expect(form).toBeInViewport();
-
   await tid(page, "gate-text").fill("all good");
   await tid(page, "gate-submit").click();
   await expect(tid(page, "run-status")).toHaveText("completed");

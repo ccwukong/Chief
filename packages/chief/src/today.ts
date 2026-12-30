@@ -20,15 +20,29 @@ const SHOWN = { ready: 6, coming: 5, workflows: 6 };
 /** A result larger than this is cut: the page shows its first lines and links to the run. */
 const OUTPUT_CHARS = 4000;
 
-/** A run's result: the latest output of each top-level step nothing follows. The same rule as the run page. */
+/**
+ * A run's result: the latest output of each top-level step nothing follows. A run that ends on a question has the work
+ * before it as its result, not the answer that was given. The same rule as the run page.
+ */
 export function runResults(store: Store, run: RunRow): { node_id: string; output: unknown }[] {
   const def = run.definition ?? {};
-  const followed = new Set((def.edges ?? []).map((e: any) => e?.from));
+  const edges: any[] = def.edges ?? [];
+  const followed = new Set(edges.map((e) => e?.from));
   const done = store.nodeRuns(run.id).filter((n) => n.parent_node_run_id == null && n.phase === "forward" && n.status === "completed" && n.output != null);
-  return (def.nodes ?? []).filter((n: any) => !followed.has(n.id)).flatMap((n: any) => {
-    const last = done.findLast((r) => r.node_id === n.id);
-    return last ? [{ node_id: n.id, output: last.output }] : [];
+  const nodes: any[] = def.nodes ?? [];
+  const latest = (id: string) => done.findLast((r) => r.node_id === id);
+  const work = (id: string, seen: Set<string>): string[] => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    if (nodes.find((n) => n.id === id)?.type !== "gate") return latest(id) ? [id] : [];
+    return edges.filter((e) => e?.to === id).flatMap((e) => work(e.from, seen));
+  };
+  const seen = new Set<string>();
+  const ids = nodes.filter((n) => !followed.has(n.id)).flatMap((n) => {
+    const found = work(n.id, seen);
+    return found.length || !latest(n.id) ? found : [n.id];
   });
+  return ids.map((id) => ({ node_id: id, output: latest(id)!.output }));
 }
 
 const short = (v: unknown): unknown => {

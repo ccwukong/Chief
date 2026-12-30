@@ -28,7 +28,8 @@ function sentence(text: unknown, labels: Map<string, string>): string {
   const t = plain(String(text ?? ""), labels);
   const first = t.match(/^.{12,}?[.!?:](?=\s|$)/)?.[0] ?? t;
   const s = first.length > LIMIT ? `${first.slice(0, LIMIT).replace(/\s+\S*$/, "")}…` : first;
-  return s.replace(/:$/, ".");
+  // What a placeholder leaves behind: a word said twice ("the project project"), a sentence that stops at "from".
+  return s.replace(/\b(\p{L}{3,}) \1\b/giu, "$1").replace(/[,\s]+(from|with|using|for|of|about|on|in|to)?\s*:$/i, ".").replace(/:$/, ".");
 }
 
 const ref = (v: unknown, labels: Map<string, string>) => (typeof v === "string" ? plain(v, labels) : "the list");

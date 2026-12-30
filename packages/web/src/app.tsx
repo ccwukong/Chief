@@ -219,11 +219,11 @@ export function App() {
   /** Tabs and the workflow menu: in the header on wide windows, in a row of their own on narrow ones. */
   const workflowChrome = (className: string) => isWorkflowTab(page) && (
     <div className={cn("flex min-w-0 items-center gap-2", className)}>
-      <nav data-testid="workflows-tabs" aria-label="Workflows" className="flex shrink-0 items-stretch gap-1 self-stretch">
+      <nav data-testid="workflows-tabs" aria-label="Workflows" className="flex shrink-0 items-stretch gap-1 self-stretch max-md:max-w-full max-md:flex-wrap">
         {WORKFLOW_TABS.map(([key, text]) => (
           <a key={key} href={workflowTabHref(key, workflow, all)} data-testid={`workflows-tab-${key}`} aria-current={page === key ? "page" : undefined}
             onClick={() => carryWorkflow(key, workflow, all)}
-            className={cn("-mb-px flex items-center border-b-2 px-3 py-2 text-sm", page === key ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-900")}>
+            className={cn("-mb-px flex items-center border-b-2 px-3 py-2 text-sm max-md:px-2", page === key ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-900")}>
             {text}
           </a>
         ))}

@@ -9,6 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } fro
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { demoRules, demoWorkflows } from "../fixtures/demo.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** Binary names for masked paths (`~/.local/bin/claude`). */
@@ -38,6 +39,7 @@ const BUILT = {
 };
 const block = (tag, value) => "```" + tag + "\n" + JSON.stringify(value, null, 2) + "\n```";
 writeFileSync(rules, JSON.stringify([
+  ...demoRules(),
   { match: "Summarise what happened in my Slack", turns: [{ text: "Four things need you today. The pull request and the reply to Dana are the urgent ones.\n\n```json\n" + JSON.stringify({ summary: "A quiet day: one review request, one question about the release, and two follow-ups.", items: ITEMS }) + "\n```", cost: 0.21, tokens: { in: 18400, out: 950 } }] },
   { match: "Action item:", turns: [{ output: { result: "Done. Nothing was posted without asking." }, cost: 0.08, tokens: { in: 6200, out: 410 } }] },
   {
@@ -70,7 +72,7 @@ const templatesServer = createServer((req, res) => {
 });
 await new Promise((ok) => templatesServer.listen(0, "127.0.0.1", ok));
 
-/** Takeaways and patterns for the Library picture. */
+/** What the run suggests, for the Gists picture. */
 const TAKEAWAY = {
   outcome: "Four things needed you; the pull request and the reply to Dana were handled, with nothing posted unasked.",
   learn: [{
@@ -79,18 +81,18 @@ const TAKEAWAY = {
     here: "Dana's release-date question and the export API review were P1; the ADR and the ticket were not.",
     next: "When you triage, look for a date in the message before you look at who sent it.",
     step: "plan",
+  }, {
+    idea: "Say what you want done with a message, and the reply writes itself.",
+    why: "The items you sent back had no request in them; the ones that went through said who should do what.",
+    here: "The reply to Dana was approved as written, because the question had one answer.",
+    next: "Before you ask for a draft, name the outcome you want from it.",
+    step: "act",
   }],
   check: [{ q: "Two messages arrive: a director asks for thoughts, a teammate asks for a number by Thursday. Which first?", a: "The teammate's: it has a date, and the date is what makes it urgent." }],
   points: [{ text: "Four items were found: one code review, one reply, one ADR, one ticket.", step: "plan" }, { text: "You picked the review and the reply; both were done after asking you.", step: "act" }],
   decisions: [{ text: "You chose two of the four items and left the ADR and the ticket.", step: "choose" }],
   open: ["The ADR for the queue migration and the login bug ticket are still open."], lessons: [], new_since_last: [],
 };
-const TOGETHER = (a, b) => ({
-  ideas: [{ idea: "A request that names a date is the one that turns urgent without warning.", why: "In both runs every item you acted on carried a deadline, and none you left did.", next: "Triage by date first, sender second.", runs: [a, b] }],
-  improve: [{ workflow: "daily-slack", step: "plan", change: "Tell the plan step to put any deadline it finds at the start of an item's title.", because: "Both runs had you opening items to find out whether they were due.", runs: [a, b] }],
-  create: [{ name: "friday-leftovers", what: "On Friday, lists what every daily run of the week left open and asks which to carry into Monday.", because: "The same two items were left open in both runs.", runs: [a, b] }],
-});
-
 const env = {
   ...process.env,
   CHIEF_TEMPLATES_RAW: `http://127.0.0.1:${templatesServer.address().port}`,
@@ -111,8 +113,10 @@ const env = {
 };
 const cli = join(root, "packages/chief/src/cli.ts");
 copyFileSync(join(root, "examples/daily-slack.yaml"), join(flow, "daily-slack.yaml"));
-const imported = spawnSync(process.execPath, [cli, "workflow", "import", join(flow, "daily-slack.yaml")], { env, encoding: "utf8" });
-if (imported.status !== 0) throw new Error("import failed:\n" + imported.stdout + imported.stderr);
+for (const file of [...demoWorkflows(join(work, "flows")), join(flow, "daily-slack.yaml")]) {
+  const imported = spawnSync(process.execPath, [cli, "workflow", "import", file], { env, encoding: "utf8" });
+  if (imported.status !== 0) throw new Error("import failed:\n" + imported.stdout + imported.stderr);
+}
 
 const server = spawn(process.execPath, [cli, "serve", "--port", "0"], { env });
 let log = "";
@@ -146,21 +150,29 @@ try {
   const { readFileSync } = await import("node:fs");
   const all = JSON.parse(readFileSync(rules, "utf8"));
   // First, and over_directive: these prompts quote the runs' prompts, which earlier rules would match.
-  all.unshift({ match: "writing the takeaway", over_directive: true, turns: [{ output: TAKEAWAY }] }, { match: "what the runs say TOGETHER", over_directive: true, turns: [{ output: TOGETHER(first, third) }] });
+  all.unshift({ match: "writing the takeaway", over_directive: true, turns: [{ output: TAKEAWAY }] });
   writeFileSync(rules, JSON.stringify(all));
-  for (const id of [first, third]) {
-    await api("POST", `/api/runs/${id}/takeaway`);
-    await until(async () => (await api("GET", `/api/runs/${id}/takeaway`)).takeaway?.status === "ready");
-  }
-  await api("POST", "/api/patterns");
-  await until(async () => (await api("GET", "/api/patterns")).patterns?.body);
+  await api("POST", `/api/runs/${first}/takeaway`);
+  await until(async () => (await api("GET", `/api/runs/${first}/takeaway`)).takeaway?.status === "ready");
+  await api("POST", `/api/runs/${first}/gists`, { picked: [0, 1] });
+  // Results to read on Today, and one schedule in words on a workflow's page.
+  const brief = (await api("POST", "/api/runs", { workflow: "topic-brief", inputs: { brief: { topic: "heat pumps" } } })).run.id;
+  await waitRun(brief, "completed");
+  await api("POST", `/api/runs/${brief}/gists`, { picked: [], note: "One unit of electricity gives about three units of heat: compare running costs, not prices." });
+  const weekly = (await api("POST", "/api/runs", { workflow: "weekly-update", inputs: { update: { project: "export", length: "half a page" } } })).run.id;
+  const asked = await waitRun(weekly, "waiting_gate");
+  await api("POST", `/api/gates/${asked.gates.find((g) => g.status === "waiting").id}/answer`, { answer: { mode: "one-by-one", selected: [0, 2] } });
+  await waitRun(weekly, "completed");
   // 21.1: the weekday one catches up after the Mac slept, so the picture shows the option ticked.
   await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "30 8 * * 1-5", inputs: {}, missed: "catch-up" });
   const off = await api("POST", "/api/schedules", { workflow: "daily-slack", cron: "0 18 * * 5", inputs: {} });
   await api("PATCH", `/api/schedules/${off.id}`, { enabled: false });
+  await api("POST", "/api/schedules", { workflow: "weekly-update", cron: "0 16 * * 5", inputs: { update: { project: "export", length: "half a page" } } });
 
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: 2 });
+  // As a person sees a run: Playwright otherwise starts with "How it ran" open (25.5).
+  await page.addInitScript(() => sessionStorage.setItem("chief-run-fold", "closed"));
   /** Masks local paths before a published screenshot; `assertNothingPersonal` then fails on any that remain. */
   const tidy = () => page.evaluate((bins) => {
     const setValue = (sel, value) => { const el = document.querySelector(sel); if (el) el.value = value; };
@@ -209,6 +221,19 @@ try {
     console.log("wrote", join("docs/screenshots", name));
   };
 
+  await page.goto(`${url}/#/today`);
+  await page.locator(`[data-testid="today-ready-${weekly}"]`).waitFor();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(500);
+  // The box has the focus; a key pressed while this runs once ended up in the picture.
+  await page.locator('[data-testid="today-ask"]').fill("");
+  await shot("today.png");
+
+  await page.goto(`${url}/#/workflows/weekly-update`);
+  await page.locator('[data-testid="workflow-last"]').waitFor();
+  await page.waitForTimeout(400);
+  await shot("workflow.png");
+
   await page.goto(`${url}/#/designer/daily-slack`);
   await page.locator('[data-testid="palette"][data-ready="true"]').waitFor();
   await page.locator('.react-flow__node:has([data-testid="flow-node-plan"])').click();
@@ -253,9 +278,8 @@ try {
   await shot("templates.png");
   await page.locator('[data-testid="modal-close"]').click();
 
-  await page.setViewportSize({ width: 1360, height: 1180 });
-  await page.goto(`${url}/#/library`);
-  await page.locator('[data-testid="patterns-ideas"]').waitFor();
+  await page.goto(`${url}/#/gists`);
+  await page.locator('[data-testid="gist-group-daily-slack"]').waitFor();
   await page.waitForTimeout(400);
   await shot("library.png");
 
@@ -275,7 +299,8 @@ try {
   // The theme is read before first render, so reload: a hash `goto` is a same-document navigation.
   await api("PUT", "/api/settings", { theme: "dark" });
   await page.setViewportSize({ width: 1360, height: 860 });
-  await page.goto(`${url}/#/runs/${first}`);
+  await page.goto(`${url}/#/workflows/weekly-update`);
+  await page.goto(`${url}/#/runs/${weekly}`);
   await page.reload();
   // The caption needs the panel over the list, not the standalone `#/runs/<id>/full` page.
   await page.locator('[data-testid="run-panel-body"]').waitFor();

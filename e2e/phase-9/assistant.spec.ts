@@ -64,7 +64,7 @@ test("E9.64-1 the assistant answers about chief as a whole, continues while noth
     const call = chief.calls().filter((c) => c.prompt.includes("## The question")).at(-1)!;
     expect(call.prompt).toContain("not looking at a particular run");
     expect(call.prompt).toContain("## Workflows");
-    expect(call.prompt).toContain("- broken (version 1): plan (agent), big (agent)");
+    expect(call.prompt).toMatch(/- broken \(version 1\).*\n  - steps: plan \(agent\), big \(agent\)/);
     expect(call.prompt).toContain(`- run #${broken}: broken v1, failed`);
     expect(call.prompt).toContain("error: node \"big\"");
     expect(call.prompt).toContain(`- gate 1 in run #${gated} at step g (approve, node)`);

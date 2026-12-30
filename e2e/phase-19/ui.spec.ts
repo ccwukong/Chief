@@ -83,8 +83,14 @@ test("E20.1-3 the designer's Workflow tab sets a trigger: its command, how often
   const def = async () => (await srv.api("GET", "/api/workflows/plain")).body.definition;
   try {
     await page.setViewportSize({ width: 1500, height: 950 });
+    // The workflow arrives late: nothing can be typed that it would then replace.
+    let arrive = () => {};
+    const held = new Promise<void>((ok) => { arrive = ok; });
+    await page.route("**/api/workflows/plain", async (route) => { await held; await route.continue(); });
     await page.goto(`${srv.url}/#/designer/plain`);
     await tid(page, "tab-workflow").click();
+    await expect(tid(page, "wf-trigger-command")).toBeDisabled();
+    arrive();
     await tid(page, "wf-trigger-command").fill("cat items.json");
     await tid(page, "wf-trigger-every").fill("10m");
     await tid(page, "wf-trigger-network").check();

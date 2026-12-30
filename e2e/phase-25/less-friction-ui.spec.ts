@@ -26,11 +26,12 @@ nodes:
   - { id: move, type: agent, mcp: [], prompt: 'Move what was agreed. ${fake({ output: { moved: 7 } })}' }
 edges: ["look -> agree", "agree -> move"]
 `;
+/** Fails with its one retry, and works the next time it is run. */
 const LINKS = `
 name: check-links
 description: Lists the broken links.
 nodes:
-  - { id: scan, type: agent, mcp: [], prompt: 'Scan the pages. ${fake({ by_start: [{ error: "The site did not answer." }, { output: { broken: 0 } }] })}' }
+  - { id: scan, type: agent, mcp: [], prompt: 'Scan the pages. ${fake({ by_start: [{ error: "The site did not answer." }, { error: "The site did not answer." }, { output: { broken: 0 } }] })}' }
 `;
 const start = async (srv: Server, workflow: string, inputs?: unknown): Promise<number> => (await srv.api("POST", "/api/runs", { workflow, inputs })).body.run.id;
 const reaches = (chief: Chief, srv: Server, id: number, status: string) => chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === status);
@@ -194,6 +195,17 @@ test("E25.5-1 A run opens on its result or its question, and the steps are under
 
     await page.goto(`${srv.url}/#/runs/${failed}/full`);
     await expect(tid(page, "node-tab-scan")).toBeVisible();
+    // A run that ends on a question: its result is the work before it, not the answer.
+    chief.importWorkflow(`name: ends-asking\nnodes:\n  - { id: make, type: agent, mcp: [], prompt: 'Make it. ${fake({ output: { made: "a plan for spring" } })}' }\n  - { id: ok, type: gate, kind: input, message: "Anything to change?" }\nedges: ["make -> ok"]\n`);
+    const ends = await start(srv, "ends-asking");
+    await reaches(chief, srv, ends, "waiting_gate");
+    const gate = (await srv.api("GET", `/api/runs/${ends}`)).body.gates[0].id;
+    await srv.api("POST", `/api/gates/${gate}/answer`, { answer: { text: "no, thanks" } });
+    await reaches(chief, srv, ends, "completed");
+    await page.goto(`${srv.url}/#/runs/${ends}/full`);
+    await expect(tid(page, "run-result")).toContainText("a plan for spring");
+    await expect(tid(page, "run-result")).not.toContainText("no, thanks");
+    expect(JSON.stringify((await srv.api("GET", "/api/today")).body.ready.find((r: any) => r.run_id === ends).output)).toContain("a plan for spring");
     await page.goto(`${srv.url}/#/runs/${done}/full?step=find`);
     await expect(tid(page, "node-details")).toHaveAttribute("data-for", "find");
   } finally { await srv.stop(); }
@@ -231,7 +243,7 @@ description: Checks a page and waits until it is online.
 nodes:
   - { id: online, type: wait, every: 30m, deadline: 2d, until: "{{check.output.ok}}", check: { type: agent, prompt: "See whether the page is online." } }
   - { id: agree, type: gate, kind: approve, message: "Publish it?" }
-  - { id: read, type: agent, prompt: "Read the page. Then say what is wrong." }
+  - { id: read, type: agent, prompt: "Read the page {{inputs.page}}: {{inputs.notes}}" }
 edges: ["read -> agree", "agree -> online"]
 `).code).toBe(0);
   const srv = await chief.serve();
@@ -245,7 +257,7 @@ edges: ["read -> agree", "agree -> online"]
     await expect(steps.nth(0)).toHaveText("AgentRead the page.");
     await expect(steps.nth(1)).toHaveText("YouAsks you to approve: Publish it?");
     await expect(steps.nth(2)).toContainText("looking again every 30 minutes, for up to 2 days");
-    await expect(tid(page, "workflow-asks")).toContainText("Nothing.");
+    await expect(tid(page, "workflow-asks")).toContainText("page");
     await tid(page, "workflows-tab-designer").click();
     await expect(page).toHaveURL(/#\/designer\/publish-page$/);
     await expect(tid(page, "btn-run")).toBeVisible();

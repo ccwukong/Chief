@@ -73,7 +73,7 @@ test("E8.4-3 the executable serves the embedded web UI", async ({ chief, page })
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(url + "/");
     await expect(page.locator("#root")).not.toBeEmpty();
-    await expect(page.getByRole("link", { name: /runs/i }).first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Today" })).toBeVisible();
     expect(errors).toEqual([]);
   } finally { proc.stop(); }
 });

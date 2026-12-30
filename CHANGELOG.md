@@ -29,6 +29,11 @@ landing page and the release notes take it from the same place.
 - Chief bot designs workflows that ask for a name and look up the ids and links themselves.
 - An MCP server added in Settings is added for every folder, not only the one it was added from.
 
+### Fixed
+
+- Text typed in the designer while a workflow was still opening was lost. The panel now waits for the workflow.
+- With the largest text on a narrow window, the workflow tabs ran off the side. They wrap now.
+
 ## [0.8.2] — 2026-12-04
 
 ### Added
