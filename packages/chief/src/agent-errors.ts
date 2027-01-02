@@ -53,7 +53,7 @@ export function signInCommand(agent: string, bin: string): string {
 /** Why a step failed, when Chief knows: kept in the step's state and turned into the run page's one button. */
 export interface StepFailure { kind: Refusal | "server" | "access" | "permission"; agent: string; model: string | null; server?: string; need?: "web" | "commands" | "files" | "servers" }
 /** `action` is done by the page itself; `href` is somewhere else in Chief; `command` is for a terminal. */
-export interface Fix { text: string; label: string; href?: string; action?: "resume" | "other-values" | "allow"; allow?: string; command?: string }
+export interface Fix { text: string; label: string; href?: string; action?: "resume" | "other-values" | "allow"; allow?: string; command?: string; other?: { agent: string; allow: string[]; label: string } }
 
 /** The one thing to do about a failed step. `backup`: a backup model is set, and could not be used for this step. */
 export function fixFor(f: StepFailure & { kind: Exclude<StepFailure["kind"], "permission"> }, step: string, o: { backup: boolean; bin: string; hasInputs: boolean }): Fix {

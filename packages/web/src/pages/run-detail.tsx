@@ -14,7 +14,7 @@ import { previewText } from "../reading";
 import { describeInputsOf, getPath, mergeInputs } from "../run-inputs";
 import { usePolling, useReveal } from "../polling";
 import { ScheduleThis } from "../when-picker";
-import { startRun } from "../start-run";
+import { askFirst, startRun } from "../start-run";
 import { hashQuery } from "../ui";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
@@ -186,7 +186,8 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   // A new run with this run's inputs; `from` starts at that step and reuses this run's earlier results.
   const rerun = async (from?: string) => {
     setError(null);
-    try { const r = await api("POST", `/api/runs/${id}/rerun`, from ? { from } : {}); go(`/runs/${r.run.id}`); }
+    const reused = from ? rerunFrom.slice(0, rerunFrom.indexOf(from)) : [];
+    try { await askFirst(run.workflow_name, async () => { const r = await api("POST", `/api/runs/${id}/rerun`, from ? { from } : {}); go(`/runs/${r.run.id}`); }, reused); }
     catch (e: any) { setError(e.message); }
   };
   const [rerunMenu, setRerunMenu] = useState(false);
@@ -462,7 +463,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         </span>
         <div className="flex flex-wrap gap-2 sm:ml-auto" data-testid="run-actions" data-state={s}>
           {shows("pause") && <AsyncButton data-testid="btn-pause" variant="outline" disabled={run.requested_action === "pause"} onClick={() => act("pause")}>{run.requested_action === "pause" ? "Pausing…" : "Pause"}</AsyncButton>}
-          {shows("resume") && <AsyncButton data-testid="btn-resume" variant="outline" onClick={resume}>Resume</AsyncButton>}
+          {shows("resume") && <AsyncButton data-testid="btn-resume" variant="outline" onClick={() => askFirst(run.workflow_name, resume, rerunFrom)}>Resume</AsyncButton>}
           {s === "failed" && run.worktree?.dir && <AsyncButton data-testid="btn-open-folder" variant="outline" title={`Open this run's copy of the repository (${run.worktree.dir}) in your editor`} onClick={openFolder}>Open the folder</AsyncButton>}
           {shows("rerun") && (
             <span className="relative">
@@ -500,14 +501,15 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
       {d.fix && (
         <div data-testid="run-fix" className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
           <p className="[overflow-wrap:anywhere]">{d.fix.text}{d.fix.command && <> <code className="mono" data-testid="run-fix-command">{d.fix.command}</code></>}</p>
-          <div className="mt-2">
+          <div className="mt-2 flex flex-wrap gap-2">
+            {d.fix.other && <AsyncButton data-testid="run-fix-switch" variant="default" className="h-auto whitespace-normal py-2" onClick={async () => { setError(null); try { await api("POST", `/api/runs/${id}/switch`); } catch (e: any) { setError(e.message); return; } await act("resume"); }}>{d.fix.other.label}</AsyncButton>}
             {d.fix.href
               ? <Button asChild variant="default"><a data-testid="run-fix-go" href={d.fix.href}>{d.fix.label}</a></Button>
               : d.fix.action === "other-values" && !run.workflow_archived
                 ? <AsyncButton data-testid="run-fix-go" variant="default" onClick={async () => { setError(null); try { await startRun({ workflow: run.workflow_name, inputs: usedInputs }); } catch (e: any) { setError(e.message); } }}>{d.fix.label}</AsyncButton>
                 : d.fix.action === "allow"
-                  ? <AsyncButton data-testid="run-fix-go" variant="default" className="h-auto whitespace-normal py-2" onClick={async () => { setError(null); try { await api("POST", `/api/workflows/${encodeURIComponent(run.workflow_name)}/access`, { allow: d.fix.allow }); } catch (e: any) { setError(e.message); return; } await resume(); }}>{d.fix.label}</AsyncButton>
-                  : <AsyncButton data-testid="run-fix-go" variant="default" onClick={resume}>Try again</AsyncButton>}
+                  ? <AsyncButton data-testid="run-fix-go" variant={d.fix.other ? "outline" : "default"} className="h-auto whitespace-normal py-2" onClick={async () => { setError(null); try { await api("POST", `/api/workflows/${encodeURIComponent(run.workflow_name)}/access`, { allow: d.fix.allow }); } catch (e: any) { setError(e.message); return; } await resume(); }}>{d.fix.label}</AsyncButton>
+                  : <AsyncButton data-testid="run-fix-go" variant="default" onClick={() => askFirst(run.workflow_name, resume, rerunFrom)}>Try again</AsyncButton>}
           </div>
         </div>
       )}

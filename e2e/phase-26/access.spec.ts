@@ -120,3 +120,92 @@ test("E26.10-3 no warning without a reason, a file cannot allow itself anything,
     expect((await access(srv, "renamed")).allowed).toEqual(["web"]);
   } finally { await srv.stop(); }
 });
+
+test("E26.10-4 running again, resuming and starting from saved values ask first too, and a refusal told only on stderr stops the step", async ({ chief, page }) => {
+  chief.importWorkflow(`name: reddit\nagent: antigravity\nnodes:\n  - { id: scan, type: agent, mcp: [], prompt: 'Use web search to find threads. ${fake({ refused_quietly: "search_web", output: { ok: true } })}' }\n`);
+  const srv = await chief.serve({ env: env(chief) });
+  const runs = async () => (await srv.api("GET", "/api/runs")).body.length;
+  try {
+    await srv.api("PUT", "/api/settings", { "agent-permissions": "agent" });
+    const d = await ends(chief, srv, (await srv.api("POST", "/api/runs", { workflow: "reddit" })).body.run.id);
+    expect(d.node_runs.at(-1).error).toContain("Antigravity was not allowed to use search_web");
+    expect(steps(chief), "not asked a second time").toHaveLength(1);
+    expect(d.fix.text, "there are no steps before it").not.toContain("are kept");
+
+    const asks = async () => {
+      await expect(tid(page, "start-run-access")).toContainText("Step “scan” needs to search the web");
+      await tid(page, "start-run-close").click();
+      await expect(tid(page, "start-run-panel")).toHaveCount(0);
+      expect(await runs(), "nothing starts unasked").toBe(1);
+    };
+    await page.goto(`${srv.url}/#/runs/1/full`);
+    await tid(page, "btn-rerun").click();
+    await asks();
+    await tid(page, "btn-resume").click();
+    await asks();
+    expect(steps(chief)).toHaveLength(1);
+
+    const set = (await srv.api("POST", "/api/input-sets", { workflow: "reddit", name: "mine", values: {} })).body;
+    await page.goto(`${srv.url}/#/runs?tab=input-data`);
+    await tid(page, `input-set-start-${set.id}`).click();
+    await asks();
+
+    await page.goto(`${srv.url}/#/runs/1/full`);
+    await tid(page, "btn-rerun").click();
+    await tid(page, "start-run-allow").click();
+    await expect(page).toHaveURL(/#\/runs\/2/);
+    await expect(tid(page, "start-run-panel")).toHaveCount(0);
+    expect((await ends(chief, srv, 2)).run.status).toBe("completed");
+
+    // Allowed now, so it is not asked again.
+    await page.goto(`${srv.url}/#/runs/2/full`);
+    await tid(page, "btn-rerun").click();
+    await expect(page).toHaveURL(/#\/runs\/3/);
+  } finally { await srv.stop(); }
+});
+
+test("E26.12-1 a run refused on a CLI that can only be allowed everything goes on, in one press, on one that is allowed just what is left", async ({ chief, page }) => {
+  chief.importWorkflow(`name: reddit
+agent: antigravity
+nodes:
+  - { id: before, type: agent, mcp: [], prompt: 'List the groups. ${fake({ output: { n: 1 } })}' }
+  - { id: scan, type: agent, model: gemini-x, mcp: [], prompt: 'Use web search to find threads. ${fake({ refused_quietly: "search_web", output: { ok: true } })}' }
+  - { id: keep, type: agent, mcp: [], prompt: 'Save the threads to notes.md. ${fake({ output: { ok: true } })}' }
+edges: [before -> scan, scan -> keep]
+`);
+  chief.importWorkflow(one("lone", "antigravity", `Use web search to find threads. ${fake({ refused_quietly: "search_web" })}`).replace("mcp: []", "mcp: [only-here]"));
+  const mcp = join(chief.dir, "agy-mcp.json");
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { "only-here": { command: "x" } } }));
+  const srv = await chief.serve({ env: { ...env(chief), FAKE_AGY_MCP: mcp } });
+  try {
+    await srv.api("PUT", "/api/settings", { "agent-permissions": "agent" });
+    const id = (await srv.api("POST", "/api/runs", { workflow: "reddit" })).body.run.id;
+    expect((await ends(chief, srv, id)).run.status).toBe("failed");
+    await page.setViewportSize({ width: 375, height: 760 });
+    await page.goto(`${srv.url}/#/runs/${id}/full`);
+    // The step after it would have been the next to stop, so it is in the same question.
+    await expect(tid(page, "run-fix-switch")).toHaveText("Use Claude Code instead, allowing only web search and changing files, and continue");
+    await expect(tid(page, "run-fix-go")).toHaveText("Allow everything for this workflow and continue");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await tid(page, "run-fix-switch").click();
+    await chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === "completed");
+
+    const went = steps(chief).slice(-2);
+    expect(steps(chief), "the step before it is kept").toHaveLength(4);
+    for (const c of went) {
+      expect(c.argv.slice(c.argv.indexOf("--allowedTools"))).toEqual(expect.arrayContaining(["WebSearch", "Write"]));
+      expect(c.argv).not.toContain("--dangerously-skip-permissions");
+      expect(c.argv, "a model of the other CLI is not taken along").not.toContain("gemini-x");
+    }
+    const wf = (await srv.api("GET", "/api/workflows/reddit")).body;
+    expect(wf.definition.agent, "its next run starts there").toBe("claude-code");
+    expect(await access(srv, "reddit")).toEqual({ allowed: ["web", "files"], items: [] });
+    expect((await srv.api("POST", `/api/runs/${id}/switch`)).status, "nothing to take over now").toBe(409);
+
+    // Claude Code does not have this step's server, so it is not offered.
+    const lone = (await srv.api("POST", "/api/runs", { workflow: "lone" })).body.run.id;
+    const d = await ends(chief, srv, lone);
+    expect(d.fix.allow).toBe("everything");
+    expect(d.fix.other).toBeUndefined();
+  } finally { await srv.stop(); }
+});

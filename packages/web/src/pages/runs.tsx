@@ -5,7 +5,7 @@ import { ConfirmDeleteRuns, ErrorBox, FINISHED, go, hashQuery, Pager, PanelResiz
 import { InputSetPanel, inputSetMissing, useInputSets, type InputSet } from "../input-sets";
 import { RunDetail } from "./run-detail";
 import { usePolling } from "../polling";
-import { RunButton } from "../start-run";
+import { askFirst, RunButton } from "../start-run";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../components/ui/table";
@@ -118,9 +118,11 @@ export function Runs({ openId = null, focus, onFocus }: { openId?: number | null
   const startFromSet = async (c: InputSet) => {
     setError(null);
     try {
-      const d = await api("POST", "/api/runs", { workflow: c.workflow, input_set: c.id });
-      setTab("runs");
-      go(`/runs/${d.run.id}`);
+      await askFirst(c.workflow, async () => {
+        const d = await api("POST", "/api/runs", { workflow: c.workflow, input_set: c.id });
+        setTab("runs");
+        go(`/runs/${d.run.id}`);
+      });
     } catch (e: any) { setError(e.message); }
   };
 

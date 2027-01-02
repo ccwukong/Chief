@@ -10,7 +10,7 @@ import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantModelFor, checkPlace, explainsFailures, isAnswering, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, concurrencyBlock, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
-import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, allModels, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
+import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, allModels, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, switchRun, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
 import type { Workflow } from "../workflow/schema.ts";
@@ -688,6 +688,12 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const runId = id(c.req.param("id"), "run id");
     const r = setStepModel(store, runId, c.req.param("node"), b.model == null ? null : String(b.model));
     return c.json({ from: r.from, to: r.to, changed: r.changed, ...runDetail(store, runId) });
+  });
+  /** 26.12: what the run's `fix.other` offers. */
+  app.post("/api/runs/:id/switch", (c) => {
+    const runId = id(c.req.param("id"), "run id");
+    const to = switchRun(store, runId, (definition) => save(definition, {}));
+    return c.json({ switched: to, ...runDetail(store, runId) });
   });
   /** { model, nodes: [...] } in one call, so steps cannot end up half-changed. */
   app.post("/api/runs/:id/steps/model", async (c) => {

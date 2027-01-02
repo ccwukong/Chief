@@ -1,6 +1,7 @@
 /** Input data sets: named input values for one workflow, used to start a run (15.122, 15.124–15.126). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, get, getPage } from "./api";
+import { askFirst } from "./start-run";
 import { AsyncButton, ErrorBox, Help, PanelResizeHandle, readDraft, removeDraft, useRightPanelResize, writeDraft } from "./ui";
 import { InputFormWithJson, parseInputs, unfilledInputs, type InputField } from "./run-inputs";
 import { CostEstimate } from "./cost-estimate";
@@ -196,8 +197,8 @@ export function InputSetPanel({ id, existing, workflows, defaultWorkflow, blocke
     try {
       // Write first so the run starts from what the panel shows.
       const out = await write(parsed);
-      const run = await api("POST", "/api/runs", { workflow, input_set: out.id });
-      onStarted(run.run.id);
+      await askFirst(workflow, async () => { onStarted((await api("POST", "/api/runs", { workflow, input_set: out.id })).run.id); });
+      if (alive.current) setState("saved");
     } catch (e: any) { setState("error"); setError(e.message); }
   };
 

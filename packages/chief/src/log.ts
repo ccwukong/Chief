@@ -38,6 +38,7 @@ export function describeEvent(e: { runId: number; type: string; payload: any; wo
     case "run_paused": return { text: `${run} paused` };
     case "run_interrupted": return { text: `${run} interrupted` };
     case "run_waiting": return { text: `${run} is waiting for an answer` };
+    case "run_switched": return { text: `${run} moved from ${p.from} to ${p.to}${p.allowed?.length ? `, allowed ${p.allowed.join(" and ")}` : ""}` };
     case "run_step_changed": return { text: p.field === "prompt"
       ? `${run}: ${step} has a new prompt (${String(p.to ?? "").length} characters)${p.restarted ? ", and starts again" : ""}`
       : `${run}: ${step} now uses ${p.to ?? "the CLI's default model"} (was ${p.from ?? "the CLI's default"})` };

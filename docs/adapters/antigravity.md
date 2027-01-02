@@ -83,3 +83,6 @@ denied permission for custom(tool:search_web)`. Neither `custom(tool:search_web)
 `--settings` lets it through, and the permissions page lists no action for it. Chief therefore offers
 `--dangerously-skip-permissions` for that one workflow, and says so on the button. `command(*)`, `write_file(*)` and
 `mcp(<server>/*)` are documented rules; Chief passes them when they were allowed, but they were not run here.
+
+Several searches refused side by side are each reported as done with nothing in them; only stderr says it, as the process
+ends: `a tool required the "custom" permission that headless mode cannot prompt for, so it was auto-denied`. Chief reads that.

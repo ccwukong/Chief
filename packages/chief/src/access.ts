@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentLabel } from "./agent-errors.ts";
-import { modelFor } from "./model-checks.ts";
+import { resolveServers } from "./adapters/index.ts";
+import { knownModel, modelFor, movedTo } from "./model-checks.ts";
+import { providerChosenOff, providerLocated } from "./providers.ts";
 import { agentFolder } from "./paths.ts";
 import type { Store } from "./store/store.ts";
 import { leafSteps } from "./workflow/load.ts";
@@ -54,6 +56,14 @@ export function refusedTool(content: string, called: string): string | null {
   return /permission for this tool use was denied|auto-rejecting|rejected permission to use|permission to use \S+ (has been )?denied/i.test(content) ? called : null;
 }
 
+const AGY_PERMISSION: Record<string, Need> = { custom: "web", read_url: "web", execute_url: "web", command: "commands", write_file: "files", mcp: "servers" };
+/** Antigravity reports calls refused side by side as done, with nothing in them, and says so only on stderr as it ends (run of 2027-01-02). */
+export function silentRefusal(stderr: string, called: string[]): { tool: string; need: Need } | null {
+  const need = AGY_PERMISSION[stderr.match(/a tool required the "(\w+)" permission[^\n]*auto-denied/i)?.[1] ?? ""];
+  const tool = need && called.findLast((t) => needOfTool(t) === need);
+  return tool ? { tool, need } : null;
+}
+
 const SAYS: [Need, RegExp][] = [
   ["web", /\bweb ?search|\bsearch(ing)? (the )?(web|internet|online)\b|\bbrows(e|ing) the (web|internet)\b|\bweb ?fetch\b|\bsite:[a-z]/i],
   ["commands", /\b(run|execute)\b[^.\n]{0,40}\b(commands?|scripts?|tests?|shell)\b|\bnpm (run|test|install|ci)\b|\bgit (commit|push|checkout|clone|pull)\b/i],
@@ -97,12 +107,12 @@ export function refusalText(step: string, agent: string, need: Need, offer: Allo
 }
 
 /** Steps whose prompt asks for something their CLI would refuse. Nothing is asked of any CLI. */
-export function accessItems(store: Store, wf: Workflow, workflowId: number | null, baseDir: string): AccessItem[] {
+export function accessItems(store: Store, wf: Workflow, workflowId: number | null, baseDir: string, done: Set<string> = new Set()): AccessItem[] {
   if (process.env.CHIEF_READY_CHECK === "off" || !cliDecides(store)) return [];
   const allowed = allowedFor(store, workflowId), out: AccessItem[] = [];
   if (allowed.includes("everything")) return [];
   for (const { top, node } of leafSteps(wf) as { top: any; node: any }[]) {
-    if (node.type !== "agent" || node.tools === "none") continue;
+    if (node.type !== "agent" || node.tools === "none" || done.has(top.id)) continue;
     const { agent } = modelFor(store, wf, node);
     const seen = store.getSetting<Record<string, boolean>>(seenKey(agent), {});
     for (const need of needsOf(String(node.prompt ?? ""))) {
@@ -114,4 +124,22 @@ export function accessItems(store: Store, wf: Workflow, workflowId: number | nul
     }
   }
   return out;
+}
+
+export interface Switch { agent: string; allow: Need[]; label: string }
+/**
+ * Where a CLI can only be allowed everything: the same steps on Claude Code, which can be allowed one tool at a time. `allow` is all the
+ * steps still to run would be refused there, so that the next one does not stop for another reason. Null when it could not take them.
+ */
+export function switchFor(store: Store, wf: Workflow, workflowId: number, baseDir: string, from: string, need: Need, done: Set<string>): Switch | null {
+  const agent = "claude-code";
+  if (from === agent || need === "servers" || offerFor(from, need, allowedFor(store, workflowId)) !== "everything") return null;
+  if (providerChosenOff(store, agent) || !providerLocated(store, agent) || knownModel(store, { agent, model: null })?.state === "refused") return null;
+  const moved = movedTo(store, wf, from, agent);
+  for (const { top, node } of leafSteps(moved) as { top: any; node: any }[])
+    if (node.type === "agent" && !done.has(top.id) && resolveServers(store, modelFor(store, moved, node).agent, node.mcp, agentFolder(node, baseDir)).errors.length) return null;
+  const items = accessItems(store, moved, workflowId, baseDir, done);
+  if (items.some((i) => i.allow === "everything" || i.allow === "servers")) return null;
+  const allow = ALLOWS.filter((a): a is Need => a !== "everything" && items.some((i) => i.allow === a));
+  return { agent, allow, label: `Use ${agentLabel(agent)} instead${allow.length ? `, allowing only ${allow.map((a) => WORDS[a]).join(" and ")}` : ""}, and continue` };
 }

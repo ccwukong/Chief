@@ -21,8 +21,8 @@ export interface StartRequest {
   definition?: unknown;
 }
 interface LinkCheck { path: string; url: string; state: "open" | "closed" | "unknown"; why?: string }
-/** `go`: Start was pressed already, on a card. */
-interface OpenRequest extends StartRequest { fields: InputField[]; go?: boolean; access?: AccessItem[] }
+/** `go`: Start was pressed already, on a card. `launch`: what to do instead of starting from the form (`askFirst`). */
+interface OpenRequest extends StartRequest { fields: InputField[]; go?: boolean; access?: AccessItem[]; launch?: () => Promise<void> }
 interface AccessItem { step: string; text: string; allow: string }
 
 /** A field that keeps a run from starting. One nobody declared and nothing fills has no other way to say it is needed. */
@@ -69,6 +69,13 @@ export async function startNow(req: StartRequest): Promise<void> {
   if (access.length) return openForm({ ...req, fields: await fieldsOf(req), access });
   if (holdsLink(req.inputs ?? {})) return openForm({ ...req, fields: await fieldsOf(req), go: true });
   return begin(req, req.inputs ?? {});
+}
+
+/** Every other way a run starts or goes on: again, resumed, from saved values. Steps in `done` will not run, so they are not asked about. */
+export async function askFirst(workflow: string, launch: () => Promise<void>, done: string[] = []): Promise<void> {
+  const access = (await accessOf({ workflow })).filter((a) => !done.includes(a.step));
+  if (access.length) return openForm({ workflow, fields: [], access, launch });
+  return launch();
 }
 
 /** Mounted once, in the app shell. */
@@ -147,7 +154,7 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
         if (found.length) return;
       }
       if (keep) await api("POST", "/api/input-sets", { workflow, name: name.trim(), values: value });
-      await begin(req, value);
+      await (req.launch ? req.launch() : begin(req, value));
       onClose();
     } catch (e: any) { setError(e.message); setPhase(null); }
   };

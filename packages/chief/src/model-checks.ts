@@ -69,6 +69,21 @@ export function withModel(store: Store, wf: Workflow, to: ModelRef | null, every
   return out;
 }
 
+/** Everything that ran on one CLI, on another CLI's own default model. Steps on a third CLI stay there. */
+export function movedTo(store: Store, wf: Workflow, from: string, to: string): Workflow {
+  const out = structuredClone(wf);
+  for (const { node } of leafSteps(out)) {
+    if (!picksModel(node)) continue;
+    const agent = modelFor(store, wf, node).agent;
+    if (agent !== from) { node.agent = agent; continue; }
+    delete node.agent; delete node.model;
+    if (node.compensate) delete node.compensate.model;
+  }
+  delete out.model;
+  out.agent = to;
+  return out;
+}
+
 /** The models that answered lately, newest first. */
 export function recentModels(store: Store, limit = 5): ModelRef[] {
   const may = new Set(enabledProviders(store));

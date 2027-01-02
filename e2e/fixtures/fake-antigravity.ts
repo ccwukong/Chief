@@ -59,6 +59,13 @@ if (s.turn.refused && !argv.includes("--dangerously-skip-permissions")) {
   emit({ event: "result", result: { conversation_id: id, status: "SUCCESS", response: "", num_turns: 1, usage } });
   s.logEnd("refused"); await exitAfterFlush(0);
 }
+// `refused_quietly`: several at once, as on 2027-01-02: every call is reported as done and empty, and only stderr says it was refused.
+if (s.turn.refused_quietly && !argv.includes("--dangerously-skip-permissions")) {
+  for (const step_index of [1, 2]) for (const state of ["ACTIVE", "DONE"]) emit({ event: "step_update", step_update: { conversation_id: id, step_index, state, step_type: "tool", tool_name: s.turn.refused_quietly, tool_info: { name: s.turn.refused_quietly, parameters: { query: "x" } } } });
+  emit({ event: "result", result: { conversation_id: id, status: "SUCCESS", response: "", num_turns: 1, usage } });
+  console.error('agy: no output produced — a tool required the "custom" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. custom(<target>)).');
+  s.logEnd("refused"); await exitAfterFlush(0);
+}
 if (s.turn.error) {
   emit({ event: "result", result: { conversation_id: id, status: "ERROR", response: "", error: s.turn.error_text ?? "simulated agent error" } });
   s.logEnd("error"); await exitAfterFlush(1);

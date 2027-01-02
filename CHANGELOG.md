@@ -20,7 +20,8 @@ landing page and the release notes take it from the same place.
 - **Chief says when a step would be refused a tool.** With Permissions set to what each CLI already allows, a step that
   needs the web, commands or file changes is named before the run, and one button allows it for that workflow only.
   If a tool is refused during a run, the run says which, and its button allows it and continues from that step.
-  Antigravity cannot be allowed web search alone, so there the button says it allows everything for that workflow.
+  Antigravity cannot be allowed web search alone, so there the button says it allows everything for that workflow. A
+  failed run also offers Claude Code instead, allowing only what the steps still to run need.
 - **A workflow remembers what you tell it.** Say "next time, leave out the closed tickets" on a run or on the workflow's
   page. It is kept for that workflow, with Undo, and every later run is told. The page lists what it remembers.
 - **A failed run explains itself** when Chief does not already know the cause. It only reads and changes nothing, and it

@@ -23,7 +23,7 @@ import { agentFolder } from "../paths.ts";
 import { worktreeChanges } from "../worktree.ts";
 import { keepChanged, keptDir, snapshot } from "../files.ts";
 import { requestReview } from "../routed.ts";
-import { allowedFor, cliDecides, needOfTool, needsOf, noteAccess, refusedTool, type Need } from "../access.ts";
+import { allowedFor, cliDecides, needOfTool, needsOf, noteAccess, refusedTool, silentRefusal, type Need } from "../access.ts";
 import { agentLabel, isAccessError, modelLabel, onlyReads, refusalOf, toolCalled, type StepFailure } from "../agent-errors.ts";
 import { backupFor, modelFor, noteModel, sameModel, type ModelRef } from "../model-checks.ts";
 import { describeWindow, inWindow, nextWindowStart, windowNow } from "../util/window.ts";
@@ -354,7 +354,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     reload();
 
     // 26.10: tools called and not answered yet, what was let through, and the first call nobody had allowed.
-    const calls: string[] = [], through = new Set<Need>();
+    const calls: string[] = [], used: string[] = [], through = new Set<Need>();
     let refused: { tool: string; need: Need } | null = null, ended = false;
     const res = await on.adapter.run({
       // 18.12: `tools: none` is the one switch a step has: no built-in tools, whatever Agent permissions says.
@@ -375,14 +375,14 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
           record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: on.agent, cwd, resume: resume ?? null });
           record(ctx, nr, "in", "prompt", e.prompt, { resume: resume ?? null });
         } else if (e.type === "tool_use") {
-          calls.push(e.name);
+          calls.push(e.name); used.push(e.name);
           event(ctx, "agent_tool", { node_id: nr.node_id, name: e.name }, nr.id);
           record(ctx, nr, "out", "tool_use", e.input === undefined ? "" : JSON.stringify(e.input, null, 2), { name: e.name });
         } else if (e.type === "tool_result") {
           const called = calls.shift() ?? "", tool = autonomy === "agent" && node.tools !== "none" && e.is_error ? refusedTool(e.content ?? "", called) : null;
           const need = needOfTool(tool ?? called);
           if (need && tool) refused ??= { tool, need };
-          else if (need && !e.is_error) through.add(need);
+          else if (need && !e.is_error && e.content?.trim()) through.add(need);
           record(ctx, nr, "in", "tool_result", e.content ?? "", { is_error: e.is_error });
         } else if (e.type === "text") {
           event(ctx, "agent_text", { node_id: nr.node_id, text: e.text.slice(0, 2000) }, nr.id);
@@ -400,7 +400,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
 
     if (res.interrupted) return setStatus(ctx, nr, "interrupted");
     // Narrowed by hand: TypeScript does not see the assignment inside the callback.
-    const stop = refused as { tool: string; need: Need } | null;
+    const stop = (refused as { tool: string; need: Need } | null) ?? (autonomy === "agent" ? silentRefusal(res.stderr ?? "", used) : null);
     if (autonomy === "agent") {
       if (stop) noteAccess(ctx.store, on.agent, stop.need, false);
       for (const n of through) if (n !== stop?.need && !allowed.includes(n)) noteAccess(ctx.store, on.agent, n, true);

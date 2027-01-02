@@ -4,9 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
 import { detectProviders, enabledProviders, providerLocated } from "./providers.ts";
 import { concurrencyBlock, describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
-import { allowedFor, offerFor, refusalText, WORDS } from "./access.ts";
+import { allowedFor, allowFor, offerFor, refusalText, switchFor, WORDS } from "./access.ts";
 import { agentLabel, fixFor, signInCommand, type Fix, type StepFailure } from "./agent-errors.ts";
-import { BACKUP_MODEL, defaultModel, modelFor, recentModels, type ModelRef } from "./model-checks.ts";
+import { BACKUP_MODEL, defaultModel, modelFor, movedTo, recentModels, type ModelRef } from "./model-checks.ts";
 import { removeWorktree } from "./worktree.ts";
 import { widenedScripts } from "./engine/runners.ts";
 import { effectiveBudget } from "./engine/context.ts";
@@ -615,6 +615,25 @@ export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
   return { deleted: unique };
 }
 
+const doneSteps = (store: Store, runId: number) => new Set(store.nodeRuns(runId).filter((n) => n.status === "completed" && n.parent_node_run_id == null).map((n) => n.node_id));
+const switchOf = (store: Store, run: { id: number; workflow_id: number; definition: any }, f: StepFailure) =>
+  switchFor(store, run.definition, run.workflow_id, store.getWorkflow(run.workflow_id)?.base_dir ?? process.cwd(), f.agent, f.need!, doneSteps(store, run.id));
+
+/** 26.12: the workflow, and this stopped run's copy of it, on a CLI that can be allowed only what its steps need. Resume is a call of its own. */
+export function switchRun(store: Store, runId: number, save: (definition: unknown) => unknown) {
+  const run = store.getRun(runId);
+  if (!run) throw new EngineError(`run ${runId} not found`);
+  const f = run.status === "failed" ? store.nodeRuns(runId).findLast((n) => n.status === "failed" && n.state?.failure)?.state.failure as StepFailure | undefined : undefined;
+  const to = f?.kind === "permission" ? switchOf(store, run, f) : null;
+  if (!to) throw new ConflictError(`run ${runId} has no step that another agent CLI could take over`);
+  const wf = store.getWorkflow(run.workflow_id)!;
+  save(movedTo(store, wf.definition, f!.agent, to.agent));
+  store.updateRunDefinition(runId, movedTo(store, run.definition, f!.agent, to.agent));
+  for (const a of to.allow) allowFor(store, wf.id, a);
+  store.addEvent(runId, "run_switched", { from: f!.agent, to: to.agent, allowed: to.allow });
+  return to;
+}
+
 /** 26.3: the one thing to do about a failed run, when Chief knows what stopped it. */
 function runFix(store: Store, run: { id: number; workflow_id: number; status: string; definition: any }): (Fix & { step: string }) | null {
   if (run.status !== "failed") return null;
@@ -623,8 +642,8 @@ function runFix(store: Store, run: { id: number; workflow_id: number; status: st
   const f = nr.state.failure as StepFailure;
   if (f.kind === "permission") {
     const step = nr.node_id, need = f.need!, offer = offerFor(f.agent, need, allowedFor(store, run.workflow_id));
-    const text = `${refusalText(step, f.agent, need, offer, false)} The steps before it are kept.`;
-    return { step, text, ...(offer ? { label: `Allow ${WORDS[offer]} for this workflow and continue`, action: "allow" as const, allow: offer } : { label: "Try again", action: "resume" as const }) };
+    const text = `${refusalText(step, f.agent, need, offer, false)}${store.nodeRuns(run.id).some((n) => n.status === "completed") ? " The steps before it are kept." : ""}`;
+    return { step, text, ...(offer ? { label: `Allow ${WORDS[offer]} for this workflow and continue`, action: "allow" as const, allow: offer, other: switchOf(store, run, f) ?? undefined } : { label: "Try again", action: "resume" as const }) };
   }
   return { step: nr.node_id, ...fixFor(f as Parameters<typeof fixFor>[0], nr.node_id, { backup: !!store.getSetting(BACKUP_MODEL, null), bin: adapterBin(store, f.agent), hasInputs: describeInputs(run.definition).length > 0 }) };
 }
