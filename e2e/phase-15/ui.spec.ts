@@ -1,4 +1,4 @@
-import { chooseWorkflow, expect, FAKE_ANTIGRAVITY, fake, test, gotoRuns, openInputSetPanel } from "../helpers";
+import { chooseWorkflow, expect, FAKE_ANTIGRAVITY, fake, test, gotoRuns, openInputSetPanel, pickModel } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Tasks 15.1, 15.9, 15.11, 15.12, 15.14, 15.15, 15.33: Schedules page, canvases, CLI settings and token totals. */
@@ -118,8 +118,8 @@ test("E15.11-2 a step that chose its own agent CLI says so on the canvas", async
     expect(await tid(page, "flow-agent-work").count()).toBe(0);
     expect(await tid(page, "flow-agent-personal").getAttribute("title")).toContain("antigravity");
     await page.locator('[data-testid="flow-node-personal"]').click();
-    await expect(tid(page, "node-agent")).toHaveValue("antigravity");
-    await tid(page, "node-agent").selectOption("");
+    await expect(tid(page, "node-model")).toHaveAttribute("data-agent", "antigravity");
+    await pickModel(page, "node-model", null);
     await expect(tid(page, "flow-agent-personal")).toHaveCount(0, { timeout: 15_000 });
   } finally {
     await srv.stop();
@@ -195,7 +195,7 @@ test("E15.14-1 the agent CLIs are found, and each has a switch", async ({ chief,
     await expect(tid(page, "provider-path-hint-codex")).toContainText("could not find this CLI");
 
     await tid(page, "provider-switch-claude-code").click();
-    await expect(tid(page, "providers-error")).toContainText("is the default agent CLI");
+    await expect(tid(page, "providers-error")).toContainText("has the model chosen in General");
     await expect(tid(page, "provider-switch-claude-code")).toHaveAttribute("aria-checked", "true");
   } finally {
     await srv.stop();

@@ -8,7 +8,6 @@ import { serve as nodeServe } from "@hono/node-server";
 import { EngineError, recover } from "../engine/engine.ts";
 import { debugLogging, describeEvent, enableLog, log, logDebug } from "../log.ts";
 import { generateTakeaway, takeawaysOn } from "../takeaway.ts";
-import { generatePatterns, PATTERNS_EVERY } from "../patterns.ts";
 import { which } from "../util/proc.ts";
 import { dbPath, defaultWorkspace } from "../paths.ts";
 import type { Store } from "../store/store.ts";
@@ -83,8 +82,6 @@ export async function serve(store: Store, port: number, opts: { open?: boolean }
       if (e.type !== "run_completed") return;
       // A child run is covered by its caller's takeaway.
       if (takeawaysOn(store, run) && !(run.caller_run_id && !run.detached)) void generateTakeaway(store, e.runId)
-        // Patterns are regenerated every PATTERNS_EVERY takeaways (16.14).
-        .then(() => { if (store.takeawaysSince(store.latestPatterns()?.through_takeaway_id ?? 0) >= PATTERNS_EVERY) return generatePatterns(store); })
         .catch(() => { /* recorded on its row */ });
       // `keep-runs` (17.6).
       if (Number.isInteger(def?.["keep-runs"])) {

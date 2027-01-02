@@ -73,15 +73,16 @@ Chief bot, where you can keep refining it.
 |---|---|
 | `name` | Required. Unique name of the workflow |
 | `description` | Free text |
-| `agent` | Default adapter for agent nodes: `claude-code` (default), `codex`, `grok-build`, `antigravity`, `opencode`. A node may name its own, and this one overrides the default in Settings: the order is the step's choice, then this, then Settings › Default agent CLI — so one workflow can use different subscriptions for different steps |
+| `agent` | The agent CLI of the steps that name none: `claude-code`, `codex`, `grok-build`, `antigravity`, `opencode`. Without it, the model in Settings › General is used |
+| `model` | The model of the steps that name none, as `agent`'s CLI calls it; needs `agent` beside it. Both are what **Runs with** on the workflow's page sets |
 | `budget` | `{ warn-usd, max-usd }`. At `max-usd` the run stops and asks whether to continue |
 | `inputs` | Default values for the run inputs (see below). A run gives its own with `chief run <name> --input key=value` (`a.b=value` for a nested one), `--inputs-json`, or an input data set on the Runs page |
 | `input-fields` | Optional list of declared input fields (`path`, `label`, `type`, `required`, `description`, `options`) so the Runs, Schedules and Design views can ask for inputs as a labelled form alongside JSON |
 | `nodes` | The nodes, see below |
 | `repo` | `{ path, branch, base, keep }`: the git repository this workflow changes. Every run works in its own copy of it (see "Working on a repository") |
 | `keep-runs` | Keep only this many finished runs of the workflow (see "Many runs at once") |
-| `takeaway` | `false`: no takeaway is written when a run of this workflow completes (see "Takeaways") |
-| `learn` | `true`: its agent steps are told what the takeaways of its last three completed runs say to carry forward (see "Takeaways") |
+| `takeaway` | `false`: with `learn: true`, no takeaway is written when a run completes |
+| `learn` | `true`: its agent steps are also told what its last three completed runs taught (see "What a workflow remembers") |
 | `trigger` | `{ command, every, sandbox }`: start a run for each new item a command lists (see "Starting when something new appears") |
 | `max-concurrent` | At most this many of its runs open at once; a run waiting at a gate keeps its place (see "Many runs at once") |
 | `edges` | `a -> b` means b runs after a completed. The graph must not contain a cycle; to repeat steps, use a `loop` |
@@ -242,8 +243,8 @@ tells it to ask first. You do not need to repeat any of that in your prompt.
 
 ### Agent CLIs
 
-`agent:` on the workflow or on a node picks the CLI; the `default-adapter` setting applies
-otherwise. They behave the same towards Chief (sessions, gates, pause and resume) and differ
+Choosing a model in Chief also chooses its CLI: the picker lists the models of every CLI you have, and
+stores the two together (`agent:` and `model:`). The CLIs behave the same towards Chief (sessions, gates, pause and resume) and differ
 in what the CLI itself allows:
 
 | `agent` | CLI | `mcp:` restriction | Full autonomy passes | Cost reported |
@@ -256,7 +257,7 @@ in what the CLI itself allows:
 
 ### When a model is refused
 
-**Settings › General › Backup agent CLI** (setting `backup-model`: `{"agent": "claude-code", "model": "haiku"}`, or
+**Settings › General › If it is refused, use** (setting `backup-model`: `{"agent": "claude-code", "model": "haiku"}`, or
 `null`) names what takes over when a CLI refuses a step's model: a usage limit, a model the plan does not include, a
 login. The step starts again on the backup with its whole prompt, and for the next hour the later steps of that run
 that use the same model start there too. The run page and the record name both models. There is no backup until you
@@ -271,7 +272,7 @@ A step's built-in tools (reading and editing files, running commands, the web) a
 **belong to the agent CLI**, the same way its MCP servers do: you set them up in the CLI itself
 (Claude Code's `permissions` in `~/.claude/settings.json`, Codex's `config.toml`, OpenCode's
 `permission` in `opencode.json`, …), and Chief does not choose them for a step. Chief only decides one
-thing, for every step, in **Settings › Agent CLIs › Agent permissions** (setting `agent-permissions`):
+thing, for every step, in **Settings › General › Permissions** (setting `agent-permissions`):
 
 - **Full autonomy** (`full`, the default): Chief passes the CLI's own approve-everything flag (the table
   above). A step can do whatever the CLI can — edit files, run commands, use the web — with nobody asked.
@@ -314,8 +315,9 @@ cost. Details per CLI are in [docs/adapters/](adapters/).
 
 ### One workflow, several agent CLIs
 
-`default-adapter` in Settings is only the last of three answers to "which CLI runs this step". The
-order is: the node's `agent:`, then the workflow's `agent:`, then the setting. So a single workflow can
+What a step runs on is its own `agent:` and `model:`, then the workflow's, then the model in Settings ›
+General. A node that gives only a `model:` its workflow's CLI does not have runs on the other CLI that
+has it, when exactly one does. So a single workflow can
 use your personal subscription for one step and your work subscription for the next — which is the
 usual reason to mix them.
 
@@ -842,36 +844,23 @@ team in ticket comments, and estimate), `build-ticket` (implement one ticket in 
 and `review-board` (on a schedule, start a review for every ticket waiting for one). They are a
 starting point: set `repo.path`, read the prompts, and try each on something small first.
 
-## Takeaways
+## What a workflow remembers
 
-When a run completes, Chief makes one more short agent call that reads the run's record and writes
-what is worth keeping. It leads with **what to take from this**: up to three ideas that hold beyond
-the run, each with why it holds, where this run showed it, and when you will need it again, and one
-or two questions to check yourself (the answer is behind a click). A routine run that taught nothing
-says so. Then what happened: the outcome in a sentence, at most five points (each linked to the step
-it came from), what you decided at the gates, and what is still open.
-For a workflow you run repeatedly it also says what is new since the last run, and for a run with a
-loop, which feedback you gave more than once — with a button that adds it to that step's prompt.
+Say how you want it from now on ("next time, leave out the closed tickets"), on a run, on the workflow's
+page or in any conversation. Chief keeps it as a note of that workflow, and the answer shows it with
+**Undo**. Every later run is given the workflow's notes: each agent step is told them, and the step's
+record shows what it was told. A run that has already started is not told.
 
-The **Library** also reads your runs **together**. At its top, *Across your runs* lists what no
-single run shows: ideas that turned up in more than one run, changes those runs suggest to one of your
-workflows (each opens the workflow in Design), and workflows worth making because the same need keeps
-coming back. Every item names the runs it rests on. It is read again after every five new takeaways,
-or when you press **Read again**; when the runs are too few or too different it says so.
-
-A takeaway is shown at the top of its run and collected on the **Library** page, with a box for your own
-note, which is kept when the takeaway is rewritten. The run's record is never changed by it, and if
-you delete the run its takeaway stays in the Library, marked as such.
-
-Switch it off for everything in Settings, for one workflow with `takeaway: false`, or for a process
-with `CHIEF_TAKEAWAYS=off`. It uses Chief bot's agent CLI and model.
+The workflow's page lists them under **What it remembers**: edit one in place, remove it, or type a new
+one. They belong to that workflow only, follow it when it is renamed, and are not part of its file, so an
+exported or copied workflow starts without them. Gists saved in earlier versions are notes now.
 
 **Learning from earlier runs** (20.8). With `learn: true` (**Learn from earlier runs** in the designer's
-Workflow tab), every agent step of the workflow is told what the takeaways of its last three completed
-runs say to carry forward: their ideas with when each applies, the things to remember, and the
-instructions written for that step. Each point is told once, and the step records the runs it was
-given. Takeaways are written while `chief serve` (or the app) runs, so a workflow run only from a
-terminal has nothing to learn from yet.
+Workflow tab), Chief also reads each completed run with one short agent call and keeps a takeaway: what
+held beyond the run, and feedback you gave more than once. Every agent step is then told what the last
+three takeaways say to carry forward, each point once, and records the runs it was given. Takeaways are
+written while `chief serve` (or the app) runs, with the model in Settings. Without `learn: true` none is
+written. `takeaway: false` or `CHIEF_TAKEAWAYS=off` stops them, and the steps then learn nothing new.
 
 ## When a step fails
 
@@ -919,7 +908,7 @@ Steps can be changed only while the run is stopped: failed, paused, interrupted,
 gate.
 
 **Taking over a failed step** (20.6). In a run that works in a repository, the failed run's page has
-**Open the folder**: it opens the run's copy of the repository in your editor (Settings › General ›
+**Open the folder**: it opens the run's copy of the repository in your editor (Settings › Advanced ›
 Editor command, default `code`; when that is not installed, what your system opens folders with), or
 `chief runs open <run>`. Fix what the step could not, then **Resume**. The step that runs again is told
 exactly what you changed there since it failed (the files and the diff), and to build on it rather
@@ -973,7 +962,7 @@ missed then passes. Schedules made before 0.8.0 keep what they had.
 A scheduled run stops at its first gate like any other; Chief shows a macOS notification when a
 gate is waiting (setting `notify`).
 
-**Notifications anywhere, through a command of your own** (21.3). Settings › General › **Also run a
+**Notifications anywhere, through a command of your own** (21.3). Settings › Advanced › **Also run a
 command** (or `chief settings set notify-command '<command>'`): whenever Chief notifies you — a gate
 waiting, a run failed, a long run done — it also runs that command, in the check sandbox, with the event
 as JSON on stdin:

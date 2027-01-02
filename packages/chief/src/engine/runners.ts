@@ -24,14 +24,14 @@ import { worktreeChanges } from "../worktree.ts";
 import { keepChanged, keptDir, snapshot } from "../files.ts";
 import { requestReview } from "../routed.ts";
 import { isAccessError, modelLabel, onlyReads, refusalOf, type StepFailure } from "../agent-errors.ts";
-import { backupFor, noteModel, sameModel, type ModelRef } from "../model-checks.ts";
+import { backupFor, modelFor, noteModel, sameModel, type ModelRef } from "../model-checks.ts";
 import { describeWindow, inWindow, nextWindowStart, windowNow } from "../util/window.ts";
 
 type Mode = "forward" | "compensate";
 
 const expandPath = (p: string, base: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : resolve(base, p));
 
-export const defaultAdapter = (ctx: Ctx, node: any) => node.agent ?? ctx.def.agent ?? ctx.store.getSetting<string>("default-adapter", "claude-code");
+export const defaultAdapter = (ctx: Ctx, node: any) => modelFor(ctx.store, ctx.def, node).agent;
 
 // ── script approvals ──────────────────────────────────────────────────────
 
@@ -163,34 +163,20 @@ function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
   return text.slice(0, limit) + `\n…[truncated by Chief: ${text.length - limit} more characters]`;
 }
 
-/** Earlier results appended to an agent prompt unasked (`context`); steps share results, not sessions. */
 /**
- * 20.8: with `learn: true`, what the takeaways of the workflow's last three completed runs say to carry forward: the
- * general ideas (each with when it applies), the things to remember, and the standing instructions for this step.
+ * What a step is told from before this run: the workflow's notes (26.8), those there when the run started, and with
+ * `learn: true` (20.8) what the takeaways of its last three completed runs say to carry forward.
  */
-function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[] } {
-  if (ctx.def.learn !== true) return { text: "", runs: [] };
+function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[]; notes: string[] } {
   const run = getRun(ctx);
-  const standing = ctx.store.listKnowledge({ workflow: ctx.def.name, limit: 50, offset: 0 }).filter((k) => k.status === "saved");
-  if (standing.length) {
-    const lines: string[] = [];
-    const runs = new Set<number>();
-    for (const k of standing) {
-      for (const s of k.sources) if (s.run_id !== run.id) runs.add(s.run_id);
-      if (k.kind === "change") { if (!k.step || k.step === node.id) lines.push(`- For this step: ${k.statement}`); }
-      else if (k.kind === "idea") lines.push(`- ${k.statement}${k.next ? ` (${k.next})` : ""}`);
-    }
-    const ids = [...runs].sort((a, b) => b - a);
-    const unique = [...new Set(lines)];
-    if (!unique.length) return { text: "", runs: ids };
-    return {
-      text: ["", "", "## What earlier runs of this workflow taught", "", `From the gists kept from run${ids.length === 1 ? "" : "s"} ${ids.map((id) => `#${id}`).join(", ") || "earlier runs"}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
-      runs: ids,
-    };
-  }
-  const picked = ctx.store.listTakeaways({ workflow: ctx.def.name, limit: 20, offset: 0 })
+  const workflow = ctx.store.getWorkflow(run.workflow_id)?.name ?? ctx.def.name;
+  const notes = ctx.store.workflowNotes(workflow).filter((n) => n.created_at <= run.created_at).map((n) => n.text);
+  const told = notes.length ? ["", "", "## What to remember for this workflow", "", "The person asked for this in every run. Where two of these disagree, the later one holds.", "", ...notes.map((n) => `- ${n}`)].join("\n") : "";
+  if (ctx.def.learn !== true) return { text: told, runs: [], notes };
+  const picked = ctx.store.listTakeaways(workflow, 20)
     .filter((t) => t.status === "ready" && t.body && t.run_id !== run.id && ctx.store.getRun(t.run_id)?.status === "completed")
     .slice(0, 3);
+  const runs = picked.map((t) => t.run_id);
   const lines: string[] = [];
   for (const t of picked) {
     for (const l of t.body!.learn ?? []) lines.push(`- ${l.idea}${l.next ? ` (${l.next})` : ""}`);
@@ -198,10 +184,10 @@ function learnedFrom(ctx: Ctx, node: any): { text: string; runs: number[] } {
     for (const l of t.body!.lessons ?? []) if (!l.step || l.step === node.id) lines.push(`- For this step: ${l.text}`);
   }
   const unique = [...new Set(lines)];
-  if (!unique.length) return { text: "", runs: picked.map((t) => t.run_id) };
+  if (!unique.length) return { text: told, runs, notes };
   return {
-    text: ["", "", "## What earlier runs of this workflow taught", "", `From the takeaways of run${picked.length === 1 ? "" : "s"} ${picked.map((t) => `#${t.run_id}`).join(", ")}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
-    runs: picked.map((t) => t.run_id),
+    text: told + ["", "", "## What earlier runs of this workflow taught", "", `From the takeaways of run${runs.length === 1 ? "" : "s"} ${runs.map((id) => `#${id}`).join(", ")}. Use what applies to this run; something may have changed since.`, "", ...unique].join("\n"),
+    runs, notes,
   };
 }
 
@@ -272,7 +258,7 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed
 export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any, mode: Mode = "forward"): Promise<void> {
   let nr = nr0;
   const reload = () => (nr = ctx.store.getNodeRun(nr.id)!);
-  const own: ModelRef = { agent: defaultAdapter(ctx, node), model: node.model ?? null };
+  const own: ModelRef = modelFor(ctx.store, ctx.def, node);
   // MCP servers differ per folder (local scope, .mcp.json).
   const mcpFolder = agentFolder(node, ctx.mcpDir ?? ctx.baseDir);
   /** What the step runs on: its own CLI and model, or the backup once those were refused (26.1). */
@@ -339,7 +325,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     const before = scope.loop && scope.loop.round > 1 && node.session !== "fresh" && nr.parent_node_run_id != null
       ? ctx.store.latestNodeRun(ctx.runId, node.id, nr.parent_node_run_id, scope.loop.round - 2) : null;
     // 20.8: told once, in a fresh session; a loop round continuing its session already has it.
-    let learned = { text: "", runs: [] as number[] };
+    let learned = { text: "", runs: [] as number[], notes: [] as string[] };
     if (before?.status === "completed" && before.session_id && (before.state?.switched?.to.agent ?? own.agent) === on.agent) {
       resume = before.session_id;
       prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, true)}${agentContract(node["output-schema"], on.servers.length > 0)}`;
@@ -347,7 +333,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       if (mode !== "compensate") learned = learnedFrom(ctx, node);
       prompt = whole(rendered, learned.text);
     }
-    ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), ...(learned.runs.length ? { learned_from: learned.runs } : {}), prompt_chars: prompt.length, authored_chars: rendered.length, est_tokens: estimateTokens(prompt), mcp: on.unrestricted ? "all" : on.servers.map((s) => s.name), model: on.model } });
+    ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), ...(learned.runs.length ? { learned_from: learned.runs } : {}), ...(learned.notes.length ? { remembered: learned.notes } : {}), prompt_chars: prompt.length, authored_chars: rendered.length, est_tokens: estimateTokens(prompt), mcp: on.unrestricted ? "all" : on.servers.map((s) => s.name), model: on.model } });
   }
 
   const cwd = state().cwd ?? agentFolder(node, ctx.baseDir);
@@ -653,7 +639,7 @@ const formPrompt = (instruction: string, previous: string, prose: string) => [
 
 /** Null when the node was stopped or failed. */
 async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: any): Promise<ReturnType<typeof checkForm> | null> {
-  let on: ModelRef = { agent: defaultAdapter(ctx, node), model: node.model ?? null };
+  let on: ModelRef = modelFor(ctx.store, ctx.def, node);
   const earlier = switchedEarlier(ctx, on);
   if (earlier) { on = earlier.to; noteSwitch(ctx, nr, earlier); }
   let adapter;

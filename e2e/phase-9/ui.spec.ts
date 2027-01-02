@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { chooseWorkflow, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showSettings, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet, pressRun, openBot } from "../helpers";
+import { chooseWorkflow, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showSettings, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet, pressRun, openBot, pickModel } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -297,7 +297,7 @@ test("E9.3-3 a collection being prepared, settings and import text survive a ref
   await expect(tid(page, "input-set-row-1")).toContainText("The whole team");
   await expect(tid(page, "input-set-filled-1")).toHaveText("1 of 1 field");
 
-  await page.goto(srv.url + "/#/settings");
+  await page.goto(srv.url + "/#/settings/advanced");
   await expect(tid(page, "setting-output-size-limit")).toHaveValue("20000");
   await tid(page, "setting-output-size-limit").fill("5000");
   await tid(page, "setting-workspace-dir").fill("~/draft-test");
@@ -365,53 +365,45 @@ edges: [first -> second, second -> third]
   await expect(tid(page, "panel-empty")).toContainText("the arrow points to the node that runs after");
 });
 
-test("E9.5-4 the model is chosen from a dropdown filled by the node's agent CLI", async ({ chief, boot, page }) => {
+test("E9.5-4 the model is chosen from one list of every CLI's models, and kept with its CLI", async ({ chief, boot, page }) => {
   const srv = await boot({ env: { CHIEF_GROK_BIN: FAKE_GROK } });
+  const step = async () => (await srv.api("GET", "/api/workflows/models")).body.definition.nodes[0];
   await page.goto(srv.url + "/#/designer");
   await drop(page, "palette-agent", 320, 180);
   const model = tid(page, "node-model");
   await expect(model).toHaveAttribute("data-loaded", "true");
-  expect(await model.evaluate((el) => el.tagName)).toBe("SELECT");
-  await expect(model).toHaveAttribute("data-adapter", "claude-code");
-  expect(await model.locator("option").evaluateAll((os) => os.map((o) => [(o as HTMLOptionElement).value, o.textContent]))).toEqual([
-    ["", "Default (recommended) (claude-fable-5-1)"], ["opus", "Opus 5.5 (claude-opus-5-5)"], ["sonnet", "Sonnet 5.5 (claude-sonnet-5-5)"], ["haiku", "Haiku 5.5 (claude-haiku-5-5)"],
-  ]);
-  await model.selectOption("haiku");
+  await expect(model).toHaveText("The workflow's");
+  await model.click();
+  const offered = (agent: string) => tid(page, "node-model-list").getByRole("group", { name: agent }).getByRole("option").locator("span:first-child").allTextContents();
+  await expect.poll(() => offered("Claude Code")).toEqual(["Claude Code's default", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
+  expect(await offered("Grok Build")).toEqual(["Grok Build's default", "grok-build", "grok-build-fast", "grok-code-1"]);
+  await page.keyboard.press("Escape");
+  await expect(tid(page, "node-model-list")).toHaveCount(0);
+
+  await pickModel(page, "node-model", "claude-code", "haiku");
   await tid(page, "node-id").fill("a");
   await tid(page, "node-prompt").fill("hello");
   await wfTab(page);
   await tid(page, "wf-name").fill("models");
   await tid(page, "wf-base-dir").fill(chief.dir);
   await saved(page, "models", 1);
-  expect((await srv.api("GET", "/api/workflows/models")).body.definition.nodes[0].model).toBe("haiku");
-  await stepTab(page);
-  await tid(page, "node-model").selectOption("opus");
-  await expect.poll(async () => (await srv.api("GET", "/api/workflows/models")).body.definition.nodes[0].model).toBe("opus");
-  await saved(page, "models", 1);
-  await tid(page, "node-model").selectOption("haiku");
-  await saved(page, "models", 1);
+  expect(await step()).toMatchObject({ agent: "claude-code", model: "haiku" });
 
-  await wfTab(page);
-  await tid(page, "wf-agent").selectOption("grok-build");
+  // The workflow moves to another CLI; the step keeps the model it was given.
+  await pickModel(page, "wf-model", "grok-build", "grok-build-fast");
+  await expect.poll(async () => (await srv.api("GET", "/api/workflows/models")).body.definition).toMatchObject({ agent: "grok-build", model: "grok-build-fast" });
   await flowNode(page, "a").click();
-  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "grok-build");
-  await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
-  const grok = await tid(page, "node-model").locator("option").evaluateAll((os) => os.map((o) => [(o as HTMLOptionElement).value, o.textContent]));
-  expect(grok).toEqual([["", "CLI default"], ["grok-build", "grok-build"], ["grok-build-fast", "grok-build-fast"], ["grok-code-1", "grok-code-1"], ["haiku", "haiku (not offered by grok-build)"]]);
-  await wfTab(page);
-  await tid(page, "wf-agent").selectOption("codex");
-  await flowNode(page, "a").click();
-  await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
-  await expect(tid(page, "side-panel")).toContainText("CLI not installed");
+  await expect(tid(page, "node-model")).toHaveText("Haiku 5.5 · Claude Code");
+  await pickModel(page, "node-model", null);
+  await expect.poll(async () => { const n = await step(); return [n.agent, n.model]; }).toEqual([undefined, undefined]);
 
-  // A model from an imported file is kept even if the CLI does not list it.
+  // A model from an imported file is kept even if no CLI lists it.
   await newWorkflow(page, "legacy");
   await importYaml(page, "name: legacy\nnodes:\n  - id: each\n    type: map\n    over: [1]\n    node: { type: agent, prompt: 'x {{item}}', model: claude-old-1 }\n");
   await flowNode(page, "each").click();
   await expect(tid(page, "inner-model")).toHaveAttribute("data-loaded", "true");
-  await expect(tid(page, "inner-model")).toHaveValue("claude-old-1");
-  await expect(tid(page, "inner-model").locator("option:checked")).toHaveText("claude-old-1 (not offered by claude-code)");
-  await tid(page, "inner-model").selectOption("opus");
+  await expect(tid(page, "inner-model")).toHaveText("claude-old-1 · Claude Code");
+  await pickModel(page, "inner-model", "claude-code", "opus");
   await wfTab(page);
   await tid(page, "wf-base-dir").fill(chief.dir);
   await saved(page, "legacy", 1);
@@ -617,43 +609,29 @@ test("E9.9-1 the page says so when the server behind it is older", async ({ boot
     const { api: _api, ...old } = await res.json();
     await route.fulfill({ response: res, json: old });
   });
-  await page.route("**/api/models*", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await page.route("**/api/models/**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.reload();
   await expect(tid(page, "stale-server")).toContainText("The Chief server that is running is older than this page.");
   await expect(tid(page, "stale-server")).toContainText("chief serve");
   await drop(page, "palette-agent", 320, 180);
-  await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
-  await expect(tid(page, "node-model")).toHaveAttribute("data-count", "0");
-  await expect(tid(page, "node-model-error")).toContainText("The model list could not be read from the Chief server (not found)");
-  await expect(tid(page, "node-model-error")).toContainText("restart chief serve");
+  await tid(page, "node-model").click();
+  await expect(tid(page, "node-model-error")).toContainText("The models could not be read: not found.");
 });
 
-test("E9.9-2 a node can use another agent CLI, and its model list follows", async ({ chief, boot, page }) => {
+test("E9.9-2 a node can use another agent CLI by choosing one of its models", async ({ chief, boot, page }) => {
   const srv = await boot({ env: { CHIEF_GROK_BIN: FAKE_GROK } });
   await page.goto(srv.url + "/#/designer");
-  const values = () => tid(page, "node-model").locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
-
   await drop(page, "palette-agent", 320, 120);
   await tid(page, "node-id").fill("with-grok");
   await tid(page, "node-prompt").fill("one");
-  await expect(tid(page, "node-agent")).toHaveValue("");
-  await expect(tid(page, "node-agent").locator("option")).toHaveText(["workflow’s (claude-code)", "claude-code", "codex", "grok-build", "antigravity", "opencode"]);
-  await expect(tid(page, "node-model")).toHaveAttribute("data-count", "3");
-  expect(await values()).toEqual(["", "opus", "sonnet", "haiku"]);
-  await tid(page, "node-model").selectOption("opus");
-
-  await tid(page, "node-agent").selectOption("grok-build");
-  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "grok-build");
-  await expect(tid(page, "node-model")).toHaveAttribute("data-count", "3");
-  expect(await values()).toEqual(["", "grok-build", "grok-build-fast", "grok-code-1"]);
-  await expect(tid(page, "node-model")).toHaveValue("");
-  await tid(page, "node-model").selectOption("grok-build-fast");
+  await pickModel(page, "node-model", "claude-code", "opus");
+  await pickModel(page, "node-model", "grok-build", "grok-build-fast");
 
   await drop(page, "palette-agent", 320, 380);
   await tid(page, "node-id").fill("with-claude");
   await tid(page, "node-prompt").fill("two");
-  await expect(tid(page, "node-model")).toHaveAttribute("data-adapter", "claude-code");
-  await tid(page, "node-model").selectOption("haiku");
+  await expect(tid(page, "node-model")).toHaveText("The workflow's");
+  await pickModel(page, "node-model", "claude-code", "haiku");
 
   await wfTab(page);
   await tid(page, "wf-name").fill("mixed");
@@ -661,8 +639,7 @@ test("E9.9-2 a node can use another agent CLI, and its model list follows", asyn
   await saved(page, "mixed", 1);
   const nodes = (await srv.api("GET", "/api/workflows/mixed")).body.definition.nodes;
   expect(nodes[0]).toMatchObject({ id: "with-grok", agent: "grok-build", model: "grok-build-fast" });
-  expect(nodes[1]).toMatchObject({ id: "with-claude", model: "haiku" });
-  expect(nodes[1].agent).toBeUndefined();
+  expect(nodes[1]).toMatchObject({ id: "with-claude", agent: "claude-code", model: "haiku" });
   const id = (await srv.api("POST", "/api/runs", { workflow: "mixed" })).body.run.id;
   await chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === "completed");
   expect(chief.calls().map((c) => [c.cli ?? "claude", c.argv[c.argv.indexOf("--model") + 1]])).toEqual([["grok-build", "grok-build-fast"], ["claude", "haiku"]]);
@@ -677,7 +654,7 @@ test("E9.10-1 there is no Save button: a workflow built in the designer exists a
   await dropAgentWith(page, "slack", 320, 140);
   await tid(page, "node-id").fill("plan");
   await tid(page, "node-prompt").fill(`Plan the day ${fake({ output: { ok: true } })}`);
-  await tid(page, "node-model").selectOption("sonnet");
+  await pickModel(page, "node-model", "claude-code", "sonnet");
   await wfTab(page);
   await tid(page, "wf-name").fill("auto");
   await tid(page, "wf-inputs").fill('{"who": "me"}');
@@ -689,7 +666,7 @@ test("E9.10-1 there is no Save button: a workflow built in the designer exists a
 
   const node = async () => (await srv.api("GET", "/api/workflows/auto")).body.definition.nodes[0];
   await stepTab(page);
-  await tid(page, "node-model").selectOption("haiku");
+  await pickModel(page, "node-model", "claude-code", "haiku");
   await expect.poll(async () => (await node()).model).toBe("haiku");
   await tid(page, "node-mcp-atlassian").check();
   await expect.poll(async () => (await node()).mcp).toEqual(["slack", "atlassian"]);
@@ -702,14 +679,14 @@ test("E9.10-1 there is no Save button: a workflow built in the designer exists a
   await saved(page, "auto", 1);
 
   await stepTab(page);
-  await tid(page, "node-model").selectOption("opus");
+  await pickModel(page, "node-model", "claude-code", "opus");
   await pressRun(page);
   await expect(page).toHaveURL(/#\/runs\/1$/);
   await expect(tid(page, "run-status")).toHaveText("completed");
   expect(chief.calls()[0].argv[chief.calls()[0].argv.indexOf("--model") + 1]).toBe("opus");
 
   await tid(page, "nav-settings").click();
-  await expect(tid(page, "setting-default-adapter")).toBeVisible();
+  await expect(tid(page, "setting-model")).toBeVisible();
   await expect(page.getByRole("button", { name: /save/i })).toHaveCount(0);
 });
 
@@ -792,7 +769,7 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await tid(page, "help-wf-inputs").click();
   await page.mouse.move(5, 300);
   await expect(text("wf-inputs")).toHaveCount(0);
-  // Agent CLI has no "?", so the tab reaches its dropdown, then the next "?". Between Working directory and it sit the
+  // Model has no "?", so the tab reaches its picker, then the next "?". Between Working directory and it sit the
   // Repository fields of 17.7 (18.6), the trigger of 20.1 and Learn from earlier runs of 20.8, each with its own "?";
   // this case predates them. Disabled fields (Every, Branch) are skipped by the tab.
   await tid(page, "wf-base-dir").focus();
@@ -800,15 +777,15 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab");
     const at = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
-    if (at === "wf-agent") break;
+    if (at === "wf-model") break;
     passed.push(String(at));
   }
-  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("wf-agent");
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("wf-model");
   expect(passed.every((id) => ["help-wf-repo", "wf-repo-path", "help-wf-repo-branch", "wf-repo-branch", "help-wf-trigger", "wf-trigger-command", "wf-trigger-every", "wf-learn", "help-wf-learn", "help-wf-max-concurrent", "wf-max-concurrent"].includes(id)), passed.join(", ")).toBe(true);
   expect(passed[0], "the Repository field's own help comes first").toBe("help-wf-repo");
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("help-wf-inputs");
-  await expect(tid(page, "help-wf-agent")).toHaveCount(0);
+  await expect(tid(page, "help-wf-model")).toHaveCount(0);
   await expect(tid(page, "help-wf-name")).toHaveCount(0);
   await expect(tid(page, "wf-name")).toHaveAttribute("placeholder", "daily-triage");
   for (const id of ["wf-base-dir"]) await expect(tid(page, `help-${id}`)).toBeVisible();
@@ -833,13 +810,12 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await drop(page, "palette-agent", 300, 120);
   await shows("prompt", "What the agent should do");
   await shows("mcp", "Default: every server that CLI is connected to");
-  await shows("model", "The list comes from the agent CLI itself");
+  await shows("model", "from any agent CLI you have");
   await shows("tools", "Chief does not choose them");
   await shows("output-schema", '"summary": "string"');
   await expect(tid(page, "help-compensate-prompt")).toHaveCount(0);
   await expect(tid(page, "help-node-id")).toHaveCount(0);
   await expect(tid(page, "node-id").locator("xpath=../span[contains(@class,'text-slate-500')]")).toContainText("Lower-case letters, digits and dashes");
-  await shows("agent", "Use a different agent CLI for this step");
   await shows("irreversible", "cannot be taken back");
 
   await drop(page, "palette-check", 300, 300);
@@ -870,6 +846,7 @@ test("E9.11-1 settings that need explaining have a help tooltip with an example"
   await page.keyboard.press("Escape");
   await expect(tid(page, "input-set-panel")).toHaveCount(0);
   await tid(page, "nav-settings").click();
+  await showSettings(page, "advanced");
   await shows("setting-workspace-dir", "one subfolder per workflow");
   // The path tooltip belongs to the open CLI's card and names that CLI's own program.
   await showSettings(page, "agents");
@@ -1006,7 +983,7 @@ test("E9.15-1 the server list says which agent CLI is connected to which server"
   await expect(tid(page, "side-panel")).toContainText("MCP servers this node may use (from claude-code)");
   expect(await used("claude-code")).toEqual(["atlassian", "github-custom", "google-drive", "slack"]);
   expect(await used("codex")).toEqual([]);
-  await tid(page, "node-agent").selectOption("codex");
+  await pickModel(page, "node-model", "codex");
   await expect(tid(page, "side-panel")).toContainText("MCP servers this node may use (from codex)");
   expect(await used("claude-code")).toEqual([]);
   expect(await used("codex")).toEqual(["github"]);
@@ -1016,7 +993,7 @@ test("E9.15-1 the server list says which agent CLI is connected to which server"
   await expect(tid(page, "node-mcp-slack")).toHaveCount(0);
   await tid(page, "node-mcp-github").check();
   expect(await used("codex")).toEqual(["github"]);
-  await tid(page, "node-agent").selectOption("grok-build");
+  await pickModel(page, "node-model", "grok-build");
   await tid(page, "node-mcp-all").check();
   expect(await used("grok-build")).toEqual(["linear"]);
   expect(await used("codex")).toEqual([]);
@@ -1123,8 +1100,7 @@ test("E9.17-3 a gate described in plain words: designer, generated form, picks r
   await expect(tid(page, "node-gate-prompt")).toHaveCount(0);
   await tid(page, "node-kind").selectOption("ask");
   await tid(page, "node-gate-prompt").fill(`It should ask me to review the list and let me cherry pick which ones to be added to the database for the executor to do. ${fake({ output: form })}`);
-  await expect(tid(page, "node-gate-model")).toHaveAttribute("data-loaded", "true");
-  await tid(page, "node-gate-model").selectOption("haiku");
+  await pickModel(page, "node-gate-model", "claude-code", "haiku");
 
   await drop(page, "palette-map", 300, 460);
   await tid(page, "node-id").fill("execute");
@@ -1181,7 +1157,7 @@ test("E9.18-1 everything clickable shows the hand cursor", async ({ chief, boot,
   await page.goto(srv.url + "/#/designer");
   await expect(tid(page, "palette")).toHaveAttribute("data-ready", "true");
   await wfTab(page);
-  for (const id of ["nav-workflows", "nav-settings", "gates-badge", "btn-new", "btn-run", "btn-import", "wf-picker", "wf-agent"]) expect(await cursor(id), id).toBe("pointer");
+  for (const id of ["nav-workflows", "nav-settings", "gates-badge", "btn-new", "btn-run", "btn-import", "wf-picker", "wf-model"]) expect(await cursor(id), id).toBe("pointer");
   expect(await cursorOf('[data-testid="palette-mcp-unavailable"] summary')).toBe("pointer");
   expect(await cursor("btn-export")).toBe("not-allowed");
   expect(await cursor("wf-name")).toBe("text");
@@ -1211,7 +1187,7 @@ test("E9.18-1 everything clickable shows the hand cursor", async ({ chief, boot,
   await showSettings(page, "mcp");
   expect(await cursor("btn-discover"), "btn-discover").toBe("pointer");
   await showSettings(page, "general");
-  for (const id of ["setting-default-adapter", "setting-notify"]) expect(await cursor(id), id).toBe("pointer");
+  for (const id of ["setting-model", "setting-notify"]) expect(await cursor(id), id).toBe("pointer");
 });
 
 test("E9.19-2 the panel says what a step knows about earlier steps, and the run page shows what was added", async ({ chief, boot, page }) => {
@@ -1403,12 +1379,11 @@ test("E9.23-1 a sidebar on the left replaces the top bar", async ({ chief, boot,
     expect(side.x, path).toBe(0);
     expect(side.y, path).toBe(0);
     expect(side.height, path).toBe(900);
-    const brand = await box("brand"), workflows = await box("nav-workflows"), library = await box("nav-library"), settings = await box("nav-settings");
+    const brand = await box("brand"), workflows = await box("nav-workflows"), settings = await box("nav-settings");
     expect(brand.y, path).toBeLessThan(workflows.y);
-    expect(workflows.y, path).toBeLessThan(library.y);
-    expect(library.y, path).toBeLessThan(settings.y);
+    expect(workflows.y, path).toBeLessThan(settings.y);
     expect(Math.abs(workflows.x - settings.x), path).toBeLessThan(1);
-    for (const b of [brand, workflows, library, settings]) expect(b.x + b.width, path).toBeLessThanOrEqual(side.width);
+    for (const b of [brand, workflows, settings]) expect(b.x + b.width, path).toBeLessThanOrEqual(side.width);
     // Runs and the designer are views of Workflows, so the rail marks Workflows.
     await expect(tid(page, key === "settings" ? "nav-settings" : "nav-workflows")).toHaveAttribute("aria-current", "page");
     if (key !== "settings") await expect(tid(page, `workflows-tab-${key}`)).toHaveAttribute("aria-current", "page");
@@ -1577,16 +1552,16 @@ test("E9.27-1 the settings page uses the full width", async ({ boot, page }) => 
   const box = async (id: string) => (await tid(page, id).boundingBox())!;
 
   await page.setViewportSize({ width: 1600, height: 900 });
-  await page.goto(srv.url + "/#/settings");
+  await page.goto(srv.url + "/#/settings/advanced");
   await expect(tid(page, "doctor-ok")).toBeVisible();
-  let c = await content(), form = await box("settings-card"), env = await box("doctor-summary");
+  let c = await content(), form = await box("settings-runs"), env = await box("doctor-summary");
   expect(Math.abs(form.y - env.y)).toBeLessThan(2);
   expect(Math.abs(form.x - c.left)).toBeLessThan(2);
   expect(Math.abs(env.x + env.width - c.right)).toBeLessThan(2);
   expect(env.x).toBeGreaterThan(form.x + form.width);
 
   await page.setViewportSize({ width: 800, height: 900 });
-  c = await content(); form = await box("settings-card"); env = await box("doctor-summary");
+  c = await content(); form = await box("settings-runs"); env = await box("doctor-summary");
   expect(env.y).toBeGreaterThan(form.y + form.height);
   for (const b of [form, env]) {
     expect(Math.abs(b.x - c.left)).toBeLessThan(2);
@@ -1924,7 +1899,7 @@ test("E9.31-1 recorded text on the run page is readable in full, with markdown f
 test("E9.32-2 the workspace directory setting is empty by default and shows the default", async ({ chief, boot, page }) => {
   const srv = await boot();
   const workspace = join(dirname(chief.home), "workspace");
-  await page.goto(srv.url + "/#/settings");
+  await page.goto(srv.url + "/#/settings/advanced");
   const field = tid(page, "setting-workspace-dir");
   await expect(field).toHaveValue("");
   await expect(field).toHaveAttribute("placeholder", workspace);
@@ -2348,7 +2323,7 @@ test("E9.46-1 the designer bar has the workflow dropdown, New workflow and Clone
   expect(Math.abs((await tid(page, "palette").boundingBox())!.y - (header.y + header.height))).toBeLessThan(2);
   // The budget fields are not shown while budgets are hidden.
   await wfTab(page);
-  for (const id of ["wf-name", "wf-base-dir", "wf-agent", "wf-inputs"]) await expect(tid(page, "wf-settings").getByTestId(id)).toBeVisible();
+  for (const id of ["wf-name", "wf-base-dir", "wf-model", "wf-inputs"]) await expect(tid(page, "wf-settings").getByTestId(id)).toBeVisible();
   for (const id of ["wf-warn", "wf-max"]) await expect(tid(page, "wf-settings").getByTestId(id)).toHaveCount(0);
   for (const id of ["btn-run", "btn-import", "btn-export"]) await expect(tid(page, "designer-bar").getByTestId(id)).toBeVisible();
 
@@ -2366,14 +2341,12 @@ test("E9.46-1 the designer bar has the workflow dropdown, New workflow and Clone
   await expect(create).toBeDisabled();
 
   await tid(page, "new-wf-name").fill("weekly-report");
-  await tid(page, "new-wf-agent").selectOption("claude-code");
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as any).__chiefDraftWrites)).toBe(0);
   await page.reload();
   await tid(page, "btn-new").click();
   await expect(tid(page, "new-wf-name")).toHaveValue("weekly-report");
-  await expect(tid(page, "new-wf-agent")).toHaveValue("claude-code");
   await expect(tid(page, "new-wf-inputs")).toHaveCount(0);
 
   // Not saved until it has a step.
@@ -2382,7 +2355,6 @@ test("E9.46-1 the designer bar has the workflow dropdown, New workflow and Clone
   await expect(panel).toHaveCount(0);
   await wfTab(page);
   await expect(tid(page, "wf-name")).toHaveValue("weekly-report");
-  await expect(tid(page, "wf-agent")).toHaveValue("claude-code");
   await expect(tid(page, "wf-picker")).toContainText("weekly-report (new, not saved yet)");
   await expect(tid(page, "designer-note")).toContainText('New workflow "weekly-report"');
   expect((await srv.api("GET", "/api/workflows")).body.map((w: any) => w.name)).toEqual(["alpha", "beta"]);
@@ -2390,7 +2362,7 @@ test("E9.46-1 the designer bar has the workflow dropdown, New workflow and Clone
   await tid(page, "node-prompt").fill("Write the weekly report.");
   await expect(tid(page, "wf-picker")).toHaveAttribute("data-value", "weekly-report");
   const saved = (await srv.api("GET", "/api/workflows/weekly-report")).body;
-  expect(saved).toMatchObject({ base_dir: chief.dir, definition: { name: "weekly-report", agent: "claude-code" } });
+  expect(saved).toMatchObject({ base_dir: chief.dir, definition: { name: "weekly-report" } });
   expect(saved.definition.inputs ?? {}).toEqual({});
 
   await tid(page, "btn-new").click();
@@ -2935,18 +2907,17 @@ test("E9.70-1 the collapsed panel says it is a panel, and each CLI's server grou
 test("E15.40-1 a settings field with its own hint carries no tooltip, and one without keeps it", async ({ boot, page }) => {
   const srv = await boot();
   await page.goto(srv.url + "/#/settings");
-  await expect(page.getByTestId("settings-card")).toBeVisible();
-
-  for (const id of ["setting-default-adapter", "setting-output-size-limit"]) {
-    await expect(page.getByTestId(`help-${id}`), `${id} has no "?"`).toHaveCount(0);
-  }
-  await expect(page.locator("label", { has: page.getByTestId("setting-default-adapter") })).toContainText("when it does not choose one");
+  await expect(tid(page, "settings-card")).toBeVisible();
+  await expect(tid(page, "help-setting-model")).toHaveCount(0);
+  await expect(page.locator("label", { has: page.getByTestId("setting-model") })).toContainText("One workflow can have its own");
+  await showSettings(page, "advanced");
+  await expect(tid(page, "help-setting-output-size-limit")).toHaveCount(0);
   await expect(page.locator("label", { has: page.getByTestId("setting-output-size-limit") })).toContainText("truncated in prompts");
 
   await showSettings(page, "appearance");
   await expect(page.getByTestId("help-setting-font-size")).toHaveCount(0);
   await expect(page.locator("label", { has: page.getByTestId("setting-font-size") })).toContainText("Applies to the whole app");
-  await showSettings(page, "general");
+  await showSettings(page, "advanced");
   await expect(page.getByTestId("help-setting-workspace-dir")).toBeVisible();
 });
 
@@ -2988,7 +2959,7 @@ test("E15.41-1 the designer's affordances say what they are: a caret that turns,
 
     // 5. The step's four fields line up.
     await tid(page, "flow-node-only").click();
-    for (const label of ["Context", "Agent CLI", "Model", "Tools"]) {
+    for (const label of ["Context", "Model", "Tools"]) {
       await expect(tid(page, "side-panel").locator("label", { hasText: new RegExp(`^${label}`) }).first(), label).toBeVisible();
     }
     const heights = await tid(page, "side-panel").locator("select").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
@@ -3498,7 +3469,7 @@ test("E15.45-1 the panel is usable without a tooltip: its reach and history are 
     await expect(page.getByTestId("assistant-reach")).toBeVisible();
     await expect(page.getByTestId("assistant-reach")).toContainText("read-only");
     await expect(page.getByTestId("assistant-folder")).toContainText("in ");
-    await expect(page.getByTestId("assistant-settings-link")).toHaveAttribute("href", "#/settings/bot");
+    await expect(page.getByTestId("assistant-settings-link")).toHaveAttribute("href", "#/settings/advanced");
     await expect(page.getByTestId("assistant-tools")).toHaveCount(0);
     await expect(page.getByTestId("assistant-model")).toHaveCount(0);
     await expect(page.getByTestId("assistant-history")).toBeVisible();

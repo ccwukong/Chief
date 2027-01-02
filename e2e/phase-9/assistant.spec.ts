@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fake, ROOT_DIR, test as base, type Server, roomyLayout, openBot } from "../helpers";
+import { expect, fake, ROOT_DIR, test as base, type Server, roomyLayout, openBot, pickModel } from "../helpers";
 
 /** Task 9.64: the floating assistant. One conversation about chief, with the run on show as its context. */
 
@@ -447,11 +447,10 @@ esac
     expect(again.body.signIn).toBeUndefined();
 
     expect((await srv.api("GET", "/api/assistant?place=chief")).body.adapter).toBe("grok-build");
-    await page.goto(srv.url + "/#/settings/bot");
-    await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "grok-build");
-    await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
-    await expect(tid(page, "setting-bot-model")).toContainText("grok-build-fast");
-    await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
+    await page.goto(srv.url + "/#/settings/advanced");
+    await expect(tid(page, "setting-bot-model")).toHaveText("Grok Build's default (the same as in general)");
+    await tid(page, "setting-bot-model").click();
+    await expect(tid(page, "setting-bot-model-option-grok-build-grok-build-fast")).toBeVisible();
   } finally {
     await srv.stop();
   }
@@ -546,7 +545,7 @@ test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes i
   await expect(tid(page, "assistant-reach")).toContainText("read-only tools");
   await expect(tid(page, "assistant-reach")).toContainText("every MCP server");
   await expect(tid(page, "assistant-folder")).toContainText("in ");
-  await page.goto(srv.url + "/#/settings/bot");
+  await page.goto(srv.url + "/#/settings/advanced");
   await expect(tid(page, "setting-bot-tools")).toHaveValue("read-only");
   await expect(tid(page, "setting-bot-mcp")).toHaveValue("all");
 });
@@ -608,20 +607,15 @@ test("E15.78-1 a conversation reads as one asking and one answering: the turn th
 test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given with them", async ({ chief, boot, page }) => {
   const srv = await boot();
   try {
-    await page.goto(srv.url + "/#/settings/bot");
+    await page.goto(srv.url + "/#/settings/advanced");
     await expect(tid(page, "bot-settings")).toBeVisible();
-    await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
-    await expect(tid(page, "setting-bot-adapter").locator("option").first()).toHaveText("Auto — follow the page");
+    await expect(tid(page, "setting-bot-model")).toHaveText("Claude Code's default (the same as in general)");
     await expect(tid(page, "setting-bot-tools")).toHaveValue("read-only");
     await expect(tid(page, "setting-bot-mcp")).toHaveValue("none");
 
-    // Saved without a Save button; choosing a CLI clears the model, which belongs to the CLI that offered it.
-    await tid(page, "setting-bot-adapter").selectOption("claude-code");
+    // Saved without a Save button, the model with the CLI that has it.
+    await pickModel(page, "setting-bot-model", "claude-code", "sonnet");
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["assistant-adapter"]).toBe("claude-code");
-    await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "claude-code");
-    await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
-    await expect(tid(page, "setting-bot-model")).toContainText("Sonnet");
-    await tid(page, "setting-bot-model").selectOption("sonnet");
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["assistant-model"]).toBe("sonnet");
     await tid(page, "setting-bot-mcp").selectOption("all");
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["assistant-mcp"]).toBe("all");
@@ -634,7 +628,7 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     await expect(tid(page, "assistant-reach")).toContainText("claude-code");
     await expect(tid(page, "assistant-reach")).toContainText("sonnet");
     await expect(tid(page, "assistant-reach")).toContainText("every MCP server");
-    await expect(tid(page, "assistant-settings-link")).toHaveAttribute("href", "#/settings/bot");
+    await expect(tid(page, "assistant-settings-link")).toHaveAttribute("href", "#/settings/advanced");
     for (const gone of ["assistant-tools", "assistant-mcp", "assistant-model"]) {
       await expect(tid(page, gone), `the panel has no ${gone} control`).toHaveCount(0);
     }

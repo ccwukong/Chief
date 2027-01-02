@@ -26,9 +26,11 @@ interface Schedule { action: "create" | "update" | "delete"; workflow: string; i
 interface StepFix { run_id: number; step: string; summary: string; changes: { field: "prompt" | "model"; from: string | null; to: string | null }[] }
 /** A run the bot offers (25.3). Only the person's click starts it, once. */
 interface RunOffer { workflow: string; inputs: Record<string, unknown>; values: { label: string; value: unknown }[]; missing: string[]; asks: number }
+/** What a workflow was told to remember (26.8). `before` is what Undo puts back. */
+interface Remembered { action: "added" | "changed" | "forgot"; id: number; workflow: string; text: string; before: string | null }
 const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder and in Chief's directory", default: "all the CLI's tools" };
 
-interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; files?: { path: string; size: number }[] | null; auto?: boolean } }
+interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; remember?: Remembered | null; remember_error?: string | null; files?: { path: string; size: number }[] | null; auto?: boolean } }
 
 const sameCanvas = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -126,6 +128,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
     const t = info?.conversation.at(-1);
     if (t?.meta?.change) setHeld((h) => [...h, t.id]);
     if (t?.meta?.fix) window.dispatchEvent(new CustomEvent("chief:run-updated"));
+    if (t?.meta?.remember) window.dispatchEvent(new CustomEvent("chief:notes"));
   }, [away]);
   // Auto-grow; min/max height are set on the element.
   useEffect(() => {
@@ -151,6 +154,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
       setInfo((i) => ({ ...i, adapter: i?.adapter ?? r.adapter, conversation: r.conversation, answering: false }));
       setLinks([]);
       if (r.conversation?.at(-1)?.meta?.fix) window.dispatchEvent(new CustomEvent("chief:run-updated"));
+      if (r.conversation?.at(-1)?.meta?.remember) window.dispatchEvent(new CustomEvent("chief:notes"));
       if (r.change) {
         // Never overwrite a canvas edited by hand while the agent worked.
         const canvas = designerBridge.get();
@@ -444,6 +448,28 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                 {t.meta?.schedule_error && (
                   <div data-testid="assistant-schedule-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>No schedule was written.</b> Chief did not accept what I asked for:{"\n"}{t.meta.schedule_error}</div>
                 )}
+                {t.meta?.remember && (
+                  <div data-testid="assistant-remember" data-action={t.meta.remember.action} className="mt-2 rounded border border-teal-200 bg-teal-50 px-2 py-1.5 text-xs text-teal-950">
+                    <div className="font-semibold">{undone.includes(t.id) ? "Undone" : t.meta.remember.action === "forgot" ? "Forgotten" : "Remembered"} for <a className="underline" href={`#/workflows/${encodeURIComponent(t.meta.remember.workflow)}`}>{t.meta.remember.workflow}</a></div>
+                    <div className="mt-0.5 [overflow-wrap:anywhere]">{t.meta.remember.text}</div>
+                    {!undone.includes(t.id) && (
+                      <AsyncButton data-testid="assistant-remember-undo" variant="outline" className="mt-1.5 px-2 py-0.5 text-xs"
+                        onClick={async () => {
+                          const r = t.meta!.remember!;
+                          try {
+                            if (r.action === "added") await api("DELETE", `/api/notes/${r.id}`);
+                            else if (r.action === "changed") await api("PATCH", `/api/notes/${r.id}`, { text: r.before });
+                            else await api("POST", `/api/workflows/${encodeURIComponent(r.workflow)}/notes`, { text: r.before });
+                            setUndone((ids) => [...ids, t.id]);
+                            window.dispatchEvent(new CustomEvent("chief:notes"));
+                          } catch (e: any) { setError(e.message); }
+                        }}>Undo</AsyncButton>
+                    )}
+                  </div>
+                )}
+                {t.meta?.remember_error && (
+                  <div data-testid="assistant-remember-error" className="mt-2 whitespace-pre-wrap rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950"><b>Nothing was kept.</b> Chief did not accept the note:{"\n"}{t.meta.remember_error}</div>
+                )}
                 {t.meta?.fix && (
                   <div data-testid="assistant-fix" className="mt-2 rounded border border-teal-200 bg-teal-50 px-2 py-1.5 text-xs text-teal-950">
                     <div className="font-semibold">Corrected step {t.meta.fix.step} on run #{t.meta.fix.run_id}</div>
@@ -577,7 +603,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                 <div className="mt-1 [overflow-wrap:anywhere]">
                   <span data-testid="assistant-reach">{info.adapter}{info.model ? ` · ${info.model}` : ""} · {REACH_TOOLS[info.tools ?? "read-only"] ?? info.tools} · {info.mcp === "all" ? "every MCP server" : "no MCP"}</span>
                   {" · "}<span data-testid="assistant-folder">in {info.folder}</span>
-                  {" · "}<a href="#/settings/bot" className="text-primary hover:underline" data-testid="assistant-settings-link">Settings</a>
+                  {" · "}<a href="#/settings/advanced" className="text-primary hover:underline" data-testid="assistant-settings-link">Settings</a>
                 </div>
                 {!!info.actions?.length && (
                   <div data-testid="assistant-actions" className="mt-1">

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { showSettings, showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet, pressRun } from "../helpers";
+import { showSettings, showStep, expect, fake, test as base, type Server, roomyLayout, openInputSetPanel, saveAndStartInputSet, pressRun, pickModel } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -412,8 +412,7 @@ test("E6.5-3 edges and panel edits end up in the saved definition", async ({ chi
   await tid(page, "node-prompt").fill("Summarise my Slack for {{inputs.who}}.");
   await tid(page, "node-mcp-github-custom").check();
   // The model is a dropdown filled from the agent CLI, not free text.
-  await expect(tid(page, "node-model")).toHaveAttribute("data-loaded", "true");
-  await tid(page, "node-model").selectOption("sonnet");
+  await pickModel(page, "node-model", "claude-code", "sonnet");
   // A step's tools are the agent CLI's own since 18.11: the panel says so and offers no choice.
   await expect(tid(page, "node-tools")).toContainText("The agent CLI's own");
   await tid(page, "node-output-schema").fill('{"summary": "string", "items": [{"title": "string"}]}');
@@ -515,7 +514,7 @@ test("E6.5-5 a saved workflow survives a reload and can be run from the designer
   await wfTab(page);
   await tid(page, "wf-name").fill("from-designer");
   await tid(page, "wf-inputs").fill('{"who": "the team"}');
-  await tid(page, "wf-agent").selectOption("claude-code");
+  await pickModel(page, "wf-model", "claude-code");
   await tid(page, "wf-base-dir").fill(chief.dir);
   await saved(page, "from-designer", 1);
 
@@ -526,7 +525,7 @@ test("E6.5-5 a saved workflow survives a reload and can be run from the designer
   await expect(tid(page, "wf-picker")).toHaveAttribute("data-value", "from-designer");
   await wfTab(page);
   await expect(tid(page, "wf-inputs")).toHaveValue('{\n  "who": "the team"\n}');
-  await expect(tid(page, "wf-agent")).toHaveValue("claude-code");
+  await expect(tid(page, "wf-model")).toHaveAttribute("data-agent", "claude-code");
   await flowNode(page, "hello").click();
   await expect(tid(page, "node-prompt")).toHaveValue(/Say hello/);
   await expect(tid(page, "node-mcp-slack")).toBeChecked();
@@ -680,17 +679,19 @@ test("E6.5-8 without a sandbox backend the Check entry is greyed out and cannot 
   await expect(tid(page, "inner-type").locator('option[value="check"]')).toBeDisabled();
   await expect(tid(page, "inner-type").locator('option[value="script"]')).toHaveCount(0);
   await tid(page, "nav-settings").click();
+  await showSettings(page, "advanced");
   await expect(tid(page, "doctor-sandbox")).toContainText("check steps disabled");
 });
 
 test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page }) => {
   const srv = await boot();
-  await page.goto(srv.url + "/#/settings");
+  await page.goto(srv.url + "/#/settings/advanced");
   // The doctor and discovery spawn the agent CLI, which can be slow when many tests run at once.
   await expect(tid(page, "doctor-ok")).toHaveText("All good.", { timeout: 20_000 });
   await expect(tid(page, "doctor-adapter-claude-code")).toContainText("2.1.311 ok");
-  await expect(tid(page, "setting-default-adapter")).toHaveValue("claude-code");
   await expect(tid(page, "setting-output-size-limit")).toHaveValue("20000");
+  await showSettings(page, "general");
+  await expect(tid(page, "setting-model")).toHaveAttribute("data-agent", "claude-code");
   await expect(tid(page, "setting-notify")).toBeChecked();
 
   // One path field per agent CLI, in the provider cards: each card shows its own (task 15.14).
@@ -702,7 +703,11 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   }
   // Only the CLIs switched on are offered as the default, and only Claude Code was found here.
   await showSettings(page, "general");
-  await expect(tid(page, "setting-default-adapter").locator("option")).toHaveText(["Claude Code"]);
+  await tid(page, "setting-model").click();
+  await expect(tid(page, "setting-model-list").getByRole("group")).toHaveCount(1);
+  await expect(tid(page, "setting-model-option-claude-code-default")).toBeVisible();
+  await tid(page, "setting-model-option-claude-code-default").click();
+  await expect(tid(page, "setting-model-list")).toHaveCount(0);
 
   // Paths that exist, so this case is about the field persisting and not about the self-healing below.
   const codexBin = chief.file("bin/codex", "#!/bin/sh\necho codex-cli 0.63.0\n");
@@ -716,9 +721,10 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await showSettings(page, "general");
   await expect(tid(page, "setting-warn-usd")).toHaveCount(0);
   await expect(tid(page, "setting-max-usd")).toHaveCount(0);
+  await tid(page, "setting-notify").uncheck();
+  await showSettings(page, "advanced");
   await tid(page, "setting-output-size-limit").fill("5000");
   await tid(page, "setting-workspace-dir").fill("~/somewhere-else");
-  await tid(page, "setting-notify").uncheck();
   await expect(tid(page, "settings-save")).toHaveCount(0);
   await expect(tid(page, "settings-status")).toHaveAttribute("data-state", "saved");
   await expect(tid(page, "settings-status")).toContainText("Saved automatically");
@@ -735,9 +741,10 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await tid(page, "provider-opencode").click();
   await expect(tid(page, "setting-opencode-path")).toHaveValue(opencodeBin);
   await showSettings(page, "general");
+  await expect(tid(page, "setting-notify")).not.toBeChecked();
+  await showSettings(page, "advanced");
   await expect(tid(page, "setting-output-size-limit")).toHaveValue("5000");
   await expect(tid(page, "setting-workspace-dir")).toHaveValue("~/somewhere-else");
-  await expect(tid(page, "setting-notify")).not.toBeChecked();
 
   // An invalid value is not saved and says why; the last valid value stays in the database.
   await tid(page, "setting-output-size-limit").fill("lots");
@@ -751,6 +758,6 @@ test("E6.6-2 settings can be changed and persist", async ({ chief, boot, page })
   await showSettings(page, "mcp");
   await tid(page, "btn-discover").click();
   await expect(tid(page, "settings-note")).toContainText("claude-code: 5 servers", { timeout: 20_000 });
-  await showSettings(page, "general");
+  await showSettings(page, "advanced");
   await expect(tid(page, "doctor-mcp")).toHaveText("5 MCP servers known", { timeout: 20_000 });
 });

@@ -15,8 +15,6 @@ import { describeInputsOf, getPath, mergeInputs } from "../run-inputs";
 import { usePolling, useReveal } from "../polling";
 import { ScheduleThis } from "../when-picker";
 import { startRun } from "../start-run";
-import { type Takeaway } from "../takeaway";
-import { GistSaver } from "./library";
 import { hashQuery } from "../ui";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
@@ -132,15 +130,6 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
 
   const load = useCallback(() => get(`/api/runs/${id}`).then(setD).catch((e) => setError(e.message)), [id]);
 
-  // The takeaway (16.10) is written shortly after completion; poll only while it is pending or just expected.
-  const [kept, setKept] = useState<{ takeaway: Takeaway | null; on: boolean } | null>(null);
-  const loadKept = useCallback(() => { get(`/api/runs/${id}/takeaway`).then(setKept).catch(() => {}); }, [id]);
-  const runStatus: string | undefined = d?.run?.status;
-  useEffect(() => { if (runStatus === "completed") loadKept(); }, [runStatus, loadKept]);
-  const finishedAt: string | undefined = d?.run?.finished_at;
-  const justFinished = !!finishedAt && Date.now() - new Date(finishedAt).getTime() < 120_000;
-  const expecting = !!kept?.on && !kept.takeaway && justFinished;
-  usePolling(loadKept, runStatus === "completed" && (kept?.takeaway?.status === "pending" || expecting) ? 1500 : null, [loadKept]);
   // `#/runs/7/full?step=draft` opens that step once the run has loaded.
   const wantStep = useRef<string | null>(hashQuery().get("step"));
   const openStepRef = useRef<((nodeId: string) => void) | null>(null);
@@ -335,7 +324,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   // Explained by itself only when Chief has no answer of its own, and not for a failure from long ago.
   const explain = s === "failed" && !d.fix && captured.length > 0 && Date.now() - Date.parse(run.finished_at ?? run.created_at) < 24 * 60 * 60_000 ? whatWentWrong(id, captured) : null;
   // One box a run: beside the error when there is one, else at the foot of the page.
-  const talk = <Assistant place={`run:${id}`} variant="inline" runId={id} explain={explain} placeholder="Ask about this run…" />;
+  const talk = <Assistant place={`run:${id}`} variant="inline" runId={id} explain={explain} placeholder="Ask about this run, or say what to do next time…" />;
   const howOpen = how ?? !(s === "completed" || asked.length > 0);
   const total = (run.definition?.nodes ?? []).length;
   const running = roots.findLast((n: any) => n.status === "running");
@@ -600,8 +589,6 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           ) : <ScheduleThis workflow={run.workflow_name} inputs={run.inputs ?? {}} title="Run this again by itself" />}
         </Card>
       )}
-
-      {s === "completed" && <GistSaver runId={id} takeaway={kept?.takeaway ?? null} pending={!!expecting || kept?.takeaway?.status === "pending"} onSuggest={() => api("POST", `/api/runs/${id}/takeaway`).then(loadKept)} />}
 
       <section data-testid="run-how" data-open={howOpen}>
         <Button variant="ghost" type="button" data-testid="run-how-toggle" aria-expanded={howOpen} className="mb-2 h-9 gap-2 px-1 text-sm font-semibold text-slate-700" onClick={() => setHow(!howOpen)}>

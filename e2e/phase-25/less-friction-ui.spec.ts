@@ -182,8 +182,7 @@ test("E25.5-1 A run opens on its result or its question, and the steps are under
     await expect(tid(page, "run-result")).toContainText("Three guides were finished");
     await expect(tid(page, "node-tabs")).toHaveCount(0);
     const y = async (id: string) => (await tid(page, id).boundingBox())!.y;
-    expect(await y("run-result")).toBeLessThan(await y("gist-suggest"));
-    expect(await y("gist-suggest")).toBeLessThan(await y("run-how"));
+    expect(await y("run-result")).toBeLessThan(await y("run-how"));
     await tid(page, "run-how-toggle").click();
     await expect(tid(page, "node-tabs")).toBeVisible();
 

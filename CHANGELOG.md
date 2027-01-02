@@ -15,8 +15,10 @@ landing page and the release notes take it from the same place.
   already have changed something is never run again: it stops and says why.
 - **Ready.** A workflow's page, and a workflow Chief bot proposes, say whether it can run on this machine or name
   the one thing to fix. Run makes the same check first. It asks each model for one word, at most once a day.
+- **A workflow remembers what you tell it.** Say "next time, leave out the closed tickets" on a run or on the workflow's
+  page. It is kept for that workflow, with Undo, and every later run is told. The page lists what it remembers.
 - **A failed run explains itself** when Chief does not already know the cause. It only reads and changes nothing, and it
-  can be switched off in Settings › Chief bot.
+  can be switched off in Settings › Advanced.
 - **What to do about a failed run**, with one button: choose a backup model, sign in and try again, open the MCP
   servers, or run it with other values.
 
@@ -24,11 +26,21 @@ landing page and the release notes take it from the same place.
 
 - **Chief bot has no tab and no panel any more.** Ask in the box on Today, on a workflow's page, under its canvas or
   on a run, and the answer appears there. Anywhere else, press ⌘K. Each page keeps its own conversation.
+- **Choose a model, not a CLI and then a model.** One list with a search holds the models of every agent CLI you have,
+  the recent ones first. Settings › General has one model for everything; **Runs with** beside Run changes it for one
+  workflow, and **Use one model for every step** clears the steps' own.
+- **Gists is gone**, and so is saving gists after a run. Those you saved are notes of their workflow.
+- Chief no longer spends an agent call on a takeaway after every run, only for workflows that learn from earlier runs.
+- **Settings is shorter.** General has the model, its backup and permissions. Limits, folders and what Chief may reach
+  when you ask it something are under Advanced; the Chief bot section is gone.
+- What you ask Chief is answered by that one model, also on a run or workflow that uses another CLI.
 - Say what to change on a workflow's page and its steps change there, with Undo. The canvas is not needed.
 
 ### Fixed
 
 - A page your login cannot open was reported as an MCP server that is not available.
+- A step with only a model was sent to the default CLI even when that CLI does not have the model. It now runs on the CLI
+  that has it.
 - Chief bot could ask one agent CLI for a model of another after a change in Settings.
 
 ## [0.9.0] — 2026-12-30

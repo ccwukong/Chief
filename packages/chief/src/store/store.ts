@@ -3,7 +3,7 @@ import { dbPath } from "../paths.ts";
 import { migrations } from "./migrations/index.ts";
 import type {
   AssistantThreadRow, EventRow, GateRow, McpServerRow, NodeRunRow, NodeRunStatus, RunRow, RunStatus,
-  MessageDirection, MessageRow, ScheduleRow, InputSetRow, SideEffectRow, TakeawayRow, KnowledgeRow, WorkflowRow, AssistantRow, PatternsRow } from "./types.ts";
+  MessageDirection, MessageRow, ScheduleRow, InputSetRow, SideEffectRow, TakeawayRow, WorkflowNote, WorkflowRow, AssistantRow } from "./types.ts";
 
 const MAX_MESSAGE_CHARS = 2_000_000;
 /** A definition without its name and the canvas positions of its nodes (neither changes what runs). */
@@ -86,6 +86,8 @@ class Database {
   }
 }
 
+const NOTE = "SELECT id, workflow_name AS workflow, statement AS text, run_id, created_at, updated_at FROM digest__knowledge WHERE status = 'saved'";
+
 /** Repository over the single SQLite file. `node:sqlite` is imported only in this directory (`query.ts` opens a second, read-only connection). Synchronous. */
 export class Store {
   readonly db: Database;
@@ -146,6 +148,9 @@ export class Store {
     return r ? JSON.parse(r.value_json) : (fallback as T);
   }
   setSetting(key: string, value: unknown) {
+    // 26.6: a model chosen for questions without its CLI belonged to the default CLI of then; no other is given it.
+    if (key === "default-adapter" && value !== this.getSetting<string>(key, "claude-code") && ["", "auto"].includes(this.getSetting<string>("assistant-adapter", "")))
+      this.db.run("DELETE FROM system__settings WHERE key = 'assistant-model'");
     this.db.run("INSERT INTO system__settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json", [key, JSON.stringify(value)]);
   }
   allSettings(): Record<string, any> {
@@ -201,11 +206,13 @@ export class Store {
   }
   /** Runs, schedules and approvals refer to the id, so they follow. */
   renameWorkflow(id: number, name: string) {
+    this.db.run("UPDATE digest__knowledge SET workflow_name = ? WHERE workflow_name = (SELECT name FROM workflow__definitions WHERE id = ?)", [name, id]);
     this.db.run("UPDATE workflow__definitions SET name = ?, updated_at = ? WHERE id = ?", [name, now(), id]);
   }
   deleteWorkflow(id: number) {
     this.db.run("DELETE FROM workflow__script_approvals WHERE workflow_id = ?", [id]);
     this.db.run("DELETE FROM workflow__schedules WHERE workflow_id = ?", [id]);
+    this.db.run("DELETE FROM digest__knowledge WHERE workflow_name = (SELECT name FROM workflow__definitions WHERE id = ?)", [id]);
     this.db.run("DELETE FROM workflow__definitions WHERE id = ?", [id]);
   }
   workflowHasRuns(id: number): boolean {
@@ -368,86 +375,22 @@ export class Store {
     this.db.run("UPDATE digest__takeaways SET status = ?, body_json = COALESCE(?, body_json), error = ?, adapter = ?, model = ?, usage_json = ?, updated_at = ? WHERE run_id = ?",
       [v.error ? "failed" : "ready", v.body === undefined ? null : j(v.body), v.error ?? null, v.adapter ?? null, v.model ?? null, v.usage === undefined ? null : j(v.usage), now(), runId]);
   }
-  setTakeawayNote(id: number, note: string) { this.db.run("UPDATE digest__takeaways SET note = ?, updated_at = ? WHERE id = ?", [note, now(), id]); }
-  deleteTakeaway(id: number) { this.db.run("DELETE FROM digest__takeaways WHERE id = ?", [id]); }
-  private takeawayWhere(v: { workflow?: string; q?: string }): { sql: string; params: any[] } {
-    const parts: string[] = [], params: any[] = [];
-    if (v.workflow) { parts.push("workflow_name = ?"); params.push(v.workflow); }
-    if (v.q?.trim()) { parts.push("(body_json LIKE ? OR note LIKE ? OR workflow_name LIKE ?)"); const like = `%${v.q.trim().replace(/[%_]/g, " ")}%`; params.push(like, like, like); }
-    return { sql: parts.length ? `WHERE ${parts.join(" AND ")}` : "", params };
+  listTakeaways(workflow: string, limit: number): TakeawayRow[] {
+    return this.all("SELECT * FROM digest__takeaways WHERE workflow_name = ? ORDER BY id DESC LIMIT ?", [workflow, limit]);
   }
-  listTakeaways(v: { workflow?: string; q?: string; limit: number; offset: number }): TakeawayRow[] {
-    const w = this.takeawayWhere(v);
-    return this.all(`SELECT * FROM digest__takeaways ${w.sql} ORDER BY id DESC LIMIT ? OFFSET ?`, [...w.params, v.limit, v.offset]);
-  }
-  countTakeaways(v: { workflow?: string; q?: string } = {}): number {
-    const w = this.takeawayWhere(v);
-    return (this.db.query(`SELECT COUNT(*) AS n FROM digest__takeaways ${w.sql}`).get(...w.params) as any).n as number;
-  }
-  // ── patterns across runs (16.14) ────────────────────────────────────────
-  /** The newest reading, whatever its state, and the newest one that succeeded (shown while a new one is written). */
-  latestPatterns(): PatternsRow | null { return this.one("SELECT * FROM digest__patterns ORDER BY id DESC LIMIT 1"); }
-  latestReadyPatterns(): PatternsRow | null { return this.one("SELECT * FROM digest__patterns WHERE status = 'ready' ORDER BY id DESC LIMIT 1"); }
-  beginPatterns(covers: number[], through: number): PatternsRow {
-    const t = now();
-    const id = this.insert("INSERT INTO digest__patterns (status, covers_json, through_takeaway_id, created_at, updated_at) VALUES ('pending', ?, ?, ?, ?)", [j(covers), through, t, t]);
-    return this.one("SELECT * FROM digest__patterns WHERE id = ?", [id])!;
-  }
-  finishPatterns(id: number, v: { body?: any; error?: string | null; adapter?: string | null; model?: string | null; usage?: any }) {
-    this.db.run("UPDATE digest__patterns SET status = ?, body_json = ?, error = ?, adapter = ?, model = ?, usage_json = ?, updated_at = ? WHERE id = ?",
-      [v.error ? "failed" : "ready", v.body === undefined ? null : j(v.body), v.error ?? null, v.adapter ?? null, v.model ?? null, v.usage === undefined ? null : j(v.usage), now(), id]);
-  }
-  /** Ready takeaways a reading has not seen yet. */
-  takeawaysSince(takeawayId: number): number { return (this.db.query("SELECT COUNT(*) AS n FROM digest__takeaways WHERE status = 'ready' AND id > ?").get(takeawayId) as any).n as number; }
-  readyTakeaways(limit: number): TakeawayRow[] { return this.all("SELECT * FROM digest__takeaways WHERE status = 'ready' ORDER BY id DESC LIMIT ?", [limit]); }
 
-  // ── standing knowledge (24.1) ───────────────────────────────────────────
-  knowledgeFor(workflow: string): KnowledgeRow[] {
-    return this.all("SELECT * FROM digest__knowledge WHERE workflow_name = ? ORDER BY id", [workflow]);
-  }
-  knowledgeById(id: number): KnowledgeRow | null { return this.one("SELECT * FROM digest__knowledge WHERE id = ?", [id]); }
-  private knowledgeWhere(v: { workflow?: string; q?: string; run?: number }): { sql: string; params: any[] } {
-    const parts = ["status IN ('standing', 'folded', 'saved')"], params: any[] = [];
-    if (v.workflow) { parts.push("workflow_name = ?"); params.push(v.workflow); }
-    if (v.run) { parts.push("run_id = ?"); params.push(v.run); }
-    if (v.q?.trim()) {
-      parts.push("(statement LIKE ? OR why LIKE ? OR next LIKE ? OR note LIKE ? OR workflow_name LIKE ?)");
-      const like = `%${v.q.trim().replace(/[%_]/g, " ")}%`;
-      params.push(like, like, like, like, like);
-    }
-    return { sql: `WHERE ${parts.join(" AND ")}`, params };
-  }
-  listKnowledge(v: { workflow?: string; q?: string; run?: number; limit: number; offset: number }): KnowledgeRow[] {
-    const w = this.knowledgeWhere(v);
-    return this.all(`SELECT * FROM digest__knowledge ${w.sql} ORDER BY (status = 'standing') DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?`, [...w.params, v.limit, v.offset]);
-  }
-  countKnowledge(v: { workflow?: string; q?: string; run?: number } = {}): number {
-    const w = this.knowledgeWhere(v);
-    return (this.db.query(`SELECT COUNT(*) AS n FROM digest__knowledge ${w.sql}`).get(...w.params) as any).n as number;
-  }
-  insertKnowledge(v: { workflow_name: string; kind: string; status: string; statement: string; why?: string; next?: string; step?: string | null; proposal?: string; note?: string; run_id?: number | null; sources: any[] }): KnowledgeRow {
+  // ── what a workflow is told to remember (26.8) ──────────────────────────
+  /** Oldest first: later notes may correct earlier ones. */
+  workflowNotes(workflow: string): WorkflowNote[] { return this.all(`${NOTE} AND workflow_name = ? ORDER BY id`, [workflow]); }
+  note(id: number): WorkflowNote | null { return this.one(`${NOTE} AND id = ?`, [id]); }
+  insertNote(workflow: string, text: string, runId: number | null): WorkflowNote {
     const t = now();
-    const id = this.insert(
-      `INSERT INTO digest__knowledge (workflow_name, kind, status, statement, why, next, step, proposal, pinned, note, sources_json, run_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-      [v.workflow_name, v.kind, v.status, v.statement, v.why ?? "", v.next ?? "", v.step ?? null, v.proposal ?? "", v.note ?? "", j(v.sources), v.run_id ?? null, t, t]);
-    return this.knowledgeById(id)!;
+    return this.note(this.insert("INSERT INTO digest__knowledge (workflow_name, kind, status, statement, sources_json, run_id, created_at, updated_at) VALUES (?, 'idea', 'saved', ?, '[]', ?, ?, ?)", [workflow, text, runId, t, t]))!;
   }
-  updateKnowledge(id: number, v: { status?: string; statement?: string; why?: string; next?: string; step?: string | null; proposal?: string; sources?: any[]; pinned?: number; note?: string; replaced_by?: number | null }) {
-    const cur = this.knowledgeById(id);
-    if (!cur) return;
-    this.db.run(
-      `UPDATE digest__knowledge SET status = ?, statement = ?, why = ?, next = ?, step = ?, proposal = ?, sources_json = ?, pinned = ?, note = ?, replaced_by = ?, updated_at = ? WHERE id = ?`,
-      [v.status ?? cur.status, v.statement ?? cur.statement, v.why ?? cur.why, v.next ?? cur.next, v.step === undefined ? cur.step : v.step, v.proposal ?? cur.proposal, j(v.sources ?? cur.sources), v.pinned ?? cur.pinned, v.note ?? cur.note, v.replaced_by === undefined ? cur.replaced_by : v.replaced_by, now(), id]);
-  }
-  deleteKnowledge(id: number) { this.db.run("DELETE FROM digest__knowledge WHERE id = ?", [id]); }
-  /** Drop one takeaway from every idea it supports. The row stays, so a rewrite can reattach it and keep the note. */
-  detachTakeaway(takeawayId: number) {
-    const rows = this.all<KnowledgeRow>("SELECT * FROM digest__knowledge");
-    for (const row of rows) {
-      if (!row.sources.some((s) => s.takeaway_id === takeawayId)) continue;
-      this.updateKnowledge(row.id, { sources: row.sources.filter((s) => s.takeaway_id !== takeawayId) });
-    }
-  }
+  updateNote(id: number, text: string) { this.db.run("UPDATE digest__knowledge SET statement = ?, updated_at = ? WHERE id = ?", [text, now(), id]); }
+  deleteNote(id: number) { this.db.run("DELETE FROM digest__knowledge WHERE id = ?", [id]); }
+  /** Differs after any note is added, edited or removed. */
+  notesMark(): string { const r = this.db.query("SELECT COUNT(*) AS n, MAX(id) AS last, MAX(updated_at) AS at FROM digest__knowledge").get() as any; return `${r.n}/${r.last}/${r.at}`; }
 
   /** The baseline for "new since last time". */
   previousTakeaway(workflowName: string, beforeRunId: number): TakeawayRow | null {
@@ -544,9 +487,10 @@ export class Store {
     return Number(u?.input_tokens ?? 0) + Number(u?.cache_read_tokens ?? 0) + Number(u?.cache_write_tokens ?? 0);
   }
   /** 26.7: a place's conversation. Outside a run, one left alone for six hours is over: the place starts clean. */
+  // `datetime()`: the first thread is made by a migration, whose timestamp has a space where `now()` has a `T`.
   placeAssistantThread(place: string): number | null {
-    const since = place.startsWith("run:") ? "" : new Date(Date.now() - 6 * 60 * 60_000).toISOString();
-    return (this.db.query("SELECT id FROM assistant__threads WHERE place = ? AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT 1").get(place, since) as any)?.id ?? null;
+    const since = place.startsWith("run:") ? "0001-01-01" : new Date(Date.now() - 6 * 60 * 60_000).toISOString();
+    return (this.db.query("SELECT id FROM assistant__threads WHERE place = ? AND datetime(updated_at) >= datetime(?) ORDER BY updated_at DESC, id DESC LIMIT 1").get(place, since) as any)?.id ?? null;
   }
   /** A renamed workflow keeps its conversations. */
   renameAssistantPlace(from: string, to: string) { this.db.run("UPDATE assistant__threads SET place = ? WHERE place = ?", [to, from]); }

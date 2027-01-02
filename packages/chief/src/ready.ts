@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { adapterBin, getAdapter, resolveServers } from "./adapters/index.ts";
 import { agentLabel, modelLabel, refusalOf, signInCommand, type Refusal } from "./agent-errors.ts";
 import { preflight, workFolder } from "./engine/engine.ts";
-import { backupFor, knownModel, noteModel, type ModelRef } from "./model-checks.ts";
+import { backupFor, knownModel, modelFor, noteModel, type ModelRef } from "./model-checks.ts";
 import { agentFolder, defaultWorkspace } from "./paths.ts";
 import { providerLocated } from "./providers.ts";
 import type { Store } from "./store/store.ts";
@@ -21,8 +21,7 @@ const checksOff = () => process.env.CHIEF_READY_CHECK === "off";
 function modelsOf(store: Store, wf: Workflow, seen = new Set<string>()): Map<string, ModelRef> {
   const out = new Map<string, ModelRef>();
   seen.add(wf.name);
-  const fallback = wf.agent ?? store.getSetting<string>("default-adapter", "claude-code");
-  const add = (agent: string | undefined, model: string | undefined) => { const m = { agent: agent ?? fallback, model: model ?? null }; out.set(`${m.agent}\0${m.model ?? ""}`, m); };
+  const add = (agent: string | undefined, model: string | undefined) => { const m = modelFor(store, wf, { agent, model }); out.set(`${m.agent}\0${m.model ?? ""}`, m); };
   for (const { node } of leafSteps(wf) as { node: any }[]) {
     if (node.type === "agent" || (node.type === "gate" && node.kind === "ask")) add(node.agent, node.model);
     if (node.compensate?.prompt) add(node.agent, node.compensate.model);
@@ -98,11 +97,10 @@ const firstWord = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Bool
  */
 function missingServers(store: Store, wf: Workflow, ownDir: string): ReadyItem[] {
   const out = new Map<string, ReadyItem>();
-  const fallback = wf.agent ?? store.getSetting<string>("default-adapter", "claude-code");
   const base = workFolder(wf, ownDir);
   for (const { top, node } of leafSteps(wf) as { top: any; node: any }[]) {
     if (node.type !== "agent" || node.mcp !== undefined) continue;
-    const agent = node.agent ?? fallback;
+    const { agent } = modelFor(store, wf, node);
     const { servers, all } = resolveServers(store, agent, undefined, agentFolder(node, base));
     const usable = new Set(servers.map((s) => firstWord(plainName(s))));
     for (const s of all) {

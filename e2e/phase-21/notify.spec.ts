@@ -84,7 +84,7 @@ test("E21.3-1 gate and failure events reach the command as JSON, summary only wh
   } finally { await srv2.stop(); }
 });
 
-test("E21.3-2 Settings › General: the command, network, Approve and Test notification", async ({ chief, page }) => {
+test("E21.3-2 Settings › Advanced: the command, network, Approve and Test notification", async ({ chief, page }) => {
   const ws = join(chief.dir, "ws");
   chief.run(["settings", "set", "workspace-dir", JSON.stringify(ws)]);
   const script = chief.file("notify.sh", "cat >> events.jsonl\necho delivered\n");
@@ -92,7 +92,7 @@ test("E21.3-2 Settings › General: the command, network, Approve and Test notif
   const tid = (id: string) => page.getByTestId(id);
   const setting = async (k: string) => (await srv.api("GET", "/api/settings")).body[k];
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/advanced`);
     await tid("setting-notify-command").fill(`sh ${script}`);
     await expect.poll(() => setting("notify-command")).toBe(`sh ${script}`);
     await expect(tid("notify-approve")).toHaveCount(0);

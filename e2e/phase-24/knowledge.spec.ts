@@ -1,65 +1,31 @@
-import { expect, fake, test, type Chief, type Server } from "../helpers";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { expect, fake, test } from "../helpers";
 
-/** 24.2: gists are saved only when the person picks them. */
-const WF = (name: string) => `
-name: ${name}
-nodes:
-  - { id: collect, type: agent, mcp: [], prompt: 'Collect ${fake({ output: { ok: true } })}' }
-`;
-const reply = (idea: string) => ({
-  outcome: "Done.",
-  points: [{ text: "A point", step: "collect" }],
-  decisions: [], remember: [], open: [], lessons: [], new_since_last: [],
-  learn: [{ idea, why: "Because it showed up.", here: "Here.", next: "Next time, check it.", step: "collect" }],
-});
-const rules = (chief: Chief) => chief.file("gist-rules.json", JSON.stringify([
-  { match: "writing the takeaway", over_directive: true, turns: [{ text: "```json\n" + JSON.stringify(reply("Keep the count at the top.")) + "\n```" }] },
-]));
-const ready = async (chief: Chief, srv: Server, runId: number) => {
-  await chief.until(async () => (await srv.api("GET", `/api/runs/${runId}/takeaway`)).body.takeaway?.status === "ready");
-};
-const finished = (chief: Chief, srv: Server, runId: number) => chief.until(async () => (await srv.api("GET", `/api/runs/${runId}`)).body.run.status === "completed");
-
-test("E24.1-1 a finished run does not file a gist on its own", async ({ chief }) => {
-  expect(chief.importWorkflow(WF("weekly")).code).toBe(0);
-  const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on", FAKE_CLAUDE_RULES: rules(chief) } });
+/** Phase 24's gists became the notes of a workflow (26.8). */
+test("E24.1-1 a finished run files nothing on its own", async ({ chief }) => {
+  expect(chief.importWorkflow(`name: weekly\nnodes:\n  - { id: collect, type: agent, mcp: [], prompt: 'Collect ${fake({ output: { ok: true } })}' }\n`).code).toBe(0);
+  const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on" } });
   try {
     const run = (await srv.api("POST", "/api/runs", { workflow: "weekly" })).body.run.id;
-    await finished(chief, srv, run);
-    await ready(chief, srv, run);
-    expect((await srv.api("GET", "/api/gists")).body).toEqual([]);
+    await chief.until(async () => (await srv.api("GET", `/api/runs/${run}`)).body.run.status === "completed");
+    expect((await srv.api("GET", "/api/workflows/weekly/notes")).body).toEqual([]);
+    expect(chief.calls()).toHaveLength(1);
   } finally { await srv.stop(); }
 });
 
-test("E24.2-1 suggestions wait to be picked, and Gists lists what was saved for each workflow", async ({ chief, page }) => {
-  expect(chief.importWorkflow(WF("weekly")).code).toBe(0);
-  expect(chief.importWorkflow(WF("other")).code).toBe(0);
-  const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on", FAKE_CLAUDE_RULES: rules(chief) } });
+test("E24.2-1 a gist saved before 26.8 is a note of its workflow", async ({ chief }) => {
+  expect(chief.importWorkflow("name: weekly\nnodes:\n  - { id: collect, type: agent, mcp: [], prompt: 'Collect' }\n").code).toBe(0);
+  const row = (status: string, text: string, next: string) => `INSERT INTO digest__knowledge (workflow_name, status, statement, next, created_at, updated_at) VALUES ('weekly', '${status}', '${text}', '${next}', '2026-12-05', '2026-12-05');`;
+  const r = spawnSync("/usr/bin/sqlite3", [join(chief.home, "chief.db"), [
+    "DELETE FROM system__migrations WHERE id = 22;",
+    row("saved", "Keep the count at the top.", "when you brief, check it"), row("saved", "Item b slips.", ""), row("folded", "Nobody chose this.", ""),
+  ].join("\n")], { encoding: "utf8" });
+  expect(r.status, r.stderr).toBe(0);
+  const srv = await chief.serve();
   try {
-    const run = (await srv.api("POST", "/api/runs", { workflow: "weekly" })).body.run.id;
-    await finished(chief, srv, run);
-    await ready(chief, srv, run);
-    expect((await srv.api("GET", "/api/gists")).body).toEqual([]);
-
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`${srv.url}/#/runs/${run}/full`);
-    await expect(page.getByTestId("gist-suggest")).toContainText("Keep the count at the top.");
-    await page.getByTestId("gist-pick-0").click();
-    await page.getByTestId("gist-own").fill("Look at item b first.");
-    await page.getByTestId("gist-save").click();
-    await expect.poll(async () => (await srv.api("GET", `/api/gists?run=${run}`)).body).toHaveLength(2);
-
-    const other = (await srv.api("POST", "/api/runs", { workflow: "other" })).body.run.id;
-    await finished(chief, srv, other);
-    await ready(chief, srv, other);
-    expect((await srv.api("POST", `/api/runs/${other}/gists`, { picked: [0], note: "" })).status).toBe(201);
-
-    await page.goto(`${srv.url}/#/gists`);
-    await expect(page.getByTestId("gist-group-weekly")).toContainText("Keep the count at the top.");
-    await expect(page.getByTestId("gist-group-weekly")).toContainText("Look at item b first.");
-    await expect(page.getByTestId("gist-group-other")).toContainText("Keep the count at the top.");
-    await page.getByTestId("gist-workflow").selectOption("weekly");
-    await expect(page.getByTestId("gist-group-other")).toHaveCount(0);
-    await expect(page.getByText("Look at item b first.")).toBeVisible();
+    const notes = (await srv.api("GET", "/api/workflows/weekly/notes")).body;
+    expect(notes.map((n: any) => n.text)).toEqual(["Keep the count at the top. (when you brief, check it)", "Item b slips."]);
+    expect((await srv.api("GET", "/api/gists")).status).toBe(404);
   } finally { await srv.stop(); }
 });

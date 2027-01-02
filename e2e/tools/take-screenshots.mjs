@@ -72,7 +72,7 @@ const templatesServer = createServer((req, res) => {
 });
 await new Promise((ok) => templatesServer.listen(0, "127.0.0.1", ok));
 
-/** What the run suggests, for the Gists picture. */
+/** What a run taught, for a workflow that learns from its runs. */
 const TAKEAWAY = {
   outcome: "Four things needed you; the pull request and the reply to Dana were handled, with nothing posted unasked.",
   learn: [{
@@ -156,11 +156,10 @@ try {
   writeFileSync(rules, JSON.stringify(all));
   await api("POST", `/api/runs/${first}/takeaway`);
   await until(async () => (await api("GET", `/api/runs/${first}/takeaway`)).takeaway?.status === "ready");
-  await api("POST", `/api/runs/${first}/gists`, { picked: [0, 1] });
+  for (const text of ["Leave out threads I have already answered.", "Put anything with a date in it first."]) await api("POST", "/api/workflows/daily-slack/notes", { text });
   // Results to read on Today, and one schedule in words on a workflow's page.
   const brief = (await api("POST", "/api/runs", { workflow: "topic-brief", inputs: { brief: { topic: "heat pumps" } } })).run.id;
   await waitRun(brief, "completed");
-  await api("POST", `/api/runs/${brief}/gists`, { picked: [], note: "One unit of electricity gives about three units of heat: compare running costs, not prices." });
   const weekly = (await api("POST", "/api/runs", { workflow: "weekly-update", inputs: { update: { project: "export", length: "half a page" } } })).run.id;
   const asked = await waitRun(weekly, "waiting_gate");
   await api("POST", `/api/gates/${asked.gates.find((g) => g.status === "waiting").id}/answer`, { answer: { mode: "one-by-one", selected: [0, 2] } });
@@ -181,6 +180,7 @@ try {
     const setText = (sel, value) => { const el = document.querySelector(sel); if (el) el.textContent = value; };
     setValue('[data-testid="wf-base-dir"]', "~/.chief/workspace/daily-slack");
     setText('[data-testid="palette-mcp-folder"]', "in ~/.chief/workspace/daily-slack");
+    for (const el of document.querySelectorAll('[data-testid="assistant-folder"]')) el.textContent = "in ~/.chief/workspace";
     for (const [name, bin] of Object.entries(bins)) setValue(`[data-testid="setting-${name}-path"]`, `~/.local/bin/${bin}`);
     // MCP command boxes start with the CLI's path; replace only that.
     for (const [name, bin] of Object.entries(bins)) {
@@ -280,10 +280,10 @@ try {
   await shot("templates.png");
   await page.locator('[data-testid="modal-close"]').click();
 
-  await page.goto(`${url}/#/gists`);
-  await page.locator('[data-testid="gist-group-daily-slack"]').waitFor();
+  await page.goto(`${url}/#/workflows/daily-slack`);
+  await page.locator('[data-testid="workflow-notes"]').scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
-  await shot("library.png");
+  await shot("remembers.png");
 
   await api("DELETE", "/api/assistant");
   await page.setViewportSize({ width: 1440, height: 900 });

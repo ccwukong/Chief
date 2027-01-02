@@ -296,6 +296,7 @@ export function validateWorkflow(raw: unknown): ValidationResult {
   for (const n of wf.nodes) if (n.type === "for-each" && !n.node.id) n.node = { id: `${n.id}-item`, ...n.node };
   for (const n of wf.nodes) for (const w of (n.type === "loop" ? n.nodes : [n]) as any[]) if (w.type === "wait" && !w.check.id) w.check = { id: `${w.id}-check`, ...w.check };
 
+  if (wf.model && !wf.agent) errors.push("`model` needs `agent` beside it: the agent CLI that has this model");
   const ids = new Set<string>();
   for (const n of wf.nodes) {
     if (ids.has(n.id)) errors.push(`duplicate node id "${n.id}"`);

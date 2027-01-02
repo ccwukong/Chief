@@ -39,25 +39,8 @@ export interface TakeawayBody {
   lessons: { text: string; step?: string | null }[];
   new_since_last: string[];
 }
-/** Patterns across runs (16.14); every item names the runs it rests on. */
-export interface PatternsBody {
-  ideas: { idea: string; why: string; next: string; runs: number[] }[];
-  improve: { workflow: string; step: string | null; change: string; because: string; runs: number[] }[];
-  create: { name: string; what: string; because: string; runs: number[] }[];
-}
-export interface PatternsRow {
-  id: number; status: "pending" | "ready" | "failed"; body: PatternsBody | null; covers: number[] | null; through_takeaway_id: number;
-  adapter: string | null; model: string | null; usage: any; error: string | null; created_at: string; updated_at: string;
-}
-/** One idea on the Knowledge page (24.1). `sources` are the takeaways it was folded from. */
-export interface KnowledgeSource { takeaway_id: number; run_id: number; step: string | null; here: string }
-export interface KnowledgeRow {
-  id: number; workflow_name: string; kind: "idea" | "change" | "workflow";
-  status: "standing" | "folded" | "retired" | "dismissed" | "saved";
-  statement: string; why: string; next: string; step: string | null; proposal: string;
-  pinned: number; note: string; sources: KnowledgeSource[]; replaced_by: number | null;
-  created_at: string; updated_at: string;
-}
+/** What a workflow is told to remember (26.8). `run_id` is the run it was said on. */
+export interface WorkflowNote { id: number; workflow: string; text: string; run_id: number | null; created_at: string; updated_at: string }
 export interface TakeawayRow {
   id: number; run_id: number; workflow_id: number | null; workflow_name: string;
   status: "pending" | "ready" | "failed"; body: TakeawayBody | null; note: string;

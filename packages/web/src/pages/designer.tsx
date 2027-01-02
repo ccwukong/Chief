@@ -14,6 +14,7 @@ import { Assistant } from "../assistant";
 import { designerBridge } from "../designer/bridge";
 import { startRun } from "../start-run";
 import { NodePanel } from "../designer/panel";
+import { ModelPicker } from "../model-picker";
 import { AsyncButton, COMPACT_BELOW, ErrorBox, go, Help, Modal, PanelResizeHandle, Spinner, readDraft, removeDraft, TrashButton, useDraft, useRightPanelResize, useWindowWidth, writeDraft } from "../ui";
 import { FieldInput, getPath, inferFieldType, inputRefsOf, parseInputs, setInputPath } from "../run-inputs";
 import { JsonEditor } from "../json-editor";
@@ -38,7 +39,7 @@ const draftKey = (name: string | null) => `designer:${name ?? "__new__"}`;
 const DND = "application/chief-node";
 const TOP_ROW_FROM = "(min-width: 1280px)";
 /** The workflow fields the designer's form and canvas hold themselves; every other one is kept in `wf.rest`. */
-const FORM_FIELDS = new Set(["name", "description", "budget", "agent", "inputs", "input-fields", "nodes", "edges"]);
+const FORM_FIELDS = new Set(["name", "description", "budget", "agent", "model", "inputs", "input-fields", "nodes", "edges"]);
 const TYPE_COLOR: Record<string, string> = { agent: "border-primary", script: "border-emerald-500", check: "border-teal-500", gate: "border-amber-500", "for-each": "border-purple-500", loop: "border-sky-500" };
 
 /** Drawn rather than `«`/`»` text, to match the weight of the other icons. */
@@ -64,15 +65,15 @@ function FlowNode({ id, selected }: NodeProps) {
     : inner?.type === "script" ? inner.run || "script"
     : inner?.type === "check" ? inner.command || "check"
     : !Array.isArray(inner?.mcp) ? "all MCP servers" : inner.mcp.join(", ") || "no MCP";
-  // A step with its own agent CLI shows it on the canvas (15.11).
-  const ownAgent = inner?.type === "agent" || inner?.type === "script" ? inner?.agent : undefined;
+  // A step with its own model shows it on the canvas (15.11, 26.6).
+  const ownModel = inner?.type === "agent" ? inner.model ?? inner.agent : undefined;
   return (
     <div data-testid={`flow-node-${def.id}`} data-node-type={def.type} className={`w-52 rounded border-2 bg-surface px-3 py-2 shadow-sm ${TYPE_COLOR[def.type]} ${selected ? "ring-2 ring-ring" : ""}`}>
       <Handle type="target" position={Position.Top} />
       {entry && <span data-testid={`runs-first-${def.id}`} title="Nothing points to this node, so it runs first" className="absolute -top-2.5 right-2 rounded bg-slate-200 px-1.5 text-2xs font-semibold uppercase tracking-wide text-slate-800">runs first</span>}
       <div className="flex items-baseline justify-between gap-1">
         <span className="text-2xs font-semibold uppercase tracking-wide text-slate-500">{def.type}</span>
-        {ownAgent && <span data-testid={`flow-agent-${def.id}`} title={`This step runs on ${ownAgent}, not on the workflow's own agent CLI`} className="truncate rounded bg-primary/10 px-1 text-2xs font-semibold text-primary">{ownAgent}</span>}
+        {ownModel && <span data-testid={`flow-agent-${def.id}`} title={`This step has its own model: ${[inner.model, inner.agent].filter(Boolean).join(", from ")}`} className="truncate rounded bg-primary/10 px-1 text-2xs font-semibold text-primary">{ownModel}</span>}
       </div>
       <div className="truncate text-sm font-semibold">{def.id || "(no id)"}</div>
       <div className="truncate text-xs text-slate-600">{detail}</div>
@@ -93,7 +94,7 @@ function DesignerInner({ name }: { name: string | null }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [defs, setDefs] = useState<Record<string, NodeDef>>({});
-  const [wf, setWf] = useState({ name: "", description: "", warn: "", max: "", baseDir: "", agent: "", inputs: {} as Record<string, unknown>, inputFields: [] as any[], repoPath: "", repoBranch: "", triggerCommand: "", triggerEvery: "", triggerNetwork: false, rest: {} as Record<string, unknown> });
+  const [wf, setWf] = useState({ name: "", description: "", warn: "", max: "", baseDir: "", agent: "", model: "", inputs: {} as Record<string, unknown>, inputFields: [] as any[], repoPath: "", repoBranch: "", triggerCommand: "", triggerEvery: "", triggerNetwork: false, rest: {} as Record<string, unknown> });
   /** Text of the workflow inputs field; `wf.inputs` follows it whenever it is a valid JSON object. */
   const [inputsText, setInputsText] = useState("{}");
   const [selected, setSelected] = useState<string | null>(null);
@@ -234,7 +235,7 @@ function DesignerInner({ name }: { name: string | null }) {
     setDefs(nextDefs);
     setNodes(nextNodes);
     setEdges((d.edges ?? []).filter((e: any) => keyOf[e.from] && keyOf[e.to]).map((e: any) => ({ id: `${keyOf[e.from]}-${keyOf[e.to]}`, source: keyOf[e.from], target: keyOf[e.to] })));
-    setWf({ name: d.name ?? "", description: d.description ?? "", warn: String(d.budget?.["warn-usd"] ?? ""), max: String(d.budget?.["max-usd"] ?? ""), baseDir: baseDir ?? "", agent: d.agent ?? "", inputs: d.inputs ?? {}, inputFields: Array.isArray(d["input-fields"]) ? d["input-fields"] : [],
+    setWf({ name: d.name ?? "", description: d.description ?? "", warn: String(d.budget?.["warn-usd"] ?? ""), max: String(d.budget?.["max-usd"] ?? ""), baseDir: baseDir ?? "", agent: d.agent ?? "", model: d.model ?? "", inputs: d.inputs ?? {}, inputFields: Array.isArray(d["input-fields"]) ? d["input-fields"] : [],
       repoPath: d.repo?.path ?? "", repoBranch: d.repo?.branch ?? "",
       triggerCommand: d.trigger?.command ?? "", triggerEvery: d.trigger?.every ?? "", triggerNetwork: !!d.trigger?.sandbox?.network,
       // Every top-level field the form does not hold itself is carried through unchanged, so opening a workflow never
@@ -318,7 +319,7 @@ function DesignerInner({ name }: { name: string | null }) {
     window.dispatchEvent(new CustomEvent("chief:workflow-label", { detail: label }));
     return () => { window.dispatchEvent(new CustomEvent("chief:workflow-label", { detail: "" })); };
   }, [savedName, wf.name]);
-  const blankForm = { name: "", baseDir: "", agent: "", warn: "", max: "" };
+  const blankForm = { name: "", baseDir: "", warn: "", max: "" };
   const [form, setForm, clearForm] = useDraft("new-workflow:form", blankForm);
   const formName = form.name.trim();
   const formProblem = !formName ? "Give the workflow a name." : !/^[a-z0-9][a-z0-9-]*$/.test(formName) ? "Use lower-case letters, digits and dashes, for example daily-triage." : workflows.some((w) => w.name === formName) ? `A workflow named "${formName}" already exists.` : null;
@@ -333,7 +334,7 @@ function DesignerInner({ name }: { name: string | null }) {
     if (formProblem) return;
     const f = form;
     startNew();
-    setWf((cur) => ({ ...cur, name: f.name.trim(), baseDir: f.baseDir.trim(), agent: f.agent, warn: f.warn, max: f.max }));
+    setWf((cur) => ({ ...cur, name: f.name.trim(), baseDir: f.baseDir.trim(), warn: f.warn, max: f.max }));
     setInputsText("{}");
     clearForm();
     setCreating(false);
@@ -402,7 +403,7 @@ function DesignerInner({ name }: { name: string | null }) {
     return {
       name: wf.name.trim(),
       ...(wf.description.trim() ? { description: wf.description.trim() } : {}),
-      ...(wf.agent ? { agent: wf.agent } : {}),
+      ...(wf.agent ? { agent: wf.agent, ...(wf.model ? { model: wf.model } : {}) } : {}),
       ...(Object.keys(budget).length ? { budget } : {}),
       ...(Object.keys(wf.inputs).length ? { inputs: wf.inputs } : {}),
       // Carried through so autosave never drops it (15.121).
@@ -943,7 +944,7 @@ function DesignerInner({ name }: { name: string | null }) {
           {wf.triggerCommand.trim() && <label className="col-span-3 flex items-center gap-2 text-sm"><Checkbox data-testid="wf-trigger-network" checked={wf.triggerNetwork} onCheckedChange={(v) => setWf({ ...wf, triggerNetwork: !!v })} /> The command may use the network (needs your approval)</label>}
           <label className="col-span-3 flex items-center gap-2 text-sm"><Checkbox data-testid="wf-learn" checked={wf.rest.learn === true}
             onCheckedChange={(v) => setWf({ ...wf, rest: Object.fromEntries([...Object.entries(wf.rest).filter(([k]) => k !== "learn"), ...(v ? [["learn", true]] : [])]) })} />
-            Learn from earlier runs: its agent steps are told what the last three runs' takeaways say to remember<Help id="wf-learn" /></label>
+            Learn from earlier runs: one short agent call after each run, and its steps are told what the last three taught<Help id="wf-learn" /></label>
           {/* 21.2: a whole number from 1, or empty for no limit of its own; anything else is not written. */}
           <label className="col-span-3"><span className="label">Runs of this workflow at once (optional)<Help id="wf-max-concurrent" /></span>
             <Input className="w-28" type="number" min={1} step={1} data-testid="wf-max-concurrent" placeholder="no limit" value={String(wf.rest["max-concurrent"] ?? "")}
@@ -955,12 +956,9 @@ function DesignerInner({ name }: { name: string | null }) {
           </label>
           <label><span className="label">Branch<Help id="wf-repo-branch" /></span><Input className="mono" data-testid="wf-repo-branch" placeholder="chief/run-<number>" disabled={!wf.repoPath.trim()} value={wf.repoBranch} onChange={(e) => setWf({ ...wf, repoBranch: e.target.value })} /></label>
           {/* Precedence (step, workflow, Settings) is in docs/workflow-guide.md. */}
-          <label><span className="label">Agent CLI</span>
-            <Select data-testid="wf-agent"  value={wf.agent} onChange={(e) => setWf({ ...wf, agent: e.target.value })}>
-              <option value="">default{meta ? ` (${meta.default_adapter})` : ""}</option>
-              {(meta?.adapters ?? []).map((a: string) => <option key={a} value={a}>{a}</option>)}
-            </Select>
-          </label>
+          <div className="col-span-3"><span className="label">Model</span>
+            <ModelPicker testid="wf-model" label="Model of this workflow" value={wf.agent ? { agent: wf.agent, model: wf.model || null } : null} none={{ label: "Default" }} onChange={(m) => setWf({ ...wf, agent: m?.agent ?? "", model: m?.model ?? "" })} />
+          </div>
           {/* Inputs (15.121): a field's value is its default, stored in `inputs`; the JSON view covers objects and lists. */}
           {wf.name && <div className="col-span-3"><CostEstimate workflow={wf.name} testid="wf-estimate" /></div>}
           <div className="col-span-3" data-testid="wf-inputs-block">
@@ -1054,7 +1052,7 @@ function DesignerInner({ name }: { name: string | null }) {
           {tab === "step" && (
           <div role="tabpanel" data-testid="step-tab">
           {sel && selected
-            ? <NodePanel node={sel} servers={paletteReady ? namesByAgent : null} scriptsEnabled={scriptsEnabled} adapter={wf.agent || meta?.default_adapter || "claude-code"} adapters={meta?.adapters ?? []} onDelete={() => removeNode(selected)} change={(patch) => setDefs((cur) => ({ ...cur, [selected]: { ...cur[selected], ...patch } as NodeDef }))} />
+            ? <NodePanel node={sel} servers={paletteReady ? namesByAgent : null} scriptsEnabled={scriptsEnabled} adapter={wf.agent || meta?.default_adapter || "claude-code"} onDelete={() => removeNode(selected)} change={(patch) => setDefs((cur) => ({ ...cur, [selected]: { ...cur[selected], ...patch } as NodeDef }))} />
             : pickedEdge
             ? (
               <div data-testid="edge-panel" className="rounded border-2 border-ring bg-accent p-3 text-sm">
@@ -1096,12 +1094,6 @@ function DesignerInner({ name }: { name: string | null }) {
               <span className="mt-1 block text-xs text-slate-500">Where its steps run. Empty: a folder of its own in the workspace.</span>
             </label>
             <div className="mb-3 grid grid-cols-3 gap-2">
-              <label><span className="label">Agent CLI</span>
-                <Select data-testid="new-wf-agent"  value={form.agent} onChange={(e) => setForm({ ...form, agent: e.target.value })}>
-                  <option value="">default{meta ? ` (${meta.default_adapter})` : ""}</option>
-                  {(meta?.adapters ?? []).map((a: string) => <option key={a} value={a}>{a}</option>)}
-                </Select>
-              </label>
               {SHOW_BUDGETS && <>
                 <label><span className="label">Warn $</span><Input data-testid="new-wf-warn"  value={form.warn} onChange={(e) => setForm({ ...form, warn: e.target.value })} /></label>
                 <label><span className="label">Max $</span><Input data-testid="new-wf-max"  value={form.max} onChange={(e) => setForm({ ...form, max: e.target.value })} /></label>

@@ -1,4 +1,5 @@
 import { validateWorkflow } from "./workflow/load.ts";
+import { readRememberBlock, type RememberRequest } from "./workflow-notes.ts";
 import { nodeSchema } from "./workflow/schema.ts";
 import { describeCron } from "./util/cron.ts";
 
@@ -38,7 +39,7 @@ export interface StepFixRequest {
   model?: string | null;
 }
 
-export function readReply(text: string): { text: string; workflow?: unknown; workflowError?: string; options?: AssistantOptions; schedule?: ScheduleProposal; scheduleError?: string; fix?: StepFixRequest; fixError?: string; run?: RunRequest; runError?: string } {
+export function readReply(text: string): { text: string; workflow?: unknown; workflowError?: string; options?: AssistantOptions; schedule?: ScheduleProposal; scheduleError?: string; fix?: StepFixRequest; fixError?: string; run?: RunRequest; runError?: string; remember?: RememberRequest; rememberError?: string } {
   const out: ReturnType<typeof readReply> = { text };
   const wf = [...text.matchAll(BLOCK("chief-workflow"))].at(-1);
   if (wf) {
@@ -73,7 +74,13 @@ export function readReply(text: string): { text: string; workflow?: unknown; wor
     if (read.run) out.run = read.run;
     else out.runError = read.error!;
   }
-  out.text = text.replace(BLOCK("chief-run"), "").replace(BLOCK("chief-workflow"), "").replace(BLOCK("chief-options"), "").replace(BLOCK("chief-schedule"), "").replace(BLOCK("chief-fix"), "").replace(/\n{3,}/g, "\n\n").trim();
+  const rm = [...text.matchAll(BLOCK("chief-remember"))].at(-1);
+  if (rm) {
+    const read = readRememberBlock(rm[1]);
+    if (read.remember) out.remember = read.remember;
+    else out.rememberError = read.error!;
+  }
+  out.text = text.replace(BLOCK("chief-remember"), "").replace(BLOCK("chief-run"), "").replace(BLOCK("chief-workflow"), "").replace(BLOCK("chief-options"), "").replace(BLOCK("chief-schedule"), "").replace(BLOCK("chief-fix"), "").replace(/\n{3,}/g, "\n\n").trim();
   return out;
 }
 
@@ -171,7 +178,7 @@ export function checkProposal(before: any, raw: unknown): { ok: boolean; errors:
   const errors = [...v.errors];
   const had = parts(before);
   const sandboxes = new Set(had.filter((p) => p.node.sandbox).map((p) => JSON.stringify(p.node.sandbox)));
-  const models = new Set(had.map((p) => p.node.model).filter(Boolean));
+  const models = new Set([before?.model, ...had.map((p) => p.node.model)].filter(Boolean));
   const agents = new Set([before?.agent, ...had.map((p) => p.node.agent)].filter(Boolean));
   for (const p of parts(raw)) {
     if (p.node.sandbox && typeof p.node.sandbox === "object" && !sandboxes.has(JSON.stringify(p.node.sandbox))) errors.push(`step "${p.where}": \`sandbox\` (network, write, env) is granted and approved by the person in the step's panel; leave it out or exactly as it was`);
@@ -179,6 +186,7 @@ export function checkProposal(before: any, raw: unknown): { ok: boolean; errors:
     if (p.node.agent && !agents.has(p.node.agent)) errors.push(`step "${p.where}": \`agent\` (the agent CLI) is chosen by the person; leave it out, or as it was`);
   }
   if ((raw as any)?.agent && !agents.has((raw as any).agent)) errors.push("`agent` (the workflow's agent CLI) is chosen by the person; leave it out, or as it was");
+  if ((raw as any)?.model && !models.has((raw as any).model)) errors.push("`model` (the workflow's model) is chosen by the person; leave it out, or as it was");
   // Schema-mismatch warnings are errors for the assistant.
   errors.push(...v.warnings.filter((w) => w.includes("which the output schema of")));
   if (errors.length) return { ok: false, errors, warnings: v.warnings };
@@ -205,7 +213,7 @@ export function summarizeChange(before: any, after: any): string[] {
   const connected = [...ae].filter((e) => !be.has(e)), cut = [...be].filter((e) => !ae.has(e));
   if (connected.length) out.push(`Connected: ${connected.join(", ")}`);
   if (cut.length) out.push(`Disconnected: ${cut.join(", ")}`);
-  const settings = (["description", "budget", "inputs", "agent"] as const).filter((k) => JSON.stringify(b[k] ?? (k === "inputs" ? {} : null)) !== JSON.stringify(a[k] ?? (k === "inputs" ? {} : null)));
+  const settings = (["description", "budget", "inputs", "agent", "model"] as const).filter((k) => JSON.stringify(b[k] ?? (k === "inputs" ? {} : null)) !== JSON.stringify(a[k] ?? (k === "inputs" ? {} : null)));
   if (settings.length) out.push(`Workflow settings: ${settings.join(", ")}`);
   return out;
 }
@@ -222,6 +230,16 @@ export const SCHEDULE_INSTRUCTIONS = [
   '- Delete: {"action": "delete", "id": 3} — it stops firing and its settings go with it. Runs it already started are kept.',
   "These are the things you can carry out: everything else you explain or put on the canvas. Say the time in words in your reply (\"every weekday at 09:00\") as well as giving the expression, so the person can check it at a glance, and never send this block when the person is only asking about a schedule.",
   "A person may quote a schedule as `#3`: that is the `id` in the list, and it is what they mean. The `inputs` are the JSON the run is started with — the same values the Schedules form asks for — so write them out in full when adding a schedule that needs them: a schedule whose workflow would be refused for a missing input is refused when it is written.",
+  "",
+];
+
+/** Shared by the designer and the panel elsewhere (26.8). */
+export const REMEMBER_INSTRUCTIONS = [
+  "## Remembering",
+  "A workflow keeps notes: what the person wants in every run of it. Every later run is given them. When the person says how they want it from now on (\"next time, …\", \"always …\", \"from now on …\", \"remember that …\"), end your reply with a fenced block whose first line is ```chief-remember holding one JSON object, and Chief keeps it straight away:",
+  '- New: {"note": "Leave out the closed tickets."} — one plain sentence that makes sense on its own, in the person\'s language. It belongs to the workflow this conversation or the open run is about; otherwise name it in `workflow`.',
+  '- Change: {"id": 12, "note": "Leave out tickets closed before this week."} when it corrects a note in the list below. Forget: {"id": 12, "forget": true}.',
+  "Use a note for what to do or avoid, a preference, a fact about their work. When the person asks for the steps themselves to change (add a step, ask me first, another order), change the workflow instead, never both for the same wish. Something wanted once is not a note. Say in a few words what you will remember; do not ask whether to.",
   "",
 ];
 
@@ -274,7 +292,7 @@ export const WORKFLOW_FORMAT = [
   "- A workflow that should start by itself for each new piece of work has, at the top level, `trigger: { every: \"10m\", command: \"<a fixed command that prints a JSON list of items, each with a key>\" }` (for example `gh api` with `--jq`); each new item starts one run, as {{inputs.trigger}}. Use it for \"whenever a new … appears\"; a schedule is for \"every day at …\".",
   "- An approve gate may wait for a named person who is not at Chief: `approver` (a login, or a list who must all approve) with `via: \"github-review\"` and `pr` (the pull request's URL, may be a placeholder), or `via: \"command\"` with `command` (a fixed command that prints that person's decision).",
   "- Any step may carry `window: { days: \"mon-fri\", hours: \"09:00-17:00\" }` (local time): it starts only then, and the run waits outside it. Use it for a step that should not act at night or at weekends.",
-  "- `learn: true` at the top level gives every agent step the workflow's standing knowledge (what earlier runs taught that still holds). Use it for a workflow run again and again on similar work.",
+  "- `learn: true` at the top level tells every agent step what the last three runs taught; it costs one more agent call after each run. Use it only when the person asks for it; what they tell you to remember is a note, not this.",
   "- `max-concurrent: 1` (or another whole number) at the top level keeps the workflow's runs from overlapping: a new run waits until an open one ends, and a run waiting at a gate keeps its place. Use it when the runs share something that cannot be used twice at once, such as one test server or one staging host.",
   "- `check`: runs one fixed `command` (for example `npm test`) in the step's folder, in a sandbox; its exit code is the result: {{nodes.<id>.output.passed}} is true for 0, `exit_code` and `output` (the end of what it printed) are there too, and when it prints JSON that is {{nodes.<id>.output.value…}}. The command takes no placeholders; data goes in `input` (JSON on stdin). Use it when a fact should decide, not an agent's reading: tests pass, a file exists, a build works. To run a script file the person names, the command runs it (`sh fetch.sh`, `python3 report.py`); you cannot create the file. (Older workflows have `script` steps; leave them as they are.)",
   "Placeholders in prompts and other text fields, always with two braces: {{inputs.<step id>.<name>}} is a workflow input; {{nodes.<id>.output}} is everything an earlier step returned, {{nodes.<id>.output.<field>}} one field of it (give that step an `output-schema` naming the field), {{nodes.<id>.reply}} the text it wrote besides its result; {{last-run.nodes.<id>.output…}} and {{last-run.inputs…}} are the previous completed run of this same workflow (empty text in its first run), for a workflow that compares with last time. A step can only refer to a step that runs before it (there must be a path of arrows). A step is given the results of the steps pointing to it anyway, so a placeholder is for putting a result at a particular place or reading a step further back.",
@@ -302,6 +320,7 @@ export const DESIGN_INSTRUCTIONS = [
   "",
   ...RUN_INSTRUCTIONS,
   ...SCHEDULE_INSTRUCTIONS,
+  ...REMEMBER_INSTRUCTIONS,
   ...ASK_WHEN_THIN,
   ...LOOK_THINGS_UP,
   ...WORKFLOW_FORMAT,
@@ -309,7 +328,7 @@ export const DESIGN_INSTRUCTIONS = [
   "Leave these alone, exactly as they are and never on a new step: `model` and `agent` (the person picks them from the agent CLI's lists), and a check's `sandbox` (the person grants and approves it). When asked for one of them, say where it is set: the step's panel in the designer.",
 ].join("\n");
 
-export const DESIGN_REMINDER = "Reply as before: a few sentences; when the canvas should change, the COMPLETE workflow in a ```chief-workflow block at the end; when a schedule should be added or changed, a ```chief-schedule block; when they ask to run it, a ```chief-run block; options in a ```chief-options block only when a choice is really open.";
+export const DESIGN_REMINDER = "Reply as before: a few sentences; when the canvas should change, the COMPLETE workflow in a ```chief-workflow block at the end; when a schedule should be added or changed, a ```chief-schedule block; when they say how they want it from now on, a ```chief-remember block; when they ask to run it, a ```chief-run block; options in a ```chief-options block only when a choice is really open.";
 
 export function describeCanvas(v: { definition: any; version: number | null; baseDir: string | null; servers: { name: string; status: string }[]; taken: string[]; schedules?: { id: number; cron: string; inputs: any; enabled: boolean; missed?: string }[] }): string {
   const def = withoutLayout(v.definition);

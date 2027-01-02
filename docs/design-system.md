@@ -24,9 +24,12 @@ breaking them fails CI.
 - **Starting a run (`start-run.tsx`, 25.2)**: every Run button goes through `startRun`: at once when nothing is
   asked, else one side panel. Do not add a second start form.
 - **Times (`when-picker.tsx`, 25.6)**: days and a time in words; the cron expression is the second way in.
-- **Gists (`pages/library.tsx`, 24.2)**: the rail item lists the gists a person saved from finished runs,
-  grouped by workflow, with a workflow filter. A finished run suggests some and **Save gists** stores the ones
-  that were ticked, plus anything written in **Your own**. Nothing is stored before that.
+- **Notes (`workflow-notes.tsx`, 26.8)**: what a workflow remembers is a card on its page, edited in place, and a line with
+  Undo under the answer that kept it. There is no page that collects notes, and nothing to save after a run.
+- **Model picker (`model-picker.tsx`, 26.6)**: the only way to choose a model. It lists every CLI's models by name, with a
+  search and the recent ones first, and gives back the model with its CLI; never ask for a CLI and then a model. "No choice"
+  is its first entry and says what it means ("Default", "The workflow's"). A stopped run's step keeps `ModelSelect`,
+  because its session cannot move to another CLI.
 - **Workflow menu (`workflow-menu.tsx`, 23.1, 23.4)**: the same control sits in the top bar on Overview,
   Runs, Schedules and Advanced, beside those tabs. It opens a menu (name, description, a mark when the latest run
   failed). Runs and Schedules start with All workflows. It is not a new page and not a rail item.

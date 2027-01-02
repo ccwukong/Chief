@@ -195,11 +195,9 @@ test("E16.9-1 the designer offers Loop, shows a loop's steps in its panel and st
   }
 });
 
-test("E16.8-1 on the run page a loop's gate offers Ask for changes, its rounds are listed in order, and the takeaway leads back to a step", async ({ chief, page }) => {
+test("E16.8-1 on the run page a loop's gate offers Ask for changes, its rounds are listed in order, and a link opens a step inside it", async ({ chief, page }) => {
   expect(chief.importWorkflow(HUMAN).code).toBe(0);
-  const reply = { outcome: "The text was approved in round two.", points: [{ text: "The final text is v2", step: "draft" }], decisions: [{ text: "Asked for a shorter text", step: "verdict" }], remember: [], learn: [{ idea: "A shorter draft is the one that gets approved.", why: "Round two was the short one.", here: "v2", next: "When a draft is long, cut it before the gate.", step: "draft" }], open: [], lessons: [], new_since_last: [] };
-  const rulesFile = chief.file("takeaway-rules.json", JSON.stringify([{ match: "writing the takeaway", over_directive: true, turns: [{ text: "```json\n" + JSON.stringify(reply) + "\n```" }] }]));
-  const srv = await chief.serve({ env: { CHIEF_TAKEAWAYS: "on", FAKE_CLAUDE_RULES: rulesFile } });
+  const srv = await chief.serve();
   try {
     const id = (await srv.api("POST", "/api/runs", { workflow: "review" })).body.run.id;
     await chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === "waiting_gate");
@@ -225,14 +223,11 @@ test("E16.8-1 on the run page a loop's gate offers Ask for changes, its rounds a
 
     await tid(page, "gate-approve").click();
     await chief.until(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.status === "completed");
-    await expect(tid(page, "gist-pick-0")).toBeVisible({ timeout: 20_000 });
     await expect(tid(page, "run-result")).toBeVisible();
 
-    await tid(page, "gist-pick-0").click();
-    await tid(page, "gist-save").click();
-    await page.goto(`${srv.url}/#/gists`);
-    await page.locator("a[data-testid^='gist-run-']").click();
-    await expect(page).toHaveURL(new RegExp(`#/runs/${id}/full\\?step=draft`));
+    // A link to a step inside the loop opens the loop's tab on it.
+    await page.goto("about:blank");
+    await page.goto(`${srv.url}/#/runs/${id}/full?step=draft`);
     await expect(tid(page, "node-tab-cycle")).toHaveAttribute("aria-selected", "true");
     await expect(tid(page, "node-details-title")).toContainText("draft · round 2");
   } finally {

@@ -11,11 +11,11 @@ import type { RunRow, TakeawayBody, TakeawayRow } from "./store/types.ts";
 /** A run's takeaway (16.10–16.12): a small summary read from the record. The size limits below are the feature; each point cites its step. */
 const MAX = { points: 5, decisions: 4, remember: 3, learn: 3, check: 2, open: 4, lessons: 3, fresh: 3, words: 28 } as const;
 
-/** `CHIEF_TAKEAWAYS=off` disables automatic takeaways (tests, unattended use). */
+/** 26.8: only `learn: true` reads them, so no other workflow spends a call on one. `CHIEF_TAKEAWAYS=off` disables automatic takeaways (tests, unattended use). */
 export function takeawaysOn(store: Store, run: RunRow): boolean {
   if (process.env.CHIEF_TAKEAWAYS === "off") return false;
   if (store.getSetting<boolean>("takeaways", true) === false) return false;
-  return (run.definition as any)?.takeaway !== false;
+  return (run.definition as any)?.learn === true && (run.definition as any)?.takeaway !== false;
 }
 
 export function takeawayPrompt(store: Store, run: RunRow, previous: TakeawayRow | null): string {
@@ -121,7 +121,7 @@ export function generateTakeaway(store: Store, runId: number): Promise<TakeawayR
   store.beginTakeaway({ run_id: runId, workflow_id: wf?.id ?? null, workflow_name: name });
 
   const job = (async () => {
-    const adapterName = assistantAdapterFor(store, { run });
+    const adapterName = assistantAdapterFor(store);
     const model = assistantModelFor(store, adapterName) ?? undefined;
     try {
       const adapter = getAdapter(store, adapterName);
@@ -147,17 +147,4 @@ export function generateTakeaway(store: Store, runId: number): Promise<TakeawayR
   })();
   running.set(runId, job);
   return job;
-}
-
-/** For "add this to the step" (16.12); null when the step has no prompt. */
-export function withLesson(definition: any, stepId: string, lesson: string): any | null {
-  const def = JSON.parse(JSON.stringify(definition));
-  const all: any[] = (def.nodes ?? []).flatMap((n: any) => [n, ...(n?.node ? [n.node] : []), ...(Array.isArray(n?.nodes) ? n.nodes : [])]);
-  const step = all.find((n) => n?.id === stepId && typeof n.prompt === "string");
-  if (!step) return null;
-  if (step.prompt.includes(lesson)) return def;
-  const HEAD = "Standing feedback (from earlier runs):";
-  const body = step.prompt.trimEnd();
-  step.prompt = body.includes(HEAD) ? `${body}\n- ${lesson}` : `${body}\n\n${HEAD}\n- ${lesson}`;
-  return def;
 }

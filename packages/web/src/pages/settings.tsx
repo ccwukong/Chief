@@ -4,7 +4,7 @@ import { AsyncButton, ErrorBox, Field, Help, go, readDraft, removeDraft, useHash
 import { applyAppearance, appearanceNow, BASE_COLORS, isBaseColor, isTextScale, isTheme, TEXT_SCALES, useAppTheme, type BaseColor, type TextScale, type Theme } from "../theme";
 import { SHOW_BUDGETS } from "../features";
 import { McpServers } from "./mcp-section";
-import { ModelSelect } from "../designer/panel";
+import { ModelPicker, type ModelRef } from "../model-picker";
 import { Input } from "../components/ui/input";
 import { Select } from "../components/ui/select";
 import { Button } from "../components/ui/button";
@@ -16,22 +16,23 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs"
 const SETTINGS_TABS = [
   ["general", "General"],
   ["appearance", "Appearance"],
-  ["bot", "Chief bot"],
   ["agents", "Agent CLIs"],
   ["mcp", "MCP servers"],
+  ["advanced", "Advanced"],
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number][0];
+/** Addresses of sections that moved. */
+const MOVED: Record<string, SettingsTab> = { bot: "advanced" };
 const isSettingsTab = (value: string | undefined): value is SettingsTab => SETTINGS_TABS.some(([id]) => id === value);
 const TAB_TRIGGER = "h-8 px-3 text-sm font-medium text-slate-600 data-[state=active]:bg-surface data-[state=active]:font-semibold data-[state=active]:text-slate-900 data-[state=active]:shadow-sm";
 
 /** Shape of `/api/doctor`'s `providers` (the web app may not import the engine). */
 interface ProviderState { name: string; enabled: boolean; chosen: boolean; found: boolean; path: string | null; version: string | null; ok: boolean; note?: string }
 const AGENT_LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" };
-const ADAPTERS = ["claude-code", "codex", "grok-build", "antigravity", "opencode"];
 
 export function Settings() {
   const route = useHashRoute();
-  const tab: SettingsTab = isSettingsTab(route[1]) ? route[1] : "general";
+  const tab: SettingsTab = isSettingsTab(route[1]) ? route[1] : MOVED[route[1] ?? ""] ?? "general";
   const [f, setF] = useState<Record<string, any> | null>(null);
   const [doctor, setDoctor] = useState<any | null>(null);
   const [defaultWorkspace, setDefaultWorkspace] = useState("");
@@ -51,13 +52,13 @@ export function Settings() {
     // An unsaved draft (invalid value, or a refresh mid-typing) wins over the server.
     const draft = readDraft<Record<string, any>>("settings");
     const form = {
-      adapter: s["default-adapter"] ?? "claude-code",
       warn: s["default-budget"]?.["warn-usd"] ?? "", max: s["default-budget"]?.["max-usd"] ?? "",
-      limit: s["output-size-limit"] ?? 20000, maxRuns: s["max-runs"] ?? 4, notify: s.notify !== false, takeaways: s.takeaways !== false, workspace: s["workspace-dir"] ?? "", editor: s["editor-command"] ?? "",
+      limit: s["output-size-limit"] ?? 20000, maxRuns: s["max-runs"] ?? 4, notify: s.notify !== false, workspace: s["workspace-dir"] ?? "", editor: s["editor-command"] ?? "",
       notifyCommand: s["notify-command"] ?? "", notifyNetwork: s["notify-network"] === true, notifyEnv: Array.isArray(s["notify-env"]) ? s["notify-env"].join(", ") : "", notifySummary: s["notify-summary"] === true,
       ...(draft ?? {}),
     };
     setF(form);
+    setStandard(defaultOf(s));
     if (draft) void save(form);
   }).catch((e) => setError(e.message));
   const save = async (form: Record<string, any>) => {
@@ -85,8 +86,7 @@ export function Settings() {
         setState("saving");
         try {
           await api("PUT", "/api/settings", {
-            "default-adapter": next.adapter,
-            "default-budget": budget, "output-size-limit": limit, "max-runs": maxRuns, notify: !!next.notify, takeaways: !!next.takeaways, "workspace-dir": String(next.workspace).trim() || null,
+            "default-budget": budget, "output-size-limit": limit, "max-runs": maxRuns, notify: !!next.notify, "workspace-dir": String(next.workspace).trim() || null,
             "editor-command": String(next.editor ?? "").trim() || null,
             // 21.3: the person's own notification command and its sandbox; the approval is never sent from here.
             "notify-command": String(next.notifyCommand ?? "").trim() || null, "notify-network": !!next.notifyNetwork,
@@ -94,8 +94,6 @@ export function Settings() {
           });
           window.dispatchEvent(new CustomEvent("chief:notify-settings"));
         } catch (e: any) { setState("invalid"); setError(e.message); return; }
-        // The open chief bot panel follows the default agent CLI.
-        window.dispatchEvent(new CustomEvent("chief:settings", { detail: { "default-adapter": next.adapter } }));
         if (typed.current === edits && !latest.current) removeDraft("settings");
         setError(null);
         setState("saved");
@@ -104,6 +102,7 @@ export function Settings() {
       loadDoctor();
     } finally { saving.current = false; }
   };
+  const [standard, setStandard] = useState<ModelRef | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   // A slow check must not overwrite a newer one: refreshing MCP asks again, and the earlier answer can arrive last.
   const doctorAsked = useRef(0);
@@ -155,15 +154,41 @@ export function Settings() {
         </TabsList>
 
         <TabsContent value="general" data-testid="settings-pane-general" className="mt-0 min-w-0">
-      <div className="grid items-start gap-5 xl:grid-cols-3">
-      <Card className="min-w-0 xl:col-span-2" data-testid="settings-card">
-          <Field label="Default agent CLI" hint="What a workflow or a step uses when it does not choose one. Only the CLIs switched on in Agent CLIs are offered.">
-          <Select data-testid="setting-default-adapter"  value={f.adapter} onChange={set("adapter")}>
-            {((doctor?.providers ?? []) as ProviderState[]).filter((p) => p.enabled || p.name === f.adapter).map((p) => <option key={p.name} value={p.name}>{AGENT_LABEL[p.name] ?? p.name}</option>)}
-            {!doctor && ADAPTERS.map((a) => <option key={a} value={a}>{AGENT_LABEL[a] ?? a}</option>)}
-          </Select>
-        </Field>
-        <BackupModel providers={(doctor?.providers ?? null) as ProviderState[] | null} />
+      <Card className="min-w-0 max-w-4xl" data-testid="settings-card">
+        <div className="grid gap-x-3 sm:grid-cols-2">
+          <Field label="Model" hint="What your workflows run on, and what answers when you ask something. One workflow can have its own: beside its Run button.">
+            <ModelPicker testid="setting-model" label="Model" value={standard} disabled={!standard} onChange={async (m) => {
+              if (!m) return;
+              setStandard(m);
+              try { await api("PUT", "/api/settings", { "default-model": m }); setError(null); setSavedAt(new Date()); window.dispatchEvent(new CustomEvent("chief:settings")); } catch (e: any) { setError(e.message); }
+            }} />
+          </Field>
+          <BackupModel />
+        </div>
+        <AgentPermissions />
+        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
+        <KeepAwake />
+      </Card>
+
+        </TabsContent>
+
+        <TabsContent value="appearance" data-testid="settings-pane-appearance" className="mt-0 min-w-0">
+          <Appearance />
+        </TabsContent>
+        <TabsContent value="agents" data-testid="settings-pane-agents" className="mt-0 min-w-0">
+          <Providers providers={(doctor?.providers ?? null) as ProviderState[] | null} loading={!doctor}
+            defaultAdapter={standard?.agent ?? ""} onChange={() => { loadDoctor(); load(); window.dispatchEvent(new CustomEvent("chief:settings")); }} />
+        </TabsContent>
+        <TabsContent value="mcp" data-testid="settings-pane-mcp" className="mt-0 min-w-0">
+          {doctor
+            ? <McpServers writable={mcpWritable} authable={mcpAuthable} logoutable={mcpLogoutable} onRefreshed={loadDoctor} providers={((doctor.providers ?? []) as ProviderState[]).map((p) => ({ name: p.name, enabled: p.enabled, found: p.found }))} />
+            : <p className="text-sm text-slate-500">Checking…</p>}
+        </TabsContent>
+        <TabsContent value="advanced" data-testid="settings-pane-advanced" className="mt-0 min-w-0">
+          <BotSettings standard={standard} />
+          <div className="grid items-start gap-5 xl:grid-cols-3">
+      <Card className="min-w-0 xl:col-span-2" data-testid="settings-runs">
+        <h2 className="mb-3 text-sm font-semibold">Runs</h2>
         <div className="grid gap-x-3 sm:grid-cols-2 lg:grid-cols-3">
           {/* Hidden with budgets (15.24); `save` still sends the stored values, so hiding does not clear them. */}
           {SHOW_BUDGETS && (
@@ -177,12 +202,8 @@ export function Settings() {
         </div>
         <Field label="Workspace directory" help="setting-workspace-dir" hint={`Base directory for workflows created in the designer. Empty: ${defaultWorkspace || "the default"}`}><Input className="mono" data-testid="setting-workspace-dir"  placeholder={defaultWorkspace} value={f.workspace} onChange={set("workspace")} /></Field>
         <Field label="Editor command" help="setting-editor-command" hint="Opens a failed run's copy of the repository. Empty: code, else the system's opener"><Input className="mono" data-testid="setting-editor-command" placeholder="code" value={f.editor ?? ""} onChange={set("editor")} /></Field>
-        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-notify" checked={!!f.notify} onCheckedChange={(v) => setValue("notify", !!v)} /> Notify me when a gate is waiting, a run fails, or a long run completes</label>
         <NotifyCommand f={f} setValue={setValue} />
-        <label className="mb-4 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-takeaways" checked={!!f.takeaways} onCheckedChange={(v) => setValue("takeaways", !!v)} /> Write a takeaway when a run completes (one short agent call). It suggests gists you can save</label>
-        <KeepAwake />
       </Card>
-
       <Card className="min-w-0" data-testid="doctor-summary">
         <div className="mb-2 flex items-center gap-3">
           <span className="text-sm font-semibold">Environment</span>
@@ -200,23 +221,7 @@ export function Settings() {
           </div>
         )}
       </Card>
-      </div>
-        </TabsContent>
-
-        <TabsContent value="appearance" data-testid="settings-pane-appearance" className="mt-0 min-w-0">
-          <Appearance />
-        </TabsContent>
-        <TabsContent value="bot" data-testid="settings-pane-bot" className="mt-0 min-w-0">
-          <BotSettings providers={(doctor?.providers ?? null) as ProviderState[] | null} />
-        </TabsContent>
-        <TabsContent value="agents" data-testid="settings-pane-agents" className="mt-0 min-w-0">
-          <Providers providers={(doctor?.providers ?? null) as ProviderState[] | null} loading={!doctor}
-            defaultAdapter={String(f.adapter ?? "")} onChange={() => { loadDoctor(); load(); }} />
-        </TabsContent>
-        <TabsContent value="mcp" data-testid="settings-pane-mcp" className="mt-0 min-w-0">
-          {doctor
-            ? <McpServers writable={mcpWritable} authable={mcpAuthable} logoutable={mcpLogoutable} onRefreshed={loadDoctor} providers={((doctor.providers ?? []) as ProviderState[]).map((p) => ({ name: p.name, enabled: p.enabled, found: p.found }))} />
-            : <p className="text-sm text-slate-500">Checking…</p>}
+          </div>
         </TabsContent>
       </Tabs>
     </div>
@@ -312,42 +317,37 @@ const BASE_SWATCH: Record<BaseColor, string[]> = {
 
 const SCALE_NAMES: Record<TextScale, string> = { default: "Default", large: "Large", larger: "Larger", largest: "Largest" };
 
-/** 26.1: the CLI and model that take over when a step's own are refused. Saved as it is chosen. */
-function BackupModel({ providers }: { providers: ProviderState[] | null }) {
-  const [backup, setBackup] = useState<{ agent: string; model: string | null } | null>(null);
+const defaultOf = (s: Record<string, any>): ModelRef => {
+  const agent = s["default-adapter"] ?? "claude-code", m = s["default-model"];
+  return { agent, model: m?.agent === agent ? m.model ?? null : null };
+};
+
+/** 26.1: the model that takes over when a step's own is refused. Saved as it is chosen. */
+function BackupModel() {
+  const [backup, setBackup] = useState<ModelRef | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     get<Record<string, any>>("/api/settings").then((s) => { setBackup(s["backup-model"] ?? null); setLoaded(true); }).catch((e) => setError(e.message));
   }, []);
-  const choose = async (next: { agent: string; model: string | null } | null) => {
+  const choose = async (next: ModelRef | null) => {
     setBackup(next);
     try { await api("PUT", "/api/settings", { "backup-model": next }); setError(null); } catch (e: any) { setError(e.message); }
   };
-  const offered = (providers ?? []).filter((p) => (p.enabled && p.found) || p.name === backup?.agent).map((p) => p.name);
-  const names = backup && !offered.includes(backup.agent) ? [...offered, backup.agent] : offered;
   return (
-    <div data-testid="backup-model" className="grid gap-x-3 sm:grid-cols-2">
-      <Field label="Backup agent CLI" hint="When a model is refused (a limit, a plan, a login), the step moves to this one by itself and the run says so. Not once the step may have changed something.">
-        <Select data-testid="setting-backup-agent" value={backup?.agent ?? ""} disabled={!loaded} onChange={(e) => void choose(e.target.value ? { agent: e.target.value, model: null } : null)}>
-          <option value="">None: a refused step fails</option>
-          {names.map((n) => <option key={n} value={n}>{AGENT_LABEL[n] ?? n}</option>)}
-        </Select>
-      </Field>
-      {backup && <ModelSelect adapter={backup.agent} value={backup.model ?? undefined} testid="setting-backup-model" onChange={(v) => void choose({ agent: backup.agent, model: v || null })} />}
+    <Field label="If it is refused, use" hint="A limit, a plan or a login can refuse a model. The step then moves to this one by itself and the run says so. Not once the step may have changed something.">
+      <ModelPicker testid="setting-backup-model" label="Backup model" value={backup} disabled={!loaded} none={{ label: "Nothing: the step fails" }} onChange={(m) => void choose(m)} />
       <ErrorBox error={error} testid="backup-model-error" />
-    </div>
+    </Field>
   );
 }
 
-/** chief bot settings (15.87). `auto` is not a CLI: the bot follows the page (a run's CLI, or the workflow's). */
-function BotSettings({ providers }: { providers: ProviderState[] | null }) {
-  const [adapter, setAdapter] = useState("auto");
-  const [model, setModel] = useState("");
+/** What answers when something is asked (15.87, 26.6). Without a choice here it is the model in General. */
+function BotSettings({ standard }: { standard: ModelRef | null }) {
+  const [own, setOwn] = useState<ModelRef | null>(null);
   const [tools, setTools] = useState("read-only");
   const [mcp, setMcp] = useState("none");
   const [explain, setExplain] = useState(true);
-  const [defaultAdapter, setDefaultAdapter] = useState("claude-code");
   // Must match `DEFAULT_CONTEXT_BUDGET` in `ask.ts` (checked by E15.98-1).
   const CONTEXT_BUDGET_DEFAULT = 100_000;
   const [budget, setBudget] = useState(String(CONTEXT_BUDGET_DEFAULT));
@@ -356,11 +356,10 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
 
   useEffect(() => {
     get("/api/settings").then((s: any) => {
-      setAdapter(typeof s["assistant-adapter"] === "string" && s["assistant-adapter"] ? s["assistant-adapter"] : "auto");
-      setModel(typeof s["assistant-model"] === "string" ? s["assistant-model"] : "");
+      const agent = s["assistant-adapter"], model = s["assistant-model"];
+      setOwn(agent && agent !== "auto" ? { agent, model: model || null } : model ? { agent: defaultOf(s).agent, model } : null);
       setTools(typeof s["assistant-tools"] === "string" ? s["assistant-tools"] : "read-only");
       setMcp(typeof s["assistant-mcp"] === "string" ? s["assistant-mcp"] : "none");
-      setDefaultAdapter(typeof s["default-adapter"] === "string" ? s["default-adapter"] : "claude-code");
       setBudget(String(Number(s["assistant-context-budget"]) || CONTEXT_BUDGET_DEFAULT));
       setExplain(s["explain-failures"] !== false);
       setLoaded(true);
@@ -376,42 +375,16 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
     } catch (e: any) { setError(e.message); }
   };
 
-  // A model id belongs to its CLI, so changing the CLI clears the model.
-  const chooseAdapter = (next: string) => {
-    setAdapter(next);
-    if (next !== adapter) { setModel(""); void save({ "assistant-adapter": next, "assistant-model": "" }); }
-  };
-
-  // `auto` has no model list of its own: offer the default CLI's.
-  const listAdapter = adapter === "auto" ? defaultAdapter : adapter;
-  // Keep a stored choice whose CLI was since switched off, or the field would misleadingly read `Auto`.
-  const offered = providers ?? [];
-  const enabled = offered.filter((p) => p.enabled);
-  const shown = adapter === "auto" || offered.some((p) => p.name === adapter);
-  const options = enabled.length ? enabled : offered;
-  const modelHint = adapter === "auto"
-    ? `Following the page. Its models come from ${AGENT_LABEL[listAdapter] ?? listAdapter}, Chief's default CLI.`
-    : `from ${AGENT_LABEL[adapter] ?? adapter}`;
-
   return (
     <Card className="mb-5" data-testid="bot-settings">
-      <h2 className="mb-1 text-sm font-semibold">Chief bot</h2>
-      <p className="mb-3 text-sm text-slate-500">Answers wherever you ask: on Today, a workflow, a run, or ⌘K anywhere. It answers with an agent CLI, never with an API key of its own.</p>
+      <h2 className="mb-1 text-sm font-semibold">When you ask Chief</h2>
+      <p className="mb-3 text-sm text-slate-500">On Today, a workflow, a run, or ⌘K anywhere.</p>
       {error && <p data-testid="bot-settings-error" className="mb-2 text-sm text-red-700">{error}</p>}
       <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="Agent CLI" hint="Auto follows the page: a run's CLI on its run, the workflow's on the canvas.">
-          <Select data-testid="setting-bot-adapter" value={adapter} disabled={!loaded} onChange={(e) => chooseAdapter(e.target.value)}>
-            <option value="auto">Auto — follow the page</option>
-            {!shown && <option value={adapter}>{AGENT_LABEL[adapter] ?? adapter}</option>}
-            {options.map((p) => <option key={p.name} value={p.name}>{AGENT_LABEL[p.name] ?? p.name}</option>)}
-          </Select>
+        <Field label="Model">
+          <ModelPicker testid="setting-bot-model" label="Model that answers" value={own} disabled={!loaded} none={{ label: "The same as in General", uses: standard }}
+            onChange={(m) => { setOwn(m); void save({ "assistant-adapter": m?.agent ?? "auto", "assistant-model": m?.model ?? "" }); }} />
         </Field>
-        <div className="sm:col-span-2 lg:col-span-1" data-testid="setting-bot-model-field">
-          {/* `saySource={false}`: the hint below says the source, including for `auto`. */}
-          <ModelSelect adapter={listAdapter} value={model || undefined} testid="setting-bot-model" saySource={false}
-            onChange={(v) => { setModel(v); void save({ "assistant-model": v }); }} />
-          <p className="mt-1 text-sm text-slate-500" data-testid="bot-model-hint">{modelHint}</p>
-        </div>
         <Field label="What it may reach" hint="Read-only can look in the folder it works in and in Chief's directory (its database, logs and files), and can query that database. It cannot write or edit. Claude Code holds reading to those places; the other CLIs are told to, and cannot be held to them.">
           <Select data-testid="setting-bot-tools" value={tools} disabled={!loaded}
             onChange={(e) => { setTools(e.target.value); void save({ "assistant-tools": e.target.value }); }}>
@@ -460,10 +433,10 @@ function AgentPermissions() {
   return (
     <div className="mb-3 rounded border border-slate-200 bg-slate-50 p-3" data-testid="agent-permissions">
       <label className="block min-w-0">
-        <span className="label">Agent permissions<Help id="setting-agent-permissions" /></span>
+        <span className="label">Permissions<Help id="setting-agent-permissions" /></span>
         <Select data-testid="setting-agent-permissions" value={mode ?? "full"} disabled={mode === null} onChange={(e) => void change(e.target.value)}>
-          <option value="full">Full autonomy — every approval given (default)</option>
-          <option value="agent">The agent's own rules — anything that would ask is refused</option>
+          <option value="full">Steps do whatever they need, nobody is asked (default)</option>
+          <option value="agent">Only what each CLI already allows; the rest is refused</option>
         </Select>
       </label>
       <span className="mt-1 block text-sm text-slate-600" data-testid="agent-permissions-hint">
@@ -566,7 +539,7 @@ function ReportedTools({ adapter }: { adapter: string }) {
           {TOOLS_HOME[adapter] ? "Not seen yet: they are listed after a step runs on this CLI." : "This CLI does not say which tools it has when it starts; its own documentation lists them."}
         </p>
       )}
-      <p className="mt-1 text-sm text-slate-600">Chief does not manage them{TOOLS_HOME[adapter] ? <>: change them {TOOLS_HOME[adapter]}</> : null}. Whether steps may use them without asking is Agent permissions, above.</p>
+      <p className="mt-1 text-sm text-slate-600">Chief does not manage them{TOOLS_HOME[adapter] ? <>: change them {TOOLS_HOME[adapter]}</> : null}. Whether steps may use them without asking is Permissions, in General.</p>
     </div>
   );
 }
@@ -592,7 +565,7 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
     setError(null);
     try {
       if (!on && p.name === defaultAdapter) {
-        setError(`${AGENT_LABEL[p.name] ?? p.name} is the default agent CLI. Choose another default below before switching it off.`);
+        setError(`${AGENT_LABEL[p.name] ?? p.name} has the model chosen in General. Choose another there before switching it off.`);
         return;
       }
       // `.chosen` stops detection from overriding the person's choice.
@@ -629,9 +602,8 @@ function Providers({ providers, loading, defaultAdapter, onChange }: { providers
         <h2 className="text-sm font-semibold">Agent CLIs</h2>
         <AsyncButton data-testid="providers-check" variant="outline" busy={checking || loading} onClick={checkAgain}>Check again</AsyncButton>
       </div>
-      <p className="mb-3 text-sm text-slate-600">Chief looks for each of these on your machine and fills in its path. Switch on the ones you want to use; a switched-off CLI is not offered in the designer or as a default.</p>
+      <p className="mb-3 text-sm text-slate-600">Chief looks for each of these on your machine and fills in its path. Switch on the ones you want to use; a switched-off CLI 's models are not offered anywhere.</p>
       <ErrorBox error={error} testid="providers-error" />
-      <AgentPermissions />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="provider-cards">
         {(providers ?? []).map((p) => (
           <div key={p.name} data-testid={`provider-${p.name}`} data-found={p.found} data-enabled={p.enabled}

@@ -5,7 +5,6 @@ import { RunDetail } from "./pages/run-detail";
 import { Runs } from "./pages/runs";
 import { Settings } from "./pages/settings";
 import { Schedules } from "./pages/schedules";
-import { Library } from "./pages/library";
 import { Today } from "./pages/today";
 import { WorkflowPage } from "./pages/workflow";
 import { StartRunHost } from "./start-run";
@@ -18,9 +17,9 @@ import { Button } from "./components/ui/button";
 import { Separator } from "./components/ui/separator";
 
 /** Must match API_LEVEL in the server. */
-const REQUIRED_API = 22;
+const REQUIRED_API = 24;
 
-const NAV = [["today", "Today"], ["workflows", "Workflows"], ["library", "Gists"]] as const;
+const NAV = [["today", "Today"], ["workflows", "Workflows"]] as const;
 /** One rail item, four tabs. Each keeps its address, and the open workflow travels with the tab (23.3). The canvas is last (25.7). */
 const WORKFLOW_TABS = [["workflows", "Overview"], ["runs", "Runs"], ["schedules", "Schedules"], ["designer", "Advanced"]] as const;
 const isWorkflowTab = (p: string) => WORKFLOW_TABS.some(([k]) => k === p);
@@ -59,7 +58,6 @@ const PATHS: Record<string, string> = {
   runs: "M4 6h16M4 12h16M4 18h10",
   designer: "M6 4h4v4H6zM14 16h4v4h-4zM8 8v4a4 4 0 0 0 4 4h2",
   schedules: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
-  library: "M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10M9 8h5",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   gates: "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -95,7 +93,7 @@ function RailItem({ text, icon, href, testid, captionTestid, active, onClick, ..
 
 export function App() {
   const route = useHashRoute();
-  const page = route[0] === "gists" ? "library" : route[0] ?? "today";
+  const page = route[0] ?? "today";
   // Last Workflows tab, in memory only: nothing is stored in the browser (E9.6-3).
   const [lastTab, setLastTab] = useState("workflows");
   useEffect(() => { if (isWorkflowTab(page)) setLastTab(page); }, [page]);
@@ -259,7 +257,7 @@ export function App() {
             const here = key === "workflows" ? isWorkflowTab(page) : page === key;
             return (
               <RailItem key={key} text={text} icon={<Icon name={key === "workflows" ? "designer" : key} className="h-[18px] w-[18px]" />}
-                href={key === "workflows" ? workflowTabHref(here ? page : lastTab, workflow, all) : key === "library" ? "#/gists" : `#/${key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
+                href={key === "workflows" ? workflowTabHref(here ? page : lastTab, workflow, all) : `#/${key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
                 active={here} aria-current={here ? "page" : undefined}
                 onClick={() => { if (key === "workflows") carryWorkflow(here ? page : lastTab, workflow, all); }} />
             );
@@ -312,9 +310,8 @@ export function App() {
             : <Runs openId={route[1] ? Number(route[1]) : null} focus={runFocus} onFocus={forgetWorkflow} />)}
           {page === "designer" && <Designer name={route[1] ?? null} />}
           {page === "schedules" && <Schedules focus={runFocus} />}
-          {page === "library" && <Library />}
           {page === "settings" && <Settings />}
-          {!["today", "workflows", "runs", "designer", "schedules", "library", "settings"].includes(page) && <div className="p-6">Page not found.</div>}
+          {!["today", "workflows", "runs", "designer", "schedules", "settings"].includes(page) && <div className="p-6">Page not found.</div>}
         </main>
       </div>
       {asking && <AssistantDialog onClose={stopAsking} />}

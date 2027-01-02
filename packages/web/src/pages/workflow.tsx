@@ -5,9 +5,11 @@ import { designerBridge } from "../designer/bridge";
 import { stepsInWords, type StepWords } from "../plain-words";
 import { usePolling } from "../polling";
 import { type InputField } from "../run-inputs";
+import { ModelPicker, modelName, useModels, type ModelRef } from "../model-picker";
 import { ReadyLine } from "../ready";
 import { RunButton } from "../start-run";
-import { ErrorBox, go, Status } from "../ui";
+import { WorkflowNotes } from "../workflow-notes";
+import { AsyncButton, ErrorBox, go, Status } from "../ui";
 import { ScheduleThis } from "../when-picker";
 import { Card } from "../components/ui/card";
 
@@ -92,6 +94,11 @@ function OneWorkflow({ name, onMissing }: { name: string; onMissing: () => void 
     });
     return () => designerBridge.set(null);
   }, []);
+  const { all } = useModels();
+  const runWith = async (model: ModelRef | null, everyStep = false) => {
+    try { await api("PUT", `/api/workflows/${encodeURIComponent(name)}/model`, { model, every_step: everyStep }); setError(null); setW(await get(`/api/workflows/${encodeURIComponent(name)}`)); }
+    catch (e: any) { setError(e.message); }
+  };
   const loadLast = useCallback(() => getPage(`/api/runs?workflow=${encodeURIComponent(name)}`, 1, 1).then(({ items }) => setLast(items[0] ?? null)).catch(() => {}), [name]);
   usePolling(loadLast, 5000, [loadLast]);
 
@@ -104,17 +111,31 @@ function OneWorkflow({ name, onMissing }: { name: string; onMissing: () => void 
     <div className="page-width py-6" data-testid="page-column">
       <div className="mb-1 flex flex-wrap items-start gap-3">
         <h1 className="min-w-0 flex-1 text-xl font-semibold [overflow-wrap:anywhere]" data-testid="workflow-title">{w.name}</h1>
-        {w.archived ? <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-700" data-testid="workflow-archived">Archived: not on your list</span> : <RunButton workflow={w.name} testid="workflow-run" variant="default" />}
+        {w.archived ? <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-700" data-testid="workflow-archived">Archived: not on your list</span> : (
+          <span className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+            <span className="shrink-0 text-sm text-slate-600">Runs with</span>
+            <ModelPicker testid="workflow-model" label="Model this workflow runs with" className="flex-1 sm:w-64 sm:flex-none" value={w.model.chosen} none={{ label: "Default", uses: w.model.uses }} onChange={(m) => void runWith(m)} />
+            <RunButton workflow={w.name} testid="workflow-run" variant="default" />
+          </span>
+        )}
       </div>
       <p className="mb-3 max-w-3xl text-sm text-slate-700" data-testid="workflow-description">{w.definition.description || "No description yet."}</p>
+      {!w.archived && w.model.steps.length > 0 && (
+        <p className="mb-3 text-sm text-slate-600 [overflow-wrap:anywhere]" data-testid="workflow-own-models">
+          {w.model.steps.length === 1 ? "One step has its own model" : `${w.model.steps.length} steps have their own model`}: {w.model.steps.map((s: ModelRef & { id: string }) => `${s.id} (${modelName(s, all)})`).join(", ")}.{" "}
+          <AsyncButton variant="link" className="h-auto px-0" data-testid="workflow-one-model" onClick={() => runWith(w.model.chosen, true)}>Use one model for every step</AsyncButton>
+        </p>
+      )}
       {!w.archived && <div className="mb-5"><ReadyLine key={JSON.stringify(w.definition)} workflow={w.name} /></div>}
       <ErrorBox error={error} />
 
       <Card className="mb-5" data-testid="workflow-steps">
         <h2 className="mb-3 text-sm font-semibold text-slate-700">What it does</h2>
         <div className="text-sm"><StepList steps={stepsInWords(w.definition)} /></div>
-        {!w.archived && <div className="mt-4" data-testid="workflow-change"><Assistant place={`workflow:${w.name}`} variant="inline" designing={w.name} placeholder="Change this workflow, or ask about it…" /></div>}
+        {!w.archived && <div className="mt-4" data-testid="workflow-change"><Assistant place={`workflow:${w.name}`} variant="inline" designing={w.name} placeholder="Change this workflow, ask about it, or say what to do next time…" /></div>}
       </Card>
+
+      {!w.archived && <WorkflowNotes workflow={w.name} learns={w.definition.learn === true} />}
 
       <Card className="mb-5" data-testid="workflow-asks">
         <h2 className="mb-2 text-sm font-semibold text-slate-700">What it asks you for</h2>

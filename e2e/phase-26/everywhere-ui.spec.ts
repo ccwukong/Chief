@@ -46,12 +46,12 @@ test("E26.7-1 the bot answers where it is asked and has no place of its own", as
     await tid(page, "today-ask").fill("a slow one");
     await tid(page, "today-ask").press("Enter");
     await expect(tid(page, "assistant-thinking")).toBeVisible();
-    await page.goto(`${srv.url}/#/gists`);
+    await page.goto(`${srv.url}/#/schedules`);
     await page.goto(`${srv.url}/#/today`);
     await expect(tid(page, "assistant-turn-assistant").last()).toContainText("The slow answer.", { timeout: 15_000 });
 
     // ⌘K where a page has no box; a past conversation opens on the page it is about.
-    await page.goto(`${srv.url}/#/gists`);
+    await page.goto(`${srv.url}/#/schedules`);
     await page.keyboard.press("Meta+k");
     await expect(tid(page, "assistant-question")).toBeFocused();
     await tid(page, "assistant-history").click();

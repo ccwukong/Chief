@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
-import { detectProviders } from "./providers.ts";
+import { detectProviders, enabledProviders, providerLocated } from "./providers.ts";
 import { concurrencyBlock, describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
 import { agentLabel, fixFor, signInCommand, type Fix, type StepFailure } from "./agent-errors.ts";
-import { BACKUP_MODEL } from "./model-checks.ts";
+import { BACKUP_MODEL, defaultModel, modelFor, recentModels, type ModelRef } from "./model-checks.ts";
 import { removeWorktree } from "./worktree.ts";
 import { widenedScripts } from "./engine/runners.ts";
 import { effectiveBudget } from "./engine/context.ts";
@@ -245,13 +245,12 @@ export async function refreshMcp(store: Store, adapters: string[] = availableAda
 export function agentFolders(store: Store, wf: Workflow, ownDir: string, seen: Set<string> = new Set()): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const add = (adapter: string, folder: string) => { if (availableAdapters().includes(adapter)) (out.get(adapter) ?? out.set(adapter, new Set()).get(adapter)!).add(folder); };
-  const fallback = wf.agent ?? store.getSetting<string>("default-adapter", "claude-code");
   // A `repo:` workflow runs in a copy of that repository (17.4).
   const baseDir = workFolder(wf, ownDir);
   seen.add(wf.name);
   for (const { node } of leafSteps(wf)) {
-    if (node.type === "agent" || node.compensate?.prompt) add(node.agent ?? fallback, agentFolder(node, baseDir));
-    if (node.type === "gate" && node.kind === "ask") add(node.agent ?? fallback, resolve(baseDir));
+    if (node.type === "agent" || node.compensate?.prompt) add(modelFor(store, wf, node).agent, agentFolder(node, baseDir));
+    if (node.type === "gate" && node.kind === "ask") add(modelFor(store, wf, node).agent, resolve(baseDir));
     // Called workflows are checked when their runs start, so their servers must be known by then (17.2).
     if (node.type === "workflow" && !node.workflow.includes("{{") && !seen.has(node.workflow)) {
       const target = store.getWorkflow(node.workflow);
@@ -319,6 +318,18 @@ export async function listModels(store: Store, adapter: string, refresh = false)
   // Failures are not cached either.
   if (r.models.length || !r.note) store.setSetting(`models.${adapter}`, { at: Date.now(), models: r.models, note: r.note });
   return { adapter, ...r };
+}
+
+export interface ModelGroup { agent: string; name: string; models: ModelChoice[]; note?: string; signIn?: boolean }
+
+/** 26.6: every model the switched-on CLIs offer here, for the one picker. A CLI that does not answer says so in its group. */
+export async function allModels(store: Store, refresh = false): Promise<{ default: ModelRef; recent: ModelRef[]; groups: ModelGroup[] }> {
+  const agents = enabledProviders(store).filter((a) => providerLocated(store, a));
+  const groups = await Promise.all(agents.map(async (agent): Promise<ModelGroup> => {
+    try { const { models, note, signIn } = await listModels(store, agent, refresh); return { agent, name: agentLabel(agent), models, note, signIn }; }
+    catch (e: any) { return { agent, name: agentLabel(agent), models: [], note: String(e?.message ?? e) }; }
+  }));
+  return { default: defaultModel(store), recent: recentModels(store), groups };
 }
 
 /** Validates a schedule without writing it; every way a schedule is written goes through this. */
@@ -711,5 +722,5 @@ export async function openRunFolder(store: Store, runId: number): Promise<{ dir:
       return { dir, with: argv[0] };
     }
   }
-  throw new EngineError(`neither "${editor[0]}" nor "${opener}" could be started: set your editor's command in Settings › General`);
+  throw new EngineError(`neither "${editor[0]}" nor "${opener}" could be started: set your editor's command in Settings › Advanced`);
 }

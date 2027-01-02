@@ -10,14 +10,14 @@ import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
 import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantModelFor, checkPlace, explainsFailures, isAnswering, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, concurrencyBlock, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
-import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
+import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, allModels, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
-import { generatePatterns } from "../patterns.ts";
-import { BACKUP_MODEL, checkBackupSetting } from "../model-checks.ts";
+import type { Workflow } from "../workflow/schema.ts";
+import { BACKUP_MODEL, checkModelRef, DEFAULT_MODEL, ownModels, withModel, workflowModel } from "../model-checks.ts";
 import { checkModels, checkReady } from "../ready.ts";
-import { saveGists } from "../knowledge.ts";
-import { generateTakeaway, takeawaysOn, withLesson } from "../takeaway.ts";
+import { addNote, changeNote } from "../workflow-notes.ts";
+import { generateTakeaway, takeawaysOn } from "../takeaway.ts";
 import { defaultWorkspace } from "../paths.ts";
 import { runProcess } from "../util/proc.ts";
 import { answerMcpAuth, beginMcpAuth, cancelMcpAuth, mcpAuthState, planMcpAuth } from "../mcp-auth.ts";
@@ -31,7 +31,7 @@ import { describeInputs, mergeInputs, unansweredInputs, unansweredInputsMessage 
 import { describeCron, minuteKey, nextRun } from "../util/cron.ts";
 
 /** See /api/meta. Keep in step with REQUIRED_API in packages/web/src/app.tsx. */
-export const API_LEVEL = 22;
+export const API_LEVEL = 24;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -277,6 +277,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   });
   app.get("/api/models", async (c) => c.json(await listModels(store, c.req.query("adapter") || store.getSetting("default-adapter", "claude-code"), !!c.req.query("refresh"))));
 
+  /** 26.6: every CLI's models at once, the recent ones and the default. */
+  app.get("/api/models/all", async (c) => c.json(await allModels(store, !!c.req.query("refresh"))));
+
   app.get("/api/settings", (c) => c.json(store.allSettings()));
   app.put("/api/settings", async (c) => {
     const b = await body(c);
@@ -284,7 +287,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const refused = Object.keys(b ?? {}).filter((k) => PROTECTED_SETTINGS.has(k));
     if (refused.length) throw new EngineError(`${refused.join(", ")} is set only by approving: use Approve in Settings or \`chief notify approve\``);
     if (KEEP_AWAKE in (b ?? {})) checkKeepAwake(b[KEEP_AWAKE]);
-    if (BACKUP_MODEL in (b ?? {})) { try { checkBackupSetting(b[BACKUP_MODEL]); } catch (e: any) { throw new EngineError(e.message); } }
+    for (const k of [BACKUP_MODEL, DEFAULT_MODEL]) if (k in (b ?? {})) { try { b[k] = checkModelRef(k, b[k]); } catch (e: any) { throw new EngineError(e.message); } }
+    // One choice, two keys: `default-adapter` is what the command line and older versions read.
+    if (b?.[DEFAULT_MODEL]) b["default-adapter"] = b[DEFAULT_MODEL].agent;
     for (const [k, v] of Object.entries(b)) store.setSetting(k, v);
     if (KEEP_AWAKE in (b ?? {})) applyKeepAwake(store);
     return c.json(store.allSettings());
@@ -314,6 +319,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     if (!b.autosave && r.workflow.base_dir) mkdirSync(r.workflow.base_dir, { recursive: true });
     return { name: r.workflow.name, version: r.workflow.version, base_dir: r.workflow.base_dir, warnings: r.warnings, approvals: r.approvals };
   };
+
+  /** What it was told to run on (`null`: the default), what that comes to, and the steps with their own. */
+  const modelState = (def: Workflow) => ({ chosen: def.agent && def.agent !== "default" ? workflowModel(store, def) : null, uses: workflowModel(store, def), steps: ownModels(store, def) });
 
   /** Live workflows by default; `?archived=1` for archived ones. */
   app.get("/api/workflows", (c) => {
@@ -374,7 +382,16 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   app.get("/api/workflows/:name/cost", (c) => c.json(workflowCost(store, c.req.param("name"))));
   app.get("/api/workflows/:name", (c) => {
     const wf = wfOr404(c.req.param("name"));
-    return c.json({ name: wf.name, version: wf.version, base_dir: wf.base_dir, definition: wf.definition, input_refs: describeInputs(wf.definition), approvals: pendingApprovals(store, wf), updated_at: wf.updated_at, archived: wf.archived_at != null, archived_at: wf.archived_at, runs: store.countWorkflowRuns(wf.id) });
+    return c.json({ name: wf.name, version: wf.version, base_dir: wf.base_dir, definition: wf.definition, input_refs: describeInputs(wf.definition), approvals: pendingApprovals(store, wf), updated_at: wf.updated_at, archived: wf.archived_at != null, archived_at: wf.archived_at, runs: store.countWorkflowRuns(wf.id), model: modelState(wf.definition) });
+  });
+  /** 26.6: { model: { agent, model } | null, every_step? }. `null` follows the default. Steps with their own model keep it. */
+  app.put("/api/workflows/:name/model", async (c) => {
+    const b = await body(c);
+    const wf = wfOr404(c.req.param("name"));
+    let to;
+    try { to = checkModelRef("model", b.model ?? null); } catch (e: any) { throw new EngineError(e.message); }
+    const r = save(withModel(store, wf.definition, to, !!b.every_step), {});
+    return c.json({ ...r, model: modelState(wfOr404(wf.name).definition) });
   });
   app.put("/api/workflows/:name", async (c) => {
     const b = await body(c);
@@ -497,13 +514,6 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   app.delete("/api/runs/:id", (c) => c.json(deleteRuns(store, [id(c.req.param("id"), "run id")])));
   // ── takeaways (16.10–16.12) ─────────────────────────────────────────────
   const takeawayView = (t: any) => (t ? { ...t, steps_exist: !t.source_deleted_at } : null);
-  app.get("/api/takeaways", (c) => {
-    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 25) || 25, 1), 200);
-    const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
-    const filter = { workflow: c.req.query("workflow") || undefined, q: c.req.query("q") || undefined };
-    c.header("X-Total-Count", String(store.countTakeaways(filter)));
-    return c.json(store.listTakeaways({ ...filter, limit, offset }).map(takeawayView));
-  });
   app.get("/api/runs/:id/takeaway", (c) => {
     const runId = id(c.req.param("id"), "run id");
     return c.json({ takeaway: takeawayView(store.getTakeaway(runId)), on: (() => { const r = store.getRun(runId); return r ? takeawaysOn(store, r) : false; })() });
@@ -514,115 +524,15 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     void generateTakeaway(store, runId).catch(() => { /* recorded on the row */ });
     return c.json({ takeaway: takeawayView(store.getTakeaway(runId)) }, 202);
   });
-  app.patch("/api/takeaways/:id", async (c) => {
-    const tid = id(c.req.param("id"), "takeaway id");
-    if (!store.takeawayById(tid)) throw new EngineError(`takeaway ${tid} not found`);
-    const b = await body(c);
-    if (typeof b.note !== "string") throw new EngineError("`note` must be text");
-    store.setTakeawayNote(tid, b.note.slice(0, 20_000));
-    return c.json(takeawayView(store.takeawayById(tid)));
-  });
-  app.delete("/api/takeaways/:id", (c) => {
-    const tid = id(c.req.param("id"), "takeaway id");
-    const row = store.takeawayById(tid);
-    if (!row) throw new EngineError(`takeaway ${tid} not found`);
-    store.detachTakeaway(tid);
-    for (const k of store.knowledgeFor(row.workflow_name)) {
-      if (!k.sources.length && !k.pinned && k.status !== "dismissed") store.deleteKnowledge(k.id);
-    }
-    store.deleteTakeaway(tid);
-    return c.json({ deleted: tid });
-  });
-  const knowledgeView = (k: any) => ({
-    ...k,
-    sources: (k.sources ?? []).map((s: any) => ({ ...s, deleted: s.run_id ? !store.getRun(s.run_id) : false })),
-  });
-  const gistList = (c: any) => {
-    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 200);
-    const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
-    const run = Number(c.req.query("run") || 0) || undefined;
-    const filter = { workflow: c.req.query("workflow") || undefined, q: c.req.query("q") || undefined, run };
-    c.header("X-Total-Count", String(store.countKnowledge(filter)));
-    return c.json(store.listKnowledge({ ...filter, limit, offset }).map(knowledgeView));
-  };
-  app.get("/api/gists", gistList);
-  app.get("/api/knowledge", gistList);
-  app.post("/api/runs/:id/gists", async (c) => {
-    const runId = id(c.req.param("id"), "run id");
-    const run = store.getRun(runId);
-    if (!run) throw new EngineError(`run ${runId} not found`);
-    if (run.status !== "completed") throw new EngineError(`run ${runId} is ${run.status}: gists are saved from a run that completed`);
-    const b = await body(c);
-    const picked = Array.isArray(b.picked) ? b.picked.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0) : [];
-    const note = typeof b.note === "string" ? b.note : "";
-    if (!picked.length && !note.trim()) throw new EngineError("pick a gist or write your own");
-    const saved = saveGists(store, run, store.getTakeaway(runId), picked, note);
-    return c.json(saved.map(knowledgeView), 201);
-  });
-  app.delete("/api/gists/:id", (c) => {
-    const gid = id(c.req.param("id"), "gist id");
-    if (!store.knowledgeById(gid)) throw new EngineError(`gist ${gid} not found`);
-    store.deleteKnowledge(gid);
-    return c.json({ deleted: gid });
-  });
-  app.patch("/api/knowledge/:id", async (c) => {
-    const kid = id(c.req.param("id"), "knowledge id");
-    if (!store.knowledgeById(kid)) throw new EngineError(`knowledge ${kid} not found`);
-    const b = await body(c);
-    if (typeof b.note !== "string") throw new EngineError("`note` must be text");
-    store.updateKnowledge(kid, { note: b.note.slice(0, 20_000) });
-    return c.json(knowledgeView(store.knowledgeById(kid)));
-  });
-  app.post("/api/knowledge/:id/dismiss", (c) => {
-    const kid = id(c.req.param("id"), "knowledge id");
-    if (!store.knowledgeById(kid)) throw new EngineError(`knowledge ${kid} not found`);
-    store.updateKnowledge(kid, { status: "dismissed" });
-    return c.json(knowledgeView(store.knowledgeById(kid)));
-  });
-  app.post("/api/knowledge/:id/pin", (c) => {
-    const kid = id(c.req.param("id"), "knowledge id");
-    const row = store.knowledgeById(kid);
-    if (!row) throw new EngineError(`knowledge ${kid} not found`);
-    store.updateKnowledge(kid, { pinned: 1, status: "standing" });
-    return c.json(knowledgeView(store.knowledgeById(kid)));
-  });
-  app.post("/api/knowledge/:id/apply", (c) => {
-    const kid = id(c.req.param("id"), "knowledge id");
-    const row = store.knowledgeById(kid);
-    if (!row) throw new EngineError(`knowledge ${kid} not found`);
-    if (row.kind !== "change" || !row.step) throw new EngineError("this idea does not name a step to add it to");
-    const wf = store.getWorkflow(row.workflow_name);
-    if (!wf) throw new EngineError(`workflow "${row.workflow_name}" no longer exists`);
-    const next = withLesson(wf.definition, row.step, row.statement);
-    if (!next) throw new EngineError(`step "${row.step}" has no prompt to add it to`);
-    const r = saveDefinition(store, next, wf.base_dir, { autosave: true });
-    return c.json({ workflow: r.workflow.name, step: row.step });
-  });
-  /** Writes a new working copy (draft), not a saved version. */
-  app.post("/api/takeaways/:id/apply-lesson", async (c) => {
-    const tid = id(c.req.param("id"), "takeaway id");
-    const t = store.takeawayById(tid);
-    if (!t) throw new EngineError(`takeaway ${tid} not found`);
-    const b = await body(c);
-    const lesson = t.body?.lessons?.[Number(b.index)];
-    if (!lesson?.step) throw new EngineError("that lesson does not name a step to add it to");
-    const wf = store.getWorkflow(t.workflow_name);
-    if (!wf) throw new EngineError(`workflow "${t.workflow_name}" no longer exists`);
-    const next = withLesson(wf.definition, lesson.step, lesson.text);
-    if (!next) throw new EngineError(`step "${lesson.step}" has no prompt to add it to (it may have been renamed or removed)`);
-    const r = saveDefinition(store, next, wf.base_dir, { autosave: true });
-    return c.json({ workflow: r.workflow.name, step: lesson.step });
-  });
-
-  /** Patterns across runs (16.14). */
-  const patternsView = () => {
-    const latest = store.latestPatterns(), ready = store.latestReadyPatterns();
-    return { patterns: ready, pending: latest?.status === "pending", error: latest?.status === "failed" ? latest.error : null, fresh: store.takeawaysSince(ready?.through_takeaway_id ?? 0), takeaways: store.countTakeaways() };
-  };
-  app.get("/api/patterns", (c) => c.json(patternsView()));
-  app.post("/api/patterns", (c) => {
-    void generatePatterns(store).catch(() => { /* recorded on its row */ });
-    return c.json(patternsView(), 202);
+  // ── what a workflow is told to remember (26.8) ──────────────────────────
+  app.get("/api/workflows/:name/notes", (c) => c.json(store.workflowNotes(c.req.param("name"))));
+  app.post("/api/workflows/:name/notes", async (c) => c.json(addNote(store, c.req.param("name"), (await body(c)).text), 201));
+  app.patch("/api/notes/:id", async (c) => c.json(changeNote(store, id(c.req.param("id"), "note id"), (await body(c)).text)));
+  /** Removing one that is gone already is not an error: Undo may be pressed after the bin. */
+  app.delete("/api/notes/:id", (c) => {
+    const nid = id(c.req.param("id"), "note id");
+    store.deleteNote(nid);
+    return c.json({ deleted: nid });
   });
 
   app.get("/api/runs/:id/transcript", (c) => {
@@ -821,10 +731,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const runId = Number(c.req.query("run_id"));
     const run = Number.isInteger(runId) && runId > 0 ? store.getRun(runId) : null;
     const wf = name ? store.getWorkflow(name) : null;
-    const canvas = wf ? { definition: wf.definition } : null;
     const folder = wf?.base_dir ?? run?.base_dir ?? workspace();
     const t = assistantTooling(store, folder);
-    const adapter = assistantAdapterFor(store, { run, canvas });
+    const adapter = assistantAdapterFor(store);
     return c.json({
       adapter,
       model: assistantModelFor(store, adapter) ?? "",

@@ -22,7 +22,19 @@ export async function pressRun(page: Page): Promise<void> {
   if (await start.count()) await start.click();
 }
 
-export async function showSettings(page: Page, tab: "general" | "appearance" | "bot" | "agents" | "mcp"): Promise<void> {
+/** Choose in a model picker (26.6). `agent` null is its "no choice" entry; `model` null is the CLI's own default. */
+export async function pickModel(page: Page, testid: string, agent: string | null, model: string | null = null): Promise<void> {
+  const button = page.getByTestId(testid);
+  await expect(button).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
+  await button.click();
+  if (agent && model) await page.getByTestId(`${testid}-search`).fill(model);
+  await page.getByTestId(agent ? `${testid}-option-${agent}-${model ?? "default"}` : `${testid}-none`).click();
+  await expect(page.getByTestId(`${testid}-list`)).toHaveCount(0);
+  await expect(button).toHaveAttribute("data-agent", agent ?? "");
+  await expect(button).toHaveAttribute("data-model", model ?? "");
+}
+
+export async function showSettings(page: Page, tab: "general" | "appearance" | "agents" | "mcp" | "advanced"): Promise<void> {
   const trigger = page.getByTestId(`settings-tab-${tab}`);
   await expect(trigger).toBeVisible();
   if ((await trigger.getAttribute("data-state")) !== "active") await trigger.click();

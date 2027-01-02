@@ -333,7 +333,7 @@ test("E18.11-2 Settings say how steps run on the agent CLI, and the designer say
   const srv = await chief.serve();
   const settings = () => srv.api("GET", "/api/settings").then((r) => r.body);
   try {
-    await page.goto(`${srv.url}/#/settings/agents`);
+    await page.goto(`${srv.url}/#/settings`);
     const mode = page.getByTestId("setting-agent-permissions");
     await expect(mode, "full autonomy by default").toHaveValue("full");
     await expect(page.getByTestId("agent-permissions-hint")).toContainText("with nobody asked");

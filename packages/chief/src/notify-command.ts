@@ -116,7 +116,7 @@ async function run(store: Store, ev: NotifyEvent): Promise<NotifyResult> {
 /** `chief notify test` and **Test notification**: a `test` event, awaited, with what happened. */
 export async function testNotify(store: Store): Promise<NotifyResult & { state: ReturnType<typeof notifyState> }> {
   const state = notifyState(store);
-  if (!state.command) throw new EngineError("there is no notify-command: set one in Settings › General or with `chief settings set notify-command '<command>'`");
+  if (!state.command) throw new EngineError("there is no notify-command: set one in Settings › Advanced or with `chief settings set notify-command '<command>'`");
   const r = await sendNotifyCommand(store, { event: "test", workflow: null, run_id: null, gate_id: null, gate_kind: null, node_id: null, title: "Chief: a test notification", url: baseUrl ? `${baseUrl}/#/settings` : null, ...(state.summary ? { summary: "This is what a summary looks like." } : {}) });
   return { ...r, state };
 }

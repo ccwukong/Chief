@@ -103,6 +103,7 @@ and its body is one JSON object:
 ````text
 ```chief-workflow   the complete workflow
 ```chief-schedule   one schedule to create, change or delete
+```chief-remember   one thing a workflow should remember, change or forget
 ```chief-fix        one step on the open run: a new prompt, and a model only when that is the failure
 ```chief-options    two to six choices to offer the person
 ````
@@ -119,6 +120,7 @@ outcomes. Prose, the choices and an offered run change nothing; a workflow, a sc
 | prose | An answer, an explanation, a question back | — | nowhere |
 | a `chief-workflow` block | The **complete** workflow | `checkProposal()` | the page, through the canvas, then the designer's autosave |
 | a `chief-schedule` block | One schedule to create, change or delete | `checkScheduleReply()`, `checkSchedule()`, the cron parser | the server, immediately, through the same functions the Schedules page uses |
+| a `chief-remember` block | One note of a workflow: new, changed by its `id`, or forgotten | `remember()` in `workflow-notes.ts`: the workflow exists, the note is one of its own | the server, immediately; Undo is in the answer |
 | a `chief-run` block (25.3) | A run to **offer**: a workflow and the values the person gave | `readRunBlock()`, then `checkRunReply()`: the workflow exists and is not archived, and it asks for every value given | nobody, until the person presses **Start** on the card. A value still needed opens the start form with the rest filled in. One card starts one run |
 | a `chief-options` block | Two to six short choices to offer the person | `readReply()` (truncated to six) | the page, as buttons |
 | a `chief-fix` block | A new prompt (and, only when the failure is the model, a model) for one agent step of the **open, stopped** run | `readFixBlock()`, then the same checks as changing the step on the run page | the server, immediately, through `changeStep`. The workflow in the designer is not changed, and the run does not start: the person presses Resume. The card's **Undo** puts the previous prompt and model back |
@@ -279,7 +281,7 @@ run's conversation stays with the run. Anywhere else, one left alone for six hou
 clean; the old one is in the history.
 
 **A failed run explains itself.** When a run fails for a reason Chief does not know, opening it asks once what went wrong.
-That question only reads, with no MCP server, whatever the bot is set to, and nothing in the answer is applied. It can be switched off in Settings › Chief bot
+That question only reads, with no MCP server, whatever the bot is set to, and nothing in the answer is applied. It can be switched off in Settings › Advanced
 (`explain-failures`).
 
 **History is a dropdown.** The clock under the box lists past conversations: pick one to carry on where you left
@@ -315,13 +317,11 @@ One function answers that question everywhere (`assistantAdapterFor`), so the li
 one CLI while another answers. In order:
 
 1. `assistant-adapter`, when it names a CLI — a decision about the assistant itself wins everywhere;
-2. else the run's agent CLI, on a run's page;
-3. else the workflow's `agent`, on the canvas;
-4. else chief's default CLI, but only if chief may use it — a default that names a CLI since switched off
-   fails every question otherwise, so the first enabled CLI is the honest fallback.
+2. else chief's default (`default-model`, Settings › General), but only if chief may use its CLI — a default that
+   names a CLI since switched off fails every question otherwise, so the first enabled CLI is the honest fallback.
 
-The model is `assistant-model` (empty means the CLI's own default), and the list is always the CLI's. A step's
-model is never reused for the bot.
+The page does not change it (26.6): asking about a run or a workflow is answered by the same model as asking on Today.
+The model is `assistant-model` beside its CLI, else the default's own. A step's model is never reused for the bot.
 
 ## Failure, and what the person is told
 
@@ -330,8 +330,8 @@ Errors are the CLI's words plus chief's reading of them (`explainAgentError`), b
 
 | What happened | What the answer says |
 |---|---|
-| A plan or quota refused the request | That it is not something chief can retry; the CLI's own message names the limit, which model is excluded, or when it resets. Switch the model, or the CLI. |
-| The model is not on this plan | That the model is not included, and to pick another or switch the CLI |
+| A plan or quota refused the request | That it is not something chief can retry; the CLI's own message names the limit, which model is excluded, or when it resets. Choose another model in Settings |
+| The model is not on this plan | That the model is not included, and to choose another in Settings |
 | The context is too long | To start a fresh chat: the old one stays in the history, and a fresh session gets the last few exchanges |
 | The CLI's session no longer exists | Silent recovery: the question is re-asked in a fresh session with the whole context |
 | The person pressed Stop | "stopped" — not an error, and the conversation stays |
@@ -363,7 +363,7 @@ Errors are the CLI's words plus chief's reading of them (`explainAgentError`), b
 | `packages/chief/src/assistant-design.ts` | The prompts and the three blocks; the canvas description; `checkProposal` and `summarizeChange` |
 | `packages/chief/src/server/app.ts` | The `/api/assistant` endpoints, `/api/runs/:id/ask`, and the settings the page reads |
 | `packages/web/src/assistant.tsx` | The box and the ⌘K dialog: turns, actions, changes with Undo, proposals, history, Stop, the Refine button |
-| `packages/web/src/pages/settings.tsx` | Settings › chief bot: CLI, model, reach, MCP, compaction budget |
+| `packages/web/src/pages/settings.tsx` | Settings › Advanced › When you ask Chief: model, reach, MCP, compaction budget |
 | `packages/chief/src/store/store.ts` | The `assistant` schema's reads and writes, including the thread memory and its token figure |
 | `packages/chief/src/store/migrations/005-assistant.sql`, `006-assistant-threads.sql`, `009-assistant-memory.sql`, `021-assistant-place.sql` | The tables, the threads, the compaction columns, the place |
 

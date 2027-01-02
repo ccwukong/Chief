@@ -40,4 +40,5 @@ export const migrations: { id: number; name: string; sql: string }[] = [
   { id: 19, name: "019-knowledge", sql: sql("019-knowledge.sql") },
   { id: 20, name: "020-gist-run", sql: sql("020-gist-run.sql") },
   { id: 21, name: "021-assistant-place", sql: sql("021-assistant-place.sql") },
+  { id: 22, name: "022-workflow-notes", sql: sql("022-workflow-notes.sql") },
 ];

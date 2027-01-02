@@ -6,6 +6,7 @@ import { enabledProviders } from "./providers.ts";
 import { getAdapter } from "./adapters/index.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
+import { defaultModel, workflowModel } from "./model-checks.ts";
 import { chiefDbInvocation } from "./db-command.ts";
 import { chiefRoot, defaultWorkspace } from "./paths.ts";
 import { hookPaths, secretPaths } from "./sandbox/sandbox.ts";
@@ -13,7 +14,8 @@ import type { Store } from "./store/store.ts";
 import type { BuiltinTools } from "./adapters/types.ts";
 import type { McpServerRow, MessageRow, NodeRunRow, RunRow } from "./store/types.ts";
 import { describeInputs, mergeInputs, missingInputs, missingRequired, setInputPath, type InputField } from "./workflow/inputs.ts";
-import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, FIX_INSTRUCTIONS, LOOK_THINGS_UP, readReply, RUN_INSTRUCTIONS, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, type AssistantOptions, type RunRequest, type ScheduleProposal, type StepFixRequest, type WorkflowChange } from "./assistant-design.ts";
+import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, FIX_INSTRUCTIONS, LOOK_THINGS_UP, readReply, REMEMBER_INSTRUCTIONS, RUN_INSTRUCTIONS, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, type AssistantOptions, type RunRequest, type ScheduleProposal, type StepFixRequest, type WorkflowChange } from "./assistant-design.ts";
+import { remember, type RememberChange } from "./workflow-notes.ts";
 import { addSchedule, changeStep, checkSchedule, setSchedule } from "./ops.ts";
 import { describeCron, minuteKey, nextRun } from "./util/cron.ts";
 
@@ -36,8 +38,7 @@ export interface AskResult {
 }
 
 export function askAdapter(store: Store, run: RunRow): string {
-  const own = run.definition?.agent;
-  return typeof own === "string" && own && own !== "default" ? own : store.getSetting<string>("default-adapter", "claude-code");
+  return workflowModel(store, run.definition).agent;
 }
 
 export function askConversation(store: Store, runId: number): AskTurn[] {
@@ -54,7 +55,7 @@ export async function askAboutRun(store: Store, runId: number, v: { question: st
   if (!question) throw new EngineError("there is no question yet: type what you want to know about this run");
   const adapterName = askAdapter(store, run);
   const adapter = getAdapter(store, adapterName);
-  const model = v.model || null;
+  const model = v.model || workflowModel(store, run.definition).model;
 
   // Resume the previous CLI session only while the run's record has not grown; otherwise start fresh with the full record.
   const recordSize = store.messageCount(runId, { excludeKindPrefix: ASK_PREFIX });
@@ -113,6 +114,7 @@ const INSTRUCTIONS = [
   "- When something failed or stopped, explain what failed, the likely cause as far as the record shows it, and the next move in terms of what Chief offers: change the failed step's model or prompt for this run (on the run page, or `chief runs set-model` / `chief runs set-prompt`) and press Resume, so that only that step and the ones after it run again; answer the waiting gate; fix the MCP server's connection in the agent CLI and Resume; fix the step in the designer, then Resume uses the new version; Run again (a new run with the same inputs); Revert (runs the steps' compensations); Cancel.",
   ...RUN_INSTRUCTIONS,
   ...SCHEDULE_INSTRUCTIONS,
+  ...REMEMBER_INSTRUCTIONS,
 ];
 
 type Reach = { builtin: BuiltinTools; servers: McpServerRow[]; label: string; chiefRoot?: string; queryCommand?: string };
@@ -122,7 +124,7 @@ function reachInstructions(t: Reach): string[] {
   const hasTools = t.builtin !== "none";
   const hasMcp = t.servers.length > 0;
   if (!hasTools && !hasMcp) {
-    return ["- You have no tools and no access to anything but this text. Do not pretend to have looked anything up. Do not reply with a JSON block — except for a run you offer, a schedule, and a correction of a step on the open run, below."];
+    return ["- You have no tools and no access to anything but this text. Do not pretend to have looked anything up. Do not reply with a JSON block — except for a run you offer, a schedule, a note to remember, and a correction of a step on the open run, below."];
   }
   const lines = [
     `- You can act: ${t.label}. Use them when the answer depends on the code, on a run's record or on a service — read the file, search, query the database, call the tool — instead of guessing, and say which file or call the answer came from.`,
@@ -135,7 +137,7 @@ function reachInstructions(t: Reach): string[] {
     }
   }
   if (hasMcp) lines.push(`- Your MCP servers are: ${t.servers.map((s) => s.name).join(", ")}. A server that fails is an error to report, not one to work around.`);
-  lines.push("- Do not reply with a JSON prose block; a workflow, a run you offer, a schedule and a step correction have their own fenced blocks, below.");
+  lines.push("- Do not reply with a JSON prose block; a workflow, a run you offer, a schedule, a note to remember and a step correction have their own fenced blocks, below.");
   return lines;
 }
 
@@ -297,6 +299,9 @@ export interface AssistantTurn {
     fix_error?: string | null;
     run_offer?: RunOffer | null;
     run_offer_error?: string | null;
+    /** What the workflow was told to remember, or to forget (26.8). */
+    remember?: RememberChange | null;
+    remember_error?: string | null;
     /** The run the person started from this answer's card. */
     started_run?: number | null;
   };
@@ -326,7 +331,7 @@ export interface ScheduleChange {
   description: string;
 }
 
-export interface AssistantResult { answer: string; adapter: string; model: string | null; session_id: string | null; cost_usd: number; resumed: boolean; run_id: number | null; workflow: string | null; change: WorkflowChange | null; change_error: string | null; schedule: ScheduleChange | null; schedule_error: string | null; fix: StepFixChange | null; fix_error: string | null; run_offer: RunOffer | null; run_offer_error: string | null; options: AssistantOptions | null; conversation: AssistantTurn[] }
+export interface AssistantResult { answer: string; adapter: string; model: string | null; session_id: string | null; cost_usd: number; resumed: boolean; run_id: number | null; workflow: string | null; change: WorkflowChange | null; change_error: string | null; schedule: ScheduleChange | null; schedule_error: string | null; fix: StepFixChange | null; fix_error: string | null; run_offer: RunOffer | null; run_offer_error: string | null; remember: RememberChange | null; remember_error: string | null; options: AssistantOptions | null; conversation: AssistantTurn[] }
 
 /** The bot's tool calls in order, each paired with its result. */
 export function assistantActions(store: Store, thread?: number): { tool: string; input: unknown; result: string | null; isError: boolean }[] {
@@ -349,7 +354,7 @@ export function assistantActions(store: Store, thread?: number): { tool: string;
 export function assistantConversation(store: Store, thread?: number): AssistantTurn[] {
   return store.assistantMessages({ roles: ["user", "assistant"], thread: thread ?? store.currentAssistantThread() }).map((m) => m.role === "user"
     ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null, files: m.meta?.files ?? null, auto: !!m.meta?.auto } }
-    : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, fix: m.meta?.fix ?? null, fix_error: m.meta?.fix_error ?? null, run_offer: m.meta?.run_offer ?? null, run_offer_error: m.meta?.run_offer_error ?? null, started_run: m.meta?.started_run ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
+    : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, fix: m.meta?.fix ?? null, fix_error: m.meta?.fix_error ?? null, run_offer: m.meta?.run_offer ?? null, run_offer_error: m.meta?.run_offer_error ?? null, remember: m.meta?.remember ?? null, remember_error: m.meta?.remember_error ?? null, started_run: m.meta?.started_run ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
 }
 
 /** Exchanges a fresh session is reminded of. */
@@ -505,27 +510,23 @@ export function assistantTooling(store: Store, folder: string, files: string[] =
   };
 }
 
-/**
- * The single source for the assistant's CLI, used by both the picker and the call. Order: Settings choice, the run's
- * adapter, the canvas workflow's, then the default if enabled (15.87).
- */
-export function assistantAdapterFor(store: Store, v: { run?: RunRow | null; canvas?: { definition: any } | null }): string {
+/** The single source for the assistant's CLI: its own choice in Settings, else the one default, whatever the page (26.6). */
+export function assistantAdapterFor(store: Store): string {
   const chosen = store.getSetting<string>("assistant-adapter", "");
   if (chosen && chosen !== "auto") return chosen;
-  if (v.run) return askAdapter(store, v.run);
-  const own = v.canvas?.definition?.agent;
-  if (typeof own === "string" && own && own !== "default") return own;
   // `default-adapter` may name a CLI since switched off.
   const fallback = store.getSetting<string>("default-adapter", "claude-code");
   const may = enabledProviders(store);
   return may.includes(fallback) ? fallback : (may[0] ?? fallback);
 }
 
-/** 26.4: the bot's chosen model belongs to one CLI: the chosen one, or on Auto the default. No other CLI is given it. */
+/** 26.4: a model belongs to one CLI, and no other is given it. Without a choice for questions it is the default (26.6). */
 export function assistantModelFor(store: Store, adapter: string): string | null {
   const chosen = store.getSetting<string>("assistant-adapter", "");
-  const owner = chosen && chosen !== "auto" ? chosen : store.getSetting<string>("default-adapter", "claude-code");
-  return adapter === owner ? store.getSetting<string>("assistant-model", "") || null : null;
+  const standard = defaultModel(store);
+  const own = store.getSetting<string>("assistant-model", "") || null;
+  if (chosen && chosen !== "auto") return adapter === chosen ? own : null;
+  return adapter === standard.agent ? own ?? standard.model : null;
 }
 
 /** 26.7: a failed run whose cause Chief does not know is explained once, unasked. `CHIEF_EXPLAIN=off` for tests and unattended use. */
@@ -533,10 +534,10 @@ export const explainsFailures = (store: Store) => process.env.CHIEF_EXPLAIN !== 
 
 export function explainAgentError(text: string): string | null {
   if (/usage limit|weekly usage|quota|credit|rate.?limit|actionrequired/i.test(text)) {
-    return "This CLI's plan or quota refused the request, so this is not something Chief can retry. The message above is the CLI's own: it names the limit and when it resets, or which model is not included. Switch the model in the box below, or use another CLI in Settings › Agent CLIs.";
+    return "This CLI's plan or quota refused the request, so this is not something Chief can retry. The message above is the CLI's own: it names the limit and when it resets, or which model is not included. Choose another model in Settings.";
   }
   if (/is not included|not available on|unsupported model|model .* not found/i.test(text)) {
-    return "That model is not on this CLI's plan. Pick another in the model box below, or switch the CLI.";
+    return "That model is not on this CLI's plan. Choose another in Settings.";
   }
   if (/context|too many tokens|token limit/i.test(text)) {
     return "The conversation is longer than this model accepts. Press New to start a fresh chat — the old one stays in the history, and a fresh session is given only the last few exchanges.";
@@ -560,12 +561,12 @@ export async function assistantAnswer(store: Store, v: { question: string; model
 async function answerNow(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown; place?: string; auto?: boolean }, open: () => number): Promise<AssistantResult> {
   const typed = String(v.question ?? "").trim();
   const added = linkFiles(v.files);
-  if (added.length && store.getSetting<string>("assistant-tools", "read-only") === "none") throw new EngineError("Chief bot has no tools (Settings › Chief bot), so it could not read a linked file");
+  if (added.length && store.getSetting<string>("assistant-tools", "read-only") === "none") throw new EngineError("Chief has no tools (Settings › Advanced), so it could not read a linked file");
   const canvas = v.workflow ? canvasOf(v.workflow) : null;
   const run = !canvas && v.runId != null ? store.getRun(v.runId) : null;
   if (!canvas && v.runId != null && !run) throw new EngineError(`run ${v.runId} not found`);
   const runId = run?.id ?? null;
-  const adapterName = assistantAdapterFor(store, { run, canvas });
+  const adapterName = assistantAdapterFor(store);
   const adapter = getAdapter(store, adapterName);
   // null means the CLI's default model.
   const model = v.model || assistantModelFor(store, adapterName);
@@ -577,9 +578,11 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   // 20.7: the conversation's linked files, as they are now; one that changed since the last answer starts a fresh session.
   const files = conversationFiles(store, thread, added);
   const linked = files.map((f) => `${f.path}:${f.sha256}`);
+  // As they are now: one kept or changed by this answer starts the next question afresh, with its number.
+  const notes = store.notesMark();
   const fingerprint = canvas
-    ? JSON.stringify({ design: canonical(canvas.definition), files: linked })
-    : JSON.stringify({ run: runId, record: run ? store.messageCount(run.id, { excludeKindPrefix: ASK_PREFIX }) : null, event: store.lastEventId(), runs: store.countRuns(), files: linked, ...(v.auto ? { auto: true } : {}) });
+    ? JSON.stringify({ design: canonical(canvas.definition), files: linked, notes })
+    : JSON.stringify({ run: runId, record: run ? store.messageCount(run.id, { excludeKindPrefix: ASK_PREFIX }) : null, event: store.lastEventId(), runs: store.countRuns(), files: linked, notes, ...(v.auto ? { auto: true } : {}) });
   const question = typed + filesBlock(files);
   // This conversation's last answer: a new chat must not continue the previous chat's session.
   const last = store.assistantMessages({ roles: ["assistant"], limit: 1, thread })[0];
@@ -651,6 +654,8 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   let fixError: string | null = null;
   let runOffer: RunOffer | null = null;
   let runOfferError: string | null = null;
+  let noted: RememberChange | null = null;
+  let notedError: string | null = null;
   let options: AssistantOptions | null = null;
   if (!res.error) {
     // An explanation nobody asked for only explains: it may not change a step or write a schedule.
@@ -675,14 +680,21 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     let schedProblems = reply.scheduleError ? [reply.scheduleError] : sched.error ? [sched.error] : [];
     let fixProblems = fixProblemsOf(reply, []);
     let offered = checkRunReply(store, canvasName, reply);
-    if ((problems.length || schedProblems.length || fixProblems.length || offered.error) && res.sessionId) {
+    const about = canvasName || (run ? store.getWorkflow(run.workflow_id)?.name ?? null : null);
+    const noteProblem = (r: ReturnType<typeof readReply>): string | null => {
+      if (!r.remember) return r.rememberError ?? null;
+      try { remember(store, r.remember, about, runId, true); return null; } catch (e: any) { return e.message; }
+    };
+    notedError = noteProblem(reply);
+    if ((problems.length || schedProblems.length || fixProblems.length || offered.error || notedError) && res.sessionId) {
       // Kept so a correction that never comes still reports the original reason.
       const workflowReasons = problems;
       const scheduleReasons = schedProblems;
       const fixReasons = fixProblems;
       const runReasons = offered.error ? [offered.error] : [];
-      const want = [workflowReasons.length ? "the complete corrected workflow in a ```chief-workflow block" : null, scheduleReasons.length ? "the corrected schedule in a ```chief-schedule block" : null, fixReasons.length ? "the corrected step in a ```chief-fix block" : null, runReasons.length ? "the corrected run in a ```chief-run block" : null].filter(Boolean).join(" and ");
-      const again = await call(["Chief did not accept that, so nothing was changed:", ...[...workflowReasons, ...scheduleReasons, ...fixReasons, ...runReasons].map((p) => `- ${p}`), "", `Send your reply again with ${want}.`].join("\n"), res.sessionId);
+      const noteReasons = notedError ? [notedError] : [];
+      const want = [workflowReasons.length ? "the complete corrected workflow in a ```chief-workflow block" : null, scheduleReasons.length ? "the corrected schedule in a ```chief-schedule block" : null, fixReasons.length ? "the corrected step in a ```chief-fix block" : null, runReasons.length ? "the corrected run in a ```chief-run block" : null, noteReasons.length ? "the corrected note in a ```chief-remember block" : null].filter(Boolean).join(" and ");
+      const again = await call(["Chief did not accept that, so nothing was changed:", ...[...workflowReasons, ...scheduleReasons, ...fixReasons, ...runReasons, ...noteReasons].map((p) => `- ${p}`), "", `Send your reply again with ${want}.`].join("\n"), res.sessionId);
       cost += again.usage?.cost_usd ?? 0;
       replies.push(again.text);
       if (!again.error && again.text.trim()) {
@@ -696,6 +708,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
         schedProblems = reply.scheduleError ? [reply.scheduleError] : sched.error ? [sched.error] : scheduleReasons.length && !reply.schedule ? scheduleReasons : [];
         fixProblems = fixProblemsOf(reply, fixReasons);
         offered = checkRunReply(store, canvasName, reply);
+        notedError = reply.remember || reply.rememberError ? noteProblem(reply) : noteReasons[0] ?? null;
         if (!offered.offer && !offered.error && runReasons.length) offered = { offer: null, error: runReasons[0] };
       }
     }
@@ -720,6 +733,12 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
         if (!text) text = schedule.action === "create" ? "Scheduled." : "Changed the schedule.";
       } catch (e: any) { scheduleError = e.message; }
     }
+    if (reply.remember && !notedError) {
+      try {
+        noted = remember(store, reply.remember, about, runId);
+        if (!text) text = noted.action === "forgot" ? "Forgotten." : "I will remember that.";
+      } catch (e: any) { notedError = e.message; }
+    }
     runOffer = offered.offer;
     runOfferError = offered.error;
     if (runOffer && !text) text = `Ready to run ${runOffer.workflow}.`;
@@ -742,7 +761,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const stoppedByPerson = stopped() || res.cancelled;
   const error = stoppedByPerson
     ? (res.error && !/cancel|stop|abort|interrupt/i.test(res.error) ? res.error : "stopped")
-    : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !changeError && !scheduleError && !fixError && !runOfferError ? "the agent returned nothing" : null);
+    : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !changeError && !scheduleError && !fixError && !runOfferError && !notedError ? "the agent returned nothing" : null);
   // A workflow named or renamed here takes its conversation along.
   if (change && v.place?.startsWith("workflow:")) store.moveAssistantThread(thread, `workflow:${change.workflow}`);
   keep({
@@ -752,13 +771,13 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       // Tokens before compaction; set only on the answer that followed one.
       ...(compacted ? { compacted_from: compacted } : {}),
       // The canvas expected after this answer; the session resumes while it still matches.
-      fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition), files: linked }) : fingerprint,
-      ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, options, replies }),
+      fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition), files: linked, notes }) : fingerprint,
+      ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, replies }),
     },
   });
   if (error) throw new EngineError(`${adapterName} could not answer: ${error}`);
-  log(`assistant: question answered by ${adapterName}${model ? ` (${model})` : ""}${runId != null ? ` about run ${runId}` : ""}${canvas ? ` in the designer (${workflowName || "new workflow"})${change ? `, canvas changed: ${change.summary.join("; ")}` : changeError ? ", a change was not accepted" : ""}` : ""}${schedule ? `, schedule ${schedule.action === "create" ? "created" : "changed"}: ${schedule.description}` : scheduleError ? ", a schedule was not accepted" : ""}${fix ? `, step ${fix.step} updated` : fixError ? ", a step was not changed" : ""}${runOffer ? `, a run of ${runOffer.workflow} offered` : runOfferError ? ", a run was not offered" : ""}${resumed ? ", session continued" : ""}, $${cost.toFixed(4)}`);
-  return { answer: text, adapter: adapterName, model, session_id: res.sessionId, cost_usd: cost, resumed, run_id: runId, workflow: canvas ? change?.workflow ?? workflowName : null, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, options, conversation: assistantConversation(store, thread) };
+  log(`assistant: question answered by ${adapterName}${model ? ` (${model})` : ""}${runId != null ? ` about run ${runId}` : ""}${canvas ? ` in the designer (${workflowName || "new workflow"})${change ? `, canvas changed: ${change.summary.join("; ")}` : changeError ? ", a change was not accepted" : ""}` : ""}${schedule ? `, schedule ${schedule.action === "create" ? "created" : "changed"}: ${schedule.description}` : scheduleError ? ", a schedule was not accepted" : ""}${fix ? `, step ${fix.step} updated` : fixError ? ", a step was not changed" : ""}${runOffer ? `, a run of ${runOffer.workflow} offered` : runOfferError ? ", a run was not offered" : ""}${noted ? `, a note ${noted.action} for ${noted.workflow}` : notedError ? ", a note was not kept" : ""}${resumed ? ", session continued" : ""}, $${cost.toFixed(4)}`);
+  return { answer: text, adapter: adapterName, model, session_id: res.sessionId, cost_usd: cost, resumed, run_id: runId, workflow: canvas ? change?.workflow ?? workflowName : null, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, conversation: assistantConversation(store, thread) };
 }
 
 function canvasOf(w: CanvasInput): { definition: any; baseDir: string | null } {
@@ -938,6 +957,7 @@ function describeOverview(store: Store, openRunId: number | null): string {
     const fields = describeInputs(w.definition);
     out.push(fields.length ? "  - inputs:" : "  - inputs: none, it can be run as it is");
     for (const f of fields) out.push(`    - ${f.path} (${f.label}, ${f.type}${f.required ? ", required" : ""})${f.description ? `: ${clip(f.description, 160)}` : ""}${f.has_default && f.default !== "" ? ` — default ${clip(j(f.default), 120).replace(/\s+/g, " ")}` : ""}${f.options ? ` — one of ${f.options.map((o) => JSON.stringify(o.value)).join(", ")}` : ""}`);
+    for (const n of store.workflowNotes(w.name)) out.push(`  - remembers (note ${n.id}): ${n.text}`);
     for (const set of store.listInputSets(5, 0, w.id)) out.push(`  - saved data set "${set.name}": ${clip(JSON.stringify(set.values ?? {}), 600)}`);
   }
   if (archived.length) out.push("", `Archived, so not to be run or scheduled: ${archived.slice(0, 30).map((w) => w.name).join(", ")}${archived.length > 30 ? `, and ${archived.length - 30} more` : ""}.`);

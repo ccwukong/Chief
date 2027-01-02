@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { agentName, api, get, usd } from "../api";
+import { ModelPicker, stepModel, useModels } from "../model-picker";
 import { SHOW_COST } from "../features";
 import { AsyncButton, Field, Help, JsonField, TrashButton, useDraft } from "../ui";
 import type { NodeDef } from "./model";
@@ -136,7 +137,7 @@ const TOOLS_OFF: Record<string, string> = {
   default: "The strictest mode this agent CLI offers.",
 };
 
-/** Models offered by the node's agent CLI, via /api/models. */
+/** One CLI's models, for a stopped run's step: it cannot move to another CLI. Everywhere else it is `ModelPicker`. */
 export function ModelSelect({ adapter, value, onChange, testid, saySource = true }: {
   adapter: string; value: string | undefined; onChange: (v: string) => void; testid: string;
   /** Off where the caller already names the CLI. */
@@ -181,10 +182,23 @@ export function ModelSelect({ adapter, value, onChange, testid, saySource = true
   );
 }
 
-function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]> | null; p: string; adapter: string; adapters: string[] }) {
+/** 26.6: a step's own model, stored with the CLI that has it. */
+function StepModel({ node, adapter, change, testid }: { node: any; adapter: string; change: Change; testid: string }) {
+  const { all } = useModels();
+  return (
+    <Field label="Model" help="model">
+      <ModelPicker testid={testid} label="Model of this step" value={stepModel(node, adapter, all)} none={{ label: "The workflow's" }} onChange={(m) => change({ agent: m?.agent, model: m?.model ?? undefined })} />
+    </Field>
+  );
+}
+
+function AgentFields({ node, change, servers: byAgent, p, adapter }: { node: any; change: Change; servers: Record<string, string[]> | null; p: string; adapter: string }) {
   // `null` until the agent CLIs' server lists have arrived: "reports no servers" is said only once they have.
   const loading = byAgent === null;
-  const servers = byAgent?.[node.agent ?? adapter] ?? [];
+  const { all: models } = useModels();
+  const own = stepModel(node, adapter, models);
+  const cli = own?.agent ?? adapter;
+  const servers = byAgent?.[cli] ?? [];
   // No `mcp` list means every connected server; an empty list means none.
   const unrestricted = !Array.isArray(node.mcp);
   const mcp: string[] = node.mcp ?? [];
@@ -194,9 +208,9 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
     <>
       {p === "node-" && <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">An agent is given this prompt and answers once. Later steps read what it returns.</p>}
       <Txt label="Prompt" help="prompt" testid={`${p}prompt`} area={7} value={node.prompt} onChange={(v) => change({ prompt: v })} placeholder="Read the notes in the folder and return a short summary." hint="Placeholders use two braces: {{inputs.x}}, {{nodes.id.output.path}}, {{item}}"
-        refine={{ kind: "agent", adapter: node.agent ?? adapter, model: node.model, id: node.id }} />
+        refine={{ kind: "agent", adapter: cli, model: node.model, id: node.id }} />
       <Fold title="How far it may reach" testid={`${p}reach`}>
-      <Field label={`MCP servers this node may use (from ${node.agent ?? adapter})`} help="mcp">
+      <Field label={`MCP servers this node may use (from ${cli})`} help="mcp">
         <label className="mb-1 flex items-center gap-2 text-sm font-medium">
           <Checkbox data-testid={`${p}mcp-all`} checked={unrestricted} onCheckedChange={(v) => change({ mcp: v ? undefined : [] })} />
           All connected servers (the agent decides which to use)
@@ -204,8 +218,8 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
         {!unrestricted && (
           <div data-testid={`${p}mcp`} className="max-h-36 overflow-auto rounded border border-slate-200 bg-surface p-2 text-sm">
             <div className="mb-1 text-xs text-slate-500">{mcp.length ? "Only the ticked servers:" : "No server ticked: this node uses no MCP server. Tick the ones it may use:"}</div>
-            {loading && all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-loading`}>Asking {node.agent ?? adapter} which MCP servers it has…</span>}
-            {!loading && all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-none`}>This step's agent CLI ({node.agent ?? adapter}) reports no MCP servers. Add them where that CLI keeps them: {addServersHint(node.agent ?? adapter)}.</span>}
+            {loading && all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-loading`}>Asking {cli} which MCP servers it has…</span>}
+            {!loading && all.length === 0 && <span className="text-slate-500" data-testid={`${p}mcp-none`}>This step's agent CLI ({cli}) reports no MCP servers. Add them where that CLI keeps them: {addServersHint(cli)}.</span>}
             {all.map((s) => (
               <label key={s} className="flex items-center gap-2"><Checkbox data-testid={`${p}mcp-${s}`} checked={mcp.includes(s)} onCheckedChange={(v) => change({ mcp: v ? [...mcp, s] : mcp.filter((x) => x !== s) })} /> {s}</label>
             ))}
@@ -221,19 +235,11 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
             <option value="none">nothing, just the prompt</option>
           </Select>
         </Field>
-        <Field label="Agent CLI" help="agent" hint={node.agent && !adapters.includes(node.agent) ? `${node.agent} is not installed, or is switched off in Settings, so a run that uses this step cannot start. Choose another CLI, or set it up.` : undefined}>
-          <Select data-testid={`${p}agent`}  value={node.agent ?? ""} onChange={(e) => change({ agent: e.target.value || undefined, model: undefined })}>
-            <option value="">workflow’s ({adapter})</option>
-            {/* Keep an unavailable stored choice visible, or it would read as "workflow's" (15.14). */}
-            {node.agent && !adapters.includes(node.agent) && <option value={node.agent}>{node.agent} (not available)</option>}
-            {adapters.map((a) => <option key={a} value={a}>{a}</option>)}
-          </Select>
-        </Field>
-        <ModelSelect testid={`${p}model`} adapter={node.agent ?? adapter} value={node.model} onChange={(v) => change({ model: v || undefined })} />
+        <StepModel testid={`${p}model`} node={node} adapter={adapter} change={change} />
         <Field label="Tools" help="tools">
           {/* 18.11: a step's tools and permissions are the agent CLI's own. 18.12: one switch turns them off for this step. */}
           <p className="text-sm text-slate-600" data-testid={`${p}tools`}>
-            The agent CLI's own, as it is configured. Chief runs it with or without approvals: Settings › Agent CLIs.
+            The agent CLI's own, as it is configured. Chief runs it with or without approvals: Settings › General.
           </p>
           <label className="mt-1 flex items-center gap-2 text-sm">
             <Checkbox data-testid={`${p}tools-off`} checked={node.tools === "none"}
@@ -241,7 +247,7 @@ function AgentFields({ node, change, servers: byAgent, p, adapter, adapters }: {
             Turn off the agent's built-in tools for this step
           </label>
           {node.tools === "none" && (
-            <p className="mt-1 text-xs text-slate-600" data-testid={`${p}tools-off-means`}>{TOOLS_OFF[node.agent ?? adapter] ?? TOOLS_OFF.default}</p>
+            <p className="mt-1 text-xs text-slate-600" data-testid={`${p}tools-off-means`}>{TOOLS_OFF[cli] ?? TOOLS_OFF.default}</p>
           )}
           {["tools", "allowed-tools", "disallowed-tools", "permission-mode"].some((k) => node[k] !== undefined && !(k === "tools" && node[k] === "none")) && (
             <p className="mt-1 text-xs text-amber-800" data-testid={`${p}tools-old`}>
@@ -366,7 +372,7 @@ function GateFields({ node, change, adapter, nested = false }: { node: any; chan
             placeholder="Show me the list from the previous step and let me pick which ones to handle. Also ask for an optional note."
             hint="An instruction, in plain words. When the run gets here, an agent turns it and the previous step's result into a form for you." />
           <Fold title="How far it may reach" testid={nested ? "loop-gate-reach" : "node-reach"}>
-            <ModelSelect testid="node-gate-model" adapter={node.agent ?? adapter} value={node.model} onChange={(v) => change({ model: v || undefined })} />
+            <StepModel testid="node-gate-model" node={node} adapter={adapter} change={change} />
           </Fold>
         </>
       ) : (
@@ -398,7 +404,7 @@ function GateFields({ node, change, adapter, nested = false }: { node: any; chan
 }
 
 /** Wait step (17.1). */
-function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, p }: { node: any; change: Change; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; adapters: string[]; p: string }) {
+function WaitFields({ node, change, servers, scriptsEnabled, adapter, p }: { node: any; change: Change; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; p: string }) {
   const check = node.check ?? { type: "agent", prompt: "" };
   const changeCheck: Change = (patch) => change({ check: { ...check, ...patch } });
   return (
@@ -419,7 +425,7 @@ function WaitFields({ node, change, servers, scriptsEnabled, adapter, adapters, 
           <option value="check" disabled={!scriptsEnabled}>a command{scriptsEnabled ? "" : " (disabled: no sandbox)"}</option>
         </Select>
       </Field>
-      {check.type === "check" ? <CheckFields node={check} change={changeCheck} p={`${p}check-`} /> : check.type === "script" ? <ScriptFields node={check} change={changeCheck} p={`${p}check-`} /> : <AgentFields node={check} change={changeCheck} servers={servers} p={`${p}check-`} adapter={adapter} adapters={adapters} />}
+      {check.type === "check" ? <CheckFields node={check} change={changeCheck} p={`${p}check-`} /> : check.type === "script" ? <ScriptFields node={check} change={changeCheck} p={`${p}check-`} /> : <AgentFields node={check} change={changeCheck} servers={servers} p={`${p}check-`} adapter={adapter} />}
     </>
   );
 }
@@ -456,7 +462,7 @@ function CallFields({ node, change, p }: { node: any; change: Change; p: string 
 }
 
 /** Loop (16.9): an ordered list of steps, one open at a time. */
-function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }: { node: any; change: Change; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
+function LoopFields({ node, change, servers, scriptsEnabled, adapter }: { node: any; change: Change; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string }) {
   const steps: any[] = node.nodes ?? [];
   const [open, setOpen] = useState(0);
   const setSteps = (next: any[]) => change({ nodes: next });
@@ -513,7 +519,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
                   hint={`Read in this loop as {{round.${s.id || "<id>"}.output}}; after the loop as {{nodes.${node.id}.output.last.${s.id || "<id>"}}}.`} />
                 {s.type === "agent" && (
                   <>
-                    <AgentFields node={s} change={patch(i)} servers={servers} p="loop-step-" adapter={adapter} adapters={adapters} />
+                    <AgentFields node={s} change={patch(i)} servers={servers} p="loop-step-" adapter={adapter} />
                     <Field label="From round 2 on" help="session">
                       <Select data-testid="loop-step-session" value={s.session ?? "continue"} onChange={(e) => patch(i)({ session: e.target.value })}>
                         <option value="continue">continue its own conversation (it remembers its last answer)</option>
@@ -524,7 +530,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
                 )}
                 {s.type === "script" && <ScriptFields node={s} change={patch(i)} p="loop-step-" />}
                 {s.type === "check" && <CheckFields node={s} change={patch(i)} p="loop-step-" />}
-                {s.type === "wait" && <WaitFields node={s} change={patch(i)} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} p="loop-step-" />}
+                {s.type === "wait" && <WaitFields node={s} change={patch(i)} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} p="loop-step-" />}
                 {s.type === "workflow" && <CallFields node={s} change={patch(i)} p="loop-step-" />}
                 {s.type === "gate" && (
                   <>
@@ -548,7 +554,7 @@ function LoopFields({ node, change, servers, scriptsEnabled, adapter, adapters }
   );
 }
 
-export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, adapter, adapters }: { node: NodeDef; change: Change; onDelete: () => void; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string; adapters: string[] }) {
+export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, adapter }: { node: NodeDef; change: Change; onDelete: () => void; servers: Record<string, string[]> | null; scriptsEnabled: boolean; adapter: string }) {
   const inner = node.node ?? {};
   const changeInner: Change = (patch) => change({ node: { ...inner, ...patch } });
   return (
@@ -559,13 +565,13 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
       </div>
       <Txt label="Id (lower-case kebab-case)" testid="node-id" value={node.id} onChange={(v) => change({ id: v })}
         hint={`Lower-case letters, digits and dashes. Other steps read its result as {{nodes.${node.id || "<id>"}.output}}, or one field as {{nodes.${node.id || "<id>"}.output.<field>}}.`} />
-      {node.type === "agent" && <AgentFields node={node} change={change} servers={servers} p="node-" adapter={adapter} adapters={adapters} />}
+      {node.type === "agent" && <AgentFields node={node} change={change} servers={servers} p="node-" adapter={adapter} />}
       {node.type === "script" && <ScriptFields node={node} change={change} p="node-" />}
       {node.type === "check" && <CheckFields node={node} change={change} p="node-" />}
       {node.type === "gate" && <GateFields node={node} change={change} adapter={adapter} />}
-      {node.type === "wait" && <WaitFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} p="node-" />}
+      {node.type === "wait" && <WaitFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} p="node-" />}
       {node.type === "workflow" && <CallFields node={node} change={change} p="node-" />}
-      {node.type === "loop" && <LoopFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} adapters={adapters} />}
+      {node.type === "loop" && <LoopFields node={node} change={change} servers={servers} scriptsEnabled={scriptsEnabled} adapter={adapter} />}
       {node.type === "for-each" && (
         <>
           <p data-testid="step-blurb" className="mb-2 text-xs text-slate-600">For each item of a list, this runs one step. The step reads the item as {"{{item}}"}.</p>
@@ -587,7 +593,7 @@ export function NodePanel({ node, change, onDelete, servers, scriptsEnabled, ada
               <option value="workflow">run a workflow</option>
             </Select>
           </Field>
-          {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "check" ? <CheckFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} adapters={adapters} />}
+          {inner.type === "workflow" ? <CallFields node={inner} change={changeInner} p="inner-" /> : inner.type === "check" ? <CheckFields node={inner} change={changeInner} p="inner-" /> : inner.type === "script" ? <ScriptFields node={inner} change={changeInner} p="inner-" /> : <AgentFields node={inner} change={changeInner} servers={servers} p="inner-" adapter={adapter} />}
           <Fold title="When it runs" testid="node-when-fold">
             <WhenField node={node} change={change} testid="node-when" />
           </Fold>

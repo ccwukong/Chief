@@ -373,7 +373,7 @@ test("E17.8-1 Workflows is one place in the rail, with Overview, Runs, Schedules
     await expect(tid(page, "page-schedules")).toBeVisible();
     await expect(tid(page, "workflows-tab-schedules")).toHaveAttribute("aria-current", "page");
 
-    await tid(page, "nav-library").click();
+    await tid(page, "nav-today").click();
     await expect(tid(page, "workflows-tabs")).toHaveCount(0);
     await expect(tid(page, "nav-workflows")).not.toHaveAttribute("aria-current", "page");
     await tid(page, "nav-workflows").click();

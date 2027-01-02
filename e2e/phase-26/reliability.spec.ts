@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, test, type Chief, type Server } from "../helpers";
+import { expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, test, type Chief, type Server, pickModel } from "../helpers";
 
 /** Phase 26: no run fails over something Chief could have checked first. */
 const tid = (page: Page, id: string) => page.getByTestId(id);
@@ -79,12 +79,10 @@ test("E26.1-3 the backup is chosen in Settings, and a run that used it says so",
   try {
     expect((await srv.api("PUT", "/api/settings", { "backup-model": { agent: "nope" } })).status).toBe(400);
     await page.goto(`${srv.url}/#/settings`);
-    await expect(tid(page, "setting-backup-agent").locator("option")).toHaveCount(2);
-    await tid(page, "setting-backup-agent").selectOption("claude-code");
-    await tid(page, "setting-backup-model").selectOption("haiku");
+    await pickModel(page, "setting-backup-model", "claude-code", "haiku");
     await expect.poll(stored).toEqual(HAIKU);
     await page.reload();
-    await expect(tid(page, "setting-backup-model")).toHaveValue("haiku");
+    await expect(tid(page, "setting-backup-model")).toHaveAttribute("data-model", "haiku");
 
     const id = await start(srv, "two");
     await ends(chief, srv, id, "completed");
@@ -92,7 +90,7 @@ test("E26.1-3 the backup is chosen in Settings, and a run that used it says so",
     await expect(tid(page, "run-on-backup")).toHaveText("Claude Code with opus was refused, so step only ran on your backup: Claude Code with haiku.");
 
     await page.goto(`${srv.url}/#/settings`);
-    await tid(page, "setting-backup-agent").selectOption("");
+    await pickModel(page, "setting-backup-model", null);
     await expect.poll(stored).toBeNull();
   } finally { await srv.stop(); }
 });
@@ -180,7 +178,11 @@ test("E26.4-1 Chief bot is given its model only on the CLI the model belongs to"
   try {
     await srv.api("PUT", "/api/settings", { "default-adapter": "claude-code", "assistant-adapter": "auto", "assistant-model": "haiku" });
     await srv.api("POST", "/api/assistant", { question: "What does this do?", workflow: canvas("antigravity") });
+    expect(models(chief).at(-1), "26.6: the workflow's CLI does not change who answers").toBe("claude:haiku");
+    await srv.api("PUT", "/api/settings", { "default-adapter": "antigravity" });
+    await srv.api("POST", "/api/assistant", { question: "What does this do?" });
     expect(models(chief).at(-1)).toBe("antigravity:default");
+    await srv.api("PUT", "/api/settings", { "default-adapter": "claude-code", "assistant-model": "haiku" });
     await srv.api("POST", "/api/assistant", { question: "What does this do?", workflow: canvas("claude-code") });
     expect(models(chief).at(-1)).toBe("claude:haiku");
     expect((await srv.api("GET", "/api/assistant")).body).toMatchObject({ adapter: "claude-code", model: "haiku" });

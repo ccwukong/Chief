@@ -98,7 +98,7 @@ test("E20.6-2 Open the folder on a failed repository run, and the editor in Sett
   const editor = recorder(chief, "editor");
   const srv = await chief.serve();
   try {
-    await page.goto(`${srv.url}/#/settings`);
+    await page.goto(`${srv.url}/#/settings/advanced`);
     await tid(page, "setting-editor-command").fill(editor.bin);
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["editor-command"]).toBe(editor.bin);
 

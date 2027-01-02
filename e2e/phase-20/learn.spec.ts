@@ -59,7 +59,8 @@ test("E20.8-1 with learn: true, agent steps are told what the last three runs' t
     expect(latest.split("- The audience is the support team").length - 1).toBe(1);
 
     // Without learn: told nothing.
-    await runWithTakeaway(chief, srv, "forgetful");
+    const plain = (await srv.api("POST", "/api/runs", { workflow: "forgetful" })).body.run.id;
+    await chief.until(async () => (await srv.api("GET", `/api/runs/${plain}`)).body.run.status === "completed");
     expect(promptOf(chief, "draft")).not.toContain("What earlier runs of this workflow taught");
   } finally {
     await srv.stop();

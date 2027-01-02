@@ -49,7 +49,7 @@ needs nothing in the engine.
 - **The agent CLI owns** model access, connections to other services through MCP servers (Slack,
   GitHub, Jira, Google Drive, …), its built-in tools and the rules about them. Chief has no MCP or tool
   configuration of its own: it uses what your CLI is set up with, tells the CLI which MCP servers a step
-  may use, and runs it with full autonomy or with the CLI's own rules (Settings › Agent CLIs).
+  may use, and runs it with full autonomy or with the CLI's own rules (Settings › General).
 - **Everything is local.** One process and one SQLite file. No cloud service, no account.
 
 | Today | A workflow in plain words |
@@ -61,8 +61,8 @@ needs nothing in the engine.
 | [![The designer: building blocks on the left, the workflow as a graph, the selected step's settings on the right, and the agent CLI a step chose on its corner](docs/screenshots/designer.png)](docs/screenshots/designer.png) | [![A run waiting at a gate: the form to pick tasks is at the top of the page](docs/screenshots/run-gate.png)](docs/screenshots/run-gate.png) |
 | **Schedules** | **Settings** |
 | [![The schedules: a workflow, its cron expression in words, when it last and next runs, and a switch](docs/screenshots/schedules.png)](docs/screenshots/schedules.png) | [![Settings: the agent CLIs as cards with a switch each, and their paths found for you](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
-| **Import a template** | **Gists** |
-| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![Gists: what you chose to keep from finished runs](docs/screenshots/library.png)](docs/screenshots/library.png) |
+| **Import a template** | **What a workflow remembers** |
+| [![The Import dialog: the workflow templates listed by category, each with what it does, and a button to load the chosen one onto the canvas](docs/screenshots/templates.png)](docs/screenshots/templates.png) | [![A workflow's page: what it does, a box to change it, and the notes every run is given](docs/screenshots/remembers.png)](docs/screenshots/remembers.png) |
 
 ## Contents
 
@@ -91,8 +91,8 @@ You need:
 - At least one agent CLI, logged in, with the MCP servers you want to use: Claude Code 2.1.300 or
   newer (the default), Antigravity (`agy`), OpenCode, Codex or Grok Build
   (`grok`). Pick the
-  default in Settings or with `chief settings set default-adapter '"opencode"'`; a workflow or a
-  single step can choose another with `agent:`.
+  model everything runs on in Settings › General; **Runs with** beside a workflow's Run button, or a
+  single step, can choose another.
 
 ```sh
 npm install
@@ -235,7 +235,7 @@ button. Ask for something new and it puts a workflow together, which you can run
 
 It **starts nothing by itself and changes nothing during a run**: it writes workflows and their schedules before a run
 and reads records after one. It can look at the code too — read and search by default, and optionally the
-CLI's MCP servers, both in Settings › Chief bot — because "why is this step failing?" is a question about
+CLI's MCP servers, both in Settings › Advanced — because "why is this step failing?" is a question about
 the repository the step runs in. Every change it makes to a workflow is listed under its answer with Undo.
 
 The design — one CLI process per question, what it is given, the blocks it may return, how a long
@@ -244,7 +244,7 @@ conversation is compacted, and what it deliberately does not have — is in
 
 **A long conversation does not run out of room.** Chief does not keep an agent running — each question is
 one CLI process, and a follow-up continues the CLI's session — so the conversation's context belongs to the
-CLI. Past a budget (Settings › Chief bot, 100k tokens by default, measured from the tokens the CLI reports
+CLI. Past a budget (Settings › Advanced, 100k tokens by default, measured from the tokens the CLI reports
 reading), Chief has the conversation written down as notes, starts a fresh session with them, and says on
 that answer that it compacted. Nothing is lost: the notes stay with the conversation.
 
@@ -397,11 +397,10 @@ services each step may use, any script — because using it is your own responsi
   page says you can do all of this in a sentence, with **Say it in words** to do it.
   Schedules fire while Chief is running (see the desktop app above; with the CLI it is `chief serve`).
 - **Replay.** Every message of a run, in order, for finding out what happened.
-- **Settings.** The agent CLIs (each with a switch, and its path found for you), the default agent
-  CLI, where workflow folders go, **Appearance** (the theme: Light, Dark, System; the text size:
-  Default to Largest; and shadcn's five greys), and **Chief bot**: the CLI and model that answer,
-  what it may reach, and how far a conversation may grow before it is
-  compacted. Everything saves itself — there is no Save button anywhere in the app.
+- **Settings.** **General** has the model everything runs on, chosen by name from all your agent CLIs,
+  what takes over when it is refused, and what steps may do. The rest can stay as it is:
+  **Appearance**, **Agent CLIs** (each with a switch, and its path found for you), **MCP servers**, and
+  **Advanced** (what Chief may reach when you ask it something, limits, folders). Everything saves itself — there is no Save button anywhere in the app.
 - **Notifications.** The bell in the top right corner shows how many gates are waiting for you and
   lists them; each one opens its run.
 
@@ -556,10 +555,10 @@ The record contains whatever the agents read (for example Slack messages). It st
 
 - **A step runs with full autonomy by default.** Its built-in tools and permission rules are the agent
   CLI's own, set up in that CLI, and Chief passes the CLI's approve-everything flag, so a step can edit
-  files, run commands and use the web with nobody asked. **Settings › Agent CLIs › Agent permissions**
+  files, run commands and use the web with nobody asked. **Settings › General › Permissions**
   switches every step to the CLI's own rules instead, where anything that would ask is refused.
 - **One switch turns a step's tools off.** `tools: none` (a checkbox in the designer) gives that step no
-  files, commands or web, whatever Agent permissions says: use it for a step that reads text you do not
+  files, commands or web, whatever Permissions says: use it for a step that reads text you do not
   control (Slack, pull requests, web pages). It is fully off on Claude Code, read only on Antigravity,
   Codex and OpenCode, nothing approved on Grok Build.
 - **MCP servers can be scoped per step.** By default a step may use all MCP servers the agent CLI is

@@ -226,6 +226,8 @@ export const workflowSchema = z
     name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "workflow names are lower-case kebab-case"),
     description: z.string().optional(),
     agent: z.string().optional(),
+    /** 26.6: the model its steps run on, one of `agent`'s. */
+    model: z.string().optional(),
     /** `false`: no takeaway is written automatically when a run finishes. */
     takeaway: z.boolean().optional(),
     /** 20.8, 24.1: agent steps are given the workflow's standing knowledge, or the last three takeaways when there is none yet. */
