@@ -8,6 +8,29 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.9.4] — 2027-01-02
+
+### Added
+
+- **An update shows its download.** After **Download and Open**, a small window shows how far it is and how long it will
+  take, and can cancel it. The Dock icon shows the progress too.
+
+### Changed
+
+- **When Chief bot corrects a failed run, one button goes on with it.** It is **Resume run #N**, or **Run again from** a
+  step when a finished step had to change; the results before it are kept either way. The correction is saved in the
+  workflow, instead of being offered as a second one.
+- The buttons under a new workflow from Chief bot are now **Run it now** and **Save to my workflows**, and the card says
+  what each does.
+- **The files a run makes go in the workflow's own folder**, `~/.chief/workspace/<name>` unless you chose another, even
+  when a prompt names another place. A project you give a workflow to read is no longer where it saves its drafts. A
+  workflow whose work is changing a project still changes it there.
+
+### Fixed
+
+- Scrolling a long run could move the whole app out of its window, leaving an empty page or the logo under the macOS
+  window buttons.
+
 ## [0.9.3] — 2027-01-02
 
 ### Changed

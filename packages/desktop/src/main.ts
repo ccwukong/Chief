@@ -7,7 +7,8 @@ import { loginEnvironment } from "./login-env.ts";
 import { decideNavigation, decideWindowOpen, readDataUrl } from "./navigation.ts";
 import { Sidecar, SidecarError } from "./sidecar.ts";
 import { statusPage } from "./status-page.ts";
-import { checkForUpdate, downloadDmg, type Release } from "./update.ts";
+import { downloadPage, downloadScript } from "./download-page.ts";
+import { checkForUpdate, downloadDmg, downloadState, type Release } from "./update.ts";
 /** Main process: a window over a `chief serve` it starts itself (dev plan §3). The page is loaded over HTTP and has no Node. */
 const root = chiefRoot();
 // Keeps Electron's profile under ~/.chief, not Application Support.
@@ -407,14 +408,53 @@ async function checkForUpdates(opts: { manual?: boolean } = {}): Promise<void> {
     checking = false;
   }
 }
+/** 26.17: a window of its own, so it is there whatever page Chief is on and when its window is closed; the Dock icon shows it too. */
+function showDownload(version: string) {
+  const stop = new AbortController();
+  const parent = win && win.isVisible() && !win.isDestroyed() ? win.getBounds() : null;
+  const size = { width: 420, height: 116 };
+  const w = new BrowserWindow({
+    ...size, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, title: "Chief update", show: false,
+    ...(parent ? { x: Math.round(parent.x + (parent.width - size.width) / 2), y: Math.round(parent.y + parent.height / 3) } : {}),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? PAGE_DARK : PAGE_LIGHT,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  w.on("page-title-updated", (e) => e.preventDefault());
+  let over = false;
+  const bar = (v: number) => { if (win && !win.isDestroyed()) win.setProgressBar(v); };
+  w.on("closed", () => { clearTimeout(timer); bar(-1); if (!over) stop.abort(); });
+  const loaded = w.loadURL(downloadPage()).then(() => { if (!w.isDestroyed()) w.show(); }).catch(() => { /* closed while it loaded */ });
+  const started = Date.now();
+  let latest: [number, number | null] = [0, null], timer: NodeJS.Timeout | undefined;
+  const draw = () => {
+    timer = undefined;
+    const s = downloadState(version, ...latest, Date.now() - started);
+    bar(s.percent === null ? 2 : s.percent / 100);
+    void loaded.then(() => { if (!w.isDestroyed()) return w.webContents.executeJavaScript(downloadScript(s)); }).catch(() => { /* closed meanwhile */ });
+  };
+  return {
+    signal: stop.signal,
+    update(got: number, total: number | null) {
+      // A chunk arrives hundreds of times a second; the window is redrawn ten times, always with the newest.
+      latest = [got, total];
+      timer ??= setTimeout(draw, 100);
+    },
+    done() { over = true; clearTimeout(timer); if (!w.isDestroyed()) w.destroy(); bar(-1); },
+  };
+}
 async function offerDownload(release: Release): Promise<void> {
   const dir = app.getPath("downloads");
+  const shown = showDownload(release.version);
   try {
-    const file = await downloadDmg(release, dir);
+    shown.update(0, null);
+    const file = await downloadDmg(release, dir, { onProgress: shown.update, signal: shown.signal });
+    shown.done();
     log.note(`downloaded ${file.name} to ${dir}`);
     const err = await shell.openPath(file.path);
     if (err) throw new Error(err);
   } catch (e: any) {
+    shown.done();
+    if (shown.signal.aborted) { log.note(`download of Chief ${release.version} cancelled`); return; }
     log.note(`could not download Chief ${release.version}: ${e?.message ?? e}`);
     await dialog.showMessageBox({
       type: "warning",

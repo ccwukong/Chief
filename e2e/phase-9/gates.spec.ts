@@ -204,7 +204,7 @@ edges: [a -> b]
   const b = promptOf(chief, "B next");
   expect(b).toContain('### Result of step "a"');
   expect(b).toMatch(/…\[Chief: these are the first 400 of \d+ characters\./);
-  expect(b.length).toBeLessThan(4000);
+  expect(b.length, "less than the result alone").toBeLessThan(5000);
   const ev = chief.run(["runs", "tail", "1", "--json"]).stdout.trim().split("\n").map((l) => JSON.parse(l)).filter((e: any) => e.type === "output_large");
   expect(ev).toHaveLength(1);
   expect(ev[0].payload).toMatchObject({ ref: 'Result of step "a"', node_id: "b" });

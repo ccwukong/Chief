@@ -18,6 +18,13 @@ function newest(dir: string): number {
   }
   return t;
 }
+/** `CHIEF_E2E_HIDDEN=1`: the app's windows are never put on the screen, for a run on a machine someone is using. */
+function hidden(): string[] {
+  if (!process.env.CHIEF_E2E_HIDDEN) return [];
+  const file = join(STAGE, "hidden.cjs");
+  writeFileSync(file, `const { app, BrowserWindow } = require("electron"); app.dock?.hide(); for (const k of ["show", "showInactive", "focus"]) BrowserWindow.prototype[k] = () => {};`);
+  return ["-r", file];
+}
 let built: Promise<void> | null = null;
 /** Builds the server bundle and the app once per run, and again only when a source is newer. */
 export function ensureDesktopBuilt(): Promise<void> {
@@ -67,7 +74,7 @@ export const test = base.extend<{ desktop: { launch: (o?: LaunchOptions) => Prom
     const launch = async (o: LaunchOptions = {}): Promise<Desktop> => {
       const merged: Record<string, string | undefined> = { ...env(), ...o.env };
       for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
-      const app = await electron.launch(o.executable ? { executablePath: o.executable, env: merged as Record<string, string>, timeout: 60_000 } : { args: [APP_DIR], env: merged as Record<string, string>, timeout: 60_000 });
+      const app = await electron.launch(o.executable ? { executablePath: o.executable, env: merged as Record<string, string>, timeout: 60_000 } : { args: [...hidden(), APP_DIR], env: merged as Record<string, string>, timeout: 60_000 });
       running.push({ app, proc: app.process() });
       const page = await app.firstWindow();
       const logPath = join(root, "logs", "chief.log");

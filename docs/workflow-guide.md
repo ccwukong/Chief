@@ -527,6 +527,12 @@ can always mention it ("if there is nothing above, this is the first look"). See
 
 ## Files a step makes
 
+A run's files belong in the workflow's own folder: `~/.chief/workspace/<name>`, unless you chose another one
+in the designer. Every agent step that can write is told so, even when its prompt names another place, so give
+relative paths such as `drafts/post.md`. To have the files somewhere else, choose that folder for the
+workflow, or as the `cwd` of the step. The exception is a step whose work is changing an existing project: it
+changes the files of that project where they are.
+
 When a step works in a folder (an agent, a script or a check), the files it creates or changes there
 are **kept as the run's outputs** (19.5): Chief copies them into its home, so they stay after the run's
 copy of a repository is removed, lists them on the step with their size and hash, and offers each for

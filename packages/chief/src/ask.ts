@@ -14,8 +14,9 @@ import type { Store } from "./store/store.ts";
 import type { BuiltinTools } from "./adapters/types.ts";
 import type { McpServerRow, MessageRow, NodeRunRow, RunRow } from "./store/types.ts";
 import { describeInputs, mergeInputs, missingInputs, missingRequired, setInputPath, type InputField } from "./workflow/inputs.ts";
-import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, FIX_INSTRUCTIONS, LOOK_THINGS_UP, readReply, REMEMBER_INSTRUCTIONS, RUN_INSTRUCTIONS, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, type AssistantOptions, type RunRequest, type ScheduleProposal, type StepFixRequest, type WorkflowChange } from "./assistant-design.ts";
+import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, FIX_INSTRUCTIONS, LOOK_THINGS_UP, readReply, REMEMBER_INSTRUCTIONS, RUN_INSTRUCTIONS, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, withoutLayout, type AssistantOptions, type RunRequest, type ScheduleProposal, type StepFixRequest, type WorkflowChange } from "./assistant-design.ts";
 import { remember, type RememberChange } from "./workflow-notes.ts";
+import { asRepair, isRepairOf, planRepair, type Repair } from "./repair.ts";
 import { addSchedule, changeStep, checkSchedule, findStep, setSchedule } from "./ops.ts";
 import { describeCron, minuteKey, nextRun } from "./util/cron.ts";
 
@@ -144,7 +145,7 @@ function reachInstructions(t: Reach): string[] {
 /** Outside the designer a `chief-workflow` block proposes a new workflow, which the person creates. */
 const NEW_WORKFLOW_INSTRUCTIONS = [
   "## Proposing a workflow",
-  "- You are **not** in the designer, so there is no canvas to change. When the person asks for a workflow to be built or changed, end your reply with the COMPLETE workflow as one JSON object in a fenced block whose first line is ```chief-workflow — the same format as above. Chief checks it and offers it as a new workflow; the person creates it with one click and lands in the designer with it open. Nothing is created until they do.",
+  "- You are **not** in the designer, so there is no canvas to change. When the person asks for a workflow to be built or changed, end your reply with the COMPLETE workflow as one JSON object in a fenced block whose first line is ```chief-workflow — the same format as above. Chief checks it and offers it as a new workflow; the person creates it with one click and lands in the designer with it open. Nothing is created until they do. A correction of the stopped run on the page is not a new workflow: see \"Fixing a failed step\".",
   "- **When the person wants something done now and no workflow does it**, propose the smallest workflow that does: usually one `agent` step, with everything they said written into its prompt, no inputs and no questions. They can run it once and keep it afterwards if it was good, so do not make them design anything: ask first only when the request could mean two quite different things. Its `name` says what it does.",
   "- Send no block when you are only answering a question, or when you are asking something first. A block means \"this is a workflow I propose\".",
   "- A new workflow cannot carry `model`, `agent` or a script step's `sandbox`: those are the person's choices in the designer, and Chief refuses a workflow that sets them. Leave them out.",
@@ -354,7 +355,7 @@ export function assistantActions(store: Store, thread?: number): { tool: string;
 export function assistantConversation(store: Store, thread?: number): AssistantTurn[] {
   return store.assistantMessages({ roles: ["user", "assistant"], thread: thread ?? store.currentAssistantThread() }).map((m) => m.role === "user"
     ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null, files: m.meta?.files ?? null, auto: !!m.meta?.auto } }
-    : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, fix: m.meta?.fix ?? null, fix_error: m.meta?.fix_error ?? null, run_offer: m.meta?.run_offer ?? null, run_offer_error: m.meta?.run_offer_error ?? null, remember: m.meta?.remember ?? null, remember_error: m.meta?.remember_error ?? null, started_run: m.meta?.started_run ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
+    : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, fix: m.meta?.fix ?? null, fix_error: m.meta?.fix_error ?? null, run_offer: m.meta?.run_offer ?? null, run_offer_error: m.meta?.run_offer_error ?? null, remember: m.meta?.remember ?? null, remember_error: m.meta?.remember_error ?? null, started_run: m.meta?.started_run ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, repair: m.meta?.repair ?? null, proposal_error: m.meta?.proposal_error ?? null } });
 }
 
 /** Exchanges a fresh session is reminded of. */
@@ -646,6 +647,8 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   /** A new workflow proposed outside the designer, checked, awaiting the person. */
   let proposal: { name: string; definition: any; steps: number } | null = null;
   let proposalError: string | null = null;
+  /** The same, when it corrects the stopped run on the page (26.16). */
+  let repair: Repair | null = null;
   let change: WorkflowChange | null = null;
   let changeError: string | null = null;
   let schedule: ScheduleChange | null = null;
@@ -662,13 +665,17 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     const read = (t: string): ReturnType<typeof readReply> => { const r = readReply(t); return v.auto ? { text: r.text } : r; };
     let reply = read(text);
     let checked = canvas && reply.workflow ? checkProposal(canvas.definition, reply.workflow) : null;
-    // Without a canvas, a proposal is checked against an empty definition so nothing is inherited.
+    const ownName = run ? store.getWorkflow(run.workflow_id)?.name : undefined;
+    const mends = (w: unknown) => !!ownName && isRepairOf(run, ownName, w);
+    // A new workflow is checked against an empty definition so nothing is inherited; a correction keeps what its run has.
+    const checkOwn = (w: unknown) => mends(w) ? checkProposal(run!.definition, asRepair(run!, ownName!, w)) : checkProposal({ nodes: [] }, w);
     const proposalProblems = (w: unknown, err: string | undefined, prior: string[]) => {
       // A correction that never arrived keeps the earlier refusal.
       if (!w) return prior;
       if (err) return [err];
-      const v = checkProposal({ nodes: [] }, w);
-      return v.ok ? [] : v.errors;
+      const v = checkOwn(w);
+      const missing = v.ok && mends(w) ? missingInputs(v.workflow, mergeInputs(v.workflow.inputs, run!.inputs)) : [];
+      return v.ok ? missing.map((m) => `this run has no value for inputs.${m}: correct it without a new input`) : v.errors;
     };
     const fixProblemsOf = (r: { fix?: StepFixRequest; fixError?: string }, prior: string[]) => {
       if (r.fixError) return [r.fixError];
@@ -717,8 +724,10 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
     // Without a canvas a refusal belongs in `proposalError`, not `changeError` (the canvas's field).
     if (!canvas && problems.length) proposalError = problems.join("\n");
     else if (!canvas && reply.workflow) {
-      const v = checkProposal({ nodes: [] }, reply.workflow);
-      proposal = { name: String(v.workflow.name ?? ""), definition: v.workflow, steps: Array.isArray(v.workflow.nodes) ? v.workflow.nodes.length : 0 };
+      const v = checkOwn(reply.workflow);
+      // Read again: the run may have been resumed while the bot was writing.
+      if (mends(reply.workflow)) repair = planRepair(store, store.getRun(run!.id) ?? run!, v.workflow);
+      if (!repair) proposal = { name: String(v.workflow.name ?? ""), definition: v.workflow, steps: Array.isArray(v.workflow.nodes) ? v.workflow.nodes.length : 0 };
     }
     if (problems.length) changeError = problems.join("\n");
     else if (canvas && checked?.ok && canonical(checked.workflow) !== canonical(canvas.definition)) {
@@ -761,7 +770,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const stoppedByPerson = stopped() || res.cancelled;
   const error = stoppedByPerson
     ? (res.error && !/cancel|stop|abort|interrupt/i.test(res.error) ? res.error : "stopped")
-    : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !changeError && !scheduleError && !fixError && !runOfferError && !notedError ? "the agent returned nothing" : null);
+    : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !repair && !changeError && !scheduleError && !fixError && !runOfferError && !notedError ? "the agent returned nothing" : null);
   // A workflow named or renamed here takes its conversation along.
   if (change && v.place?.startsWith("workflow:")) store.moveAssistantThread(thread, `workflow:${change.workflow}`);
   keep({
@@ -772,7 +781,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       ...(compacted ? { compacted_from: compacted } : {}),
       // The canvas expected after this answer; the session resumes while it still matches.
       fingerprint: canvas ? JSON.stringify({ design: canonical(change ? change.after : canvas.definition), files: linked, notes }) : fingerprint,
-      ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, replies } : { proposal, proposal_error: proposalError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, replies }),
+      ...(canvas ? { workflow: change?.workflow ?? workflowName, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, replies } : { proposal, repair, proposal_error: proposalError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, remember: noted, remember_error: notedError, options, replies }),
     },
   });
   if (error) throw new EngineError(`${adapterName} could not answer: ${error}`);
@@ -936,6 +945,11 @@ function assistantPrompt(store: Store, run: RunRow | null, question: string, his
   const parts = [reach ? instructionsFor(reach) : INSTRUCTIONS.join("\n"), "", "## The question", "", run ? `(The person is looking at the page of run #${run.id}.)` : "(The person is not looking at a particular run.)", "", question, "", describeOverview(store, run?.id ?? null)];
   if (memory) parts.push("", memoryBlock(memory));
   if (run) parts.push("", "# The run the person is looking at", "", describeRun(store, run));
+  // Whole, because a correction of it has to be complete (26.16); the record above cuts long prompts.
+  if (run && STOPPED_FOR_FIX.includes(run.status)) {
+    const whole = JSON.stringify(withoutLayout(run.definition), null, 2);
+    if (whole.length <= LIMIT.total) parts.push("", "## This run's workflow, complete", "", "```json", whole, "```");
+  }
   if (history.length) {
     parts.push("", "## Earlier questions and answers in this conversation", "");
     for (const t of history) parts.push(t.role === "user" ? `Person${t.meta?.run_id != null ? ` (on run #${t.meta.run_id})` : ""}: ${t.text}` : `You: ${clip(t.text, LIMIT.answer)}`, "");

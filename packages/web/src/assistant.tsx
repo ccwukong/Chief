@@ -20,6 +20,8 @@ import { Textarea } from "./components/ui/textarea";
 interface Change { workflow: string; before: any; after: any; summary: string[] }
 /** A workflow built outside the designer; `definition` is ready for `PUT /api/workflows/:name`. */
 interface Proposal { name: string; definition: any; steps: number }
+/** A correction of the stopped run on the page (26.16): the run goes on, or a new one starts at `from`. */
+interface Repair { run_id: number; workflow: string; mode: "resume" | "rerun"; from: string | null; saves: boolean; summary: string[] }
 /** A schedule the assistant wrote (15.33). */
 interface Schedule { action: "create" | "update" | "delete"; workflow: string; id: number | null; cron?: string; inputs?: Record<string, unknown>; enabled?: boolean; description: string }
 /** A step the bot corrected on the open run. `changes` is what Undo puts back. */
@@ -30,7 +32,7 @@ interface RunOffer { workflow: string; inputs: Record<string, unknown>; values: 
 interface Remembered { action: "added" | "changed" | "forgot"; id: number; workflow: string; text: string; before: string | null }
 const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder and in Chief's directory", default: "all the CLI's tools" };
 
-interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; remember?: Remembered | null; remember_error?: string | null; files?: { path: string; size: number }[] | null; auto?: boolean } }
+interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; repair?: Repair | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; remember?: Remembered | null; remember_error?: string | null; files?: { path: string; size: number }[] | null; auto?: boolean } }
 
 const sameCanvas = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -57,6 +59,8 @@ interface Props {
   matches?: (text: string) => ReactNode;
   /** A question asked once by itself when nothing was said here yet (a failed run). */
   explain?: string | null;
+  /** The run on the page while it can be resumed; `moved` follows it once it goes on. */
+  stopped?: { resume: () => Promise<void>; moved: () => void } | null;
   onClose?: () => void;
 }
 
@@ -64,7 +68,7 @@ interface Props {
  * Chief bot, where it is needed (26.7): one line in a page that becomes a conversation in place. It has no page, panel or
  * rail item. The run or the workflow on the page is its context, and a returned change is applied to that workflow (9.65).
  */
-export function Assistant({ place, variant, runId = null, designing = null, placeholder, boxTestid = "assistant-question", sendTestid = "assistant-send", autoFocus = false, matches, explain = null, onClose }: Props) {
+export function Assistant({ place, variant, runId = null, designing = null, placeholder, boxTestid = "assistant-question", sendTestid = "assistant-send", autoFocus = false, matches, explain = null, stopped = null, onClose }: Props) {
   const [info, setInfo] = useState<{ adapter: string; model?: string; conversation: Turn[]; tools?: string; mcp?: string; reach?: string; folder?: string; actions?: Action[]; answering?: boolean; explain?: boolean } | null>(null);
   const [question, setQuestion, clearQuestion] = useDraft<string>(place === "today" ? "today:ask" : `assistant:question:${place}`, "");
   const [pending, setPending] = useState<string | null>(null);
@@ -367,6 +371,35 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                     ) : <div className="mt-1 text-purple-800">Open <a className="underline" href={`#/workflows/${encodeURIComponent(t.meta.change.workflow)}`}>{t.meta.change.workflow}</a> to undo or apply this.</div>}
                   </div>
                 )}
+                {t.meta?.repair && (
+                  <div data-testid="assistant-repair" data-mode={t.meta.repair.mode} className="mt-2 rounded border border-teal-200 bg-teal-50 px-2 py-1.5 text-xs text-teal-950">
+                    <div className="font-semibold">Correction for run #{t.meta.repair.run_id}</div>
+                    <ul className="mt-0.5 list-disc pl-4">{t.meta.repair.summary.map((line) => <li key={line}>{line}</li>)}</ul>
+                    {t.meta.started_run
+                      ? t.meta.repair.mode === "resume"
+                        ? <div className="mt-1" data-testid="assistant-repaired">Applied, and run #{t.meta.started_run} went on.</div>
+                        : <a className="mt-1 inline-block font-medium underline" data-testid="assistant-started" href={`#/runs/${t.meta.started_run}/full`}>Started: run #{t.meta.started_run}</a>
+                      : i === turns.length - 1 && stopped && (
+                        <>
+                          <div className="mt-1" data-testid="assistant-repair-what">{t.meta.repair.mode === "resume"
+                            ? `This run goes on where it stopped, with the correction. Finished steps are not run again.${t.meta.repair.saves ? " Later runs of the workflow have it too." : ""}`
+                            : t.meta.repair.from
+                              ? `${t.meta.repair.from} has to run again, so this starts a new run there. The steps before it keep their results, and the workflow keeps the correction.`
+                              : "The correction reaches back to the first step, so this starts a new run with the same inputs. The workflow keeps the correction."}</div>
+                          <AsyncButton data-testid="assistant-repair-go" variant="default" className="mt-1.5 px-2 py-0.5 text-xs"
+                            onClick={async () => {
+                              setProblem(null);
+                              try {
+                                const r = await api("POST", `/api/assistant/turns/${t.id}/start`, {});
+                                await load();
+                                if (t.meta?.repair?.mode === "rerun") go(`/runs/${r.run.id}/full`); else stopped.moved();
+                              } catch (e: any) { setProblem(e.message); }
+                            }}>{t.meta.repair.mode === "resume" ? `Resume run #${t.meta.repair.run_id}` : t.meta.repair.from ? `Run again from ${t.meta.repair.from}` : "Run again with the correction"}</AsyncButton>
+                          {problem && <div data-testid="assistant-repair-error" className="mt-1 text-destructive">{problem}</div>}
+                        </>
+                      )}
+                  </div>
+                )}
                 {t.meta?.proposal && (
                   // Never created unseen: only on the person's click.
                   <div data-testid="assistant-proposal" className="mt-2 rounded border border-purple-200 bg-purple-50 px-2 py-1.5 text-xs text-purple-950">
@@ -379,13 +412,12 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                         ? <a className="font-medium underline" data-testid="assistant-started" href={`#/runs/${t.meta.started_run}/full`}>Started: run #{t.meta.started_run}</a>
                         : (
                           <AsyncButton data-testid="assistant-proposal-once" variant="default" className="px-2 py-0.5 text-xs"
-                            title="Run it now. It is not added to your workflows; keep it afterwards if it was good"
                             onClick={async () => {
                               const p = t.meta?.proposal;
                               if (!p) return;
                               setProblem(null);
                               try { await startRun({ workflow: p.name, turn: t.id, fields: describeInputsOf(p.definition), definition: p.definition }); onClose?.(); } catch (e: any) { setProblem(e.message); }
-                            }}>Run it once</AsyncButton>
+                            }}>Run it now</AsyncButton>
                         )}
                       {!t.meta.started_run && <>
                       <AsyncButton data-testid="assistant-proposal-create" variant="outline" className="px-2 py-0.5 text-xs"
@@ -399,9 +431,9 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                             go(`/workflows/${encodeURIComponent(t.meta.proposal.name)}`);
                           } catch (e: any) { setProblem(e.message); } finally { setCreating(null); }
                         }}>
-                        Keep it and open it
+                        Save to my workflows
                       </AsyncButton>
-                      <span className="text-purple-800">Nothing runs or is created until you press one.</span>
+                      <span className="text-purple-800"><b>Run it now</b> does it once, and you can keep it afterwards. <b>Save to my workflows</b> adds it to your list and runs nothing yet.</span>
                       </>}
                     </div>
                     {problem && <div data-testid="assistant-proposal-error" className="mt-1 text-destructive">{problem}</div>}
@@ -488,7 +520,10 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                     <div className="font-semibold">Corrected step {t.meta.fix.step} on run #{t.meta.fix.run_id}</div>
                     <div className="mt-0.5">{undone.includes(t.id) ? "Put back. The step is as it was before this answer." : t.meta.fix.summary}</div>
                     {!undone.includes(t.id) && (
-                      <AsyncButton data-testid="assistant-fix-undo" variant="outline" className="mt-1.5 px-2 py-0.5 text-xs"
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {/* The run's own steps as they are now: the page's Resume may bring in a newer workflow over this correction. */}
+                      {i === turns.length - 1 && stopped && <AsyncButton data-testid="assistant-fix-resume" variant="default" className="px-2 py-0.5 text-xs" onClick={stopped.resume}>Resume run #{t.meta.fix.run_id}</AsyncButton>}
+                      <AsyncButton data-testid="assistant-fix-undo" variant="outline" className="px-2 py-0.5 text-xs"
                         onClick={async () => {
                           const f = t.meta?.fix;
                           if (!f) return;
@@ -501,6 +536,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                           setUndone((ids) => [...ids, t.id]);
                           window.dispatchEvent(new CustomEvent("chief:run-updated"));
                         }}>Undo</AsyncButton>
+                      </div>
                     )}
                   </div>
                 )}

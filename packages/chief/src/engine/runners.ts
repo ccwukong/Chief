@@ -290,9 +290,10 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
   const autonomy: "full" | "agent" = cliDecides(ctx.store) && !allowed.includes("everything") ? "agent" : "full";
   // The CLI's own rules may refuse a file outside the step's folder, so only a step with full autonomy is sent to one.
   const canRead = node.tools !== "none" && autonomy === "full";
+  const contract = () => agentContract(node["output-schema"], on.servers.length > 0, node.tools === "none" ? null : nr.state?.cwd ?? agentFolder(node, ctx.baseDir));
   /** The step's whole prompt, for a session that knows nothing yet. */
   const whole = (rendered: string, learned: string) => mode === "compensate" ? rendered + compensationContract()
-    : rendered + learned + personChangesNote(nr) + earlierResults(ctx, node, nr, scope, canRead) + agentContract(node["output-schema"], on.servers.length > 0);
+    : rendered + learned + personChangesNote(nr) + earlierResults(ctx, node, nr, scope, canRead) + contract();
   const renderedPrompt = () => String(renderPrompt(ctx, nr, node.prompt, scope, canRead));
   /** A question this step asked and its answer, told again when the step has to start a new session. */
   let answered = "";
@@ -326,7 +327,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     let learned = { text: "", runs: [] as number[], notes: [] as string[] };
     if (before?.status === "completed" && before.session_id && (before.state?.switched?.to.agent ?? own.agent) === on.agent) {
       resume = before.session_id;
-      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, canRead, true)}${agentContract(node["output-schema"], on.servers.length > 0)}`;
+      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, canRead, true)}${contract()}`;
     } else {
       if (mode !== "compensate") learned = learnedFrom(ctx, node);
       prompt = whole(rendered, learned.text);

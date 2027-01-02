@@ -73,15 +73,29 @@ export async function checkForUpdate(current: string, opts: { fetch?: typeof fet
   return latest && isNewer(latest.version, current) ? latest : null;
 }
 
+export interface DownloadState { title: string; detail: string; /** 0 to 100; null while the size is not known. */ percent: number | null }
+
+const mb = (n: number) => (n / 1e6).toFixed(n < 10e6 ? 1 : 0);
+const left = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} s left` : `${Math.round(s / 60)} min left`);
+
+/** What the download window says (26.17). The time left is given once there is a second of speed to judge it by. */
+export function downloadState(version: string, got: number, total: number | null, elapsedMs: number): DownloadState {
+  const title = `Downloading Chief ${version}`;
+  if (!total) return { title, detail: got ? `${mb(got)} MB so far` : "Connecting to GitHub…", percent: null };
+  const speed = got / (elapsedMs / 1000);
+  const percent = Math.min(100, Math.floor((got / total) * 100));
+  return { title, percent, detail: `${percent}% · ${mb(got)} of ${mb(total)} MB${elapsedMs >= 1000 && got > 0 && got < total ? ` · ${left((total - got) / speed)}` : ""}` };
+}
+
 /** Streams the ~130 MB image to `dir`; a partial download is deleted. */
 export async function downloadDmg(
   release: Release,
   dir: string,
-  opts: { fetch?: typeof fetch; onProgress?: (got: number, total: number | null) => void } = {},
+  opts: { fetch?: typeof fetch; onProgress?: (got: number, total: number | null) => void; signal?: AbortSignal } = {},
 ): Promise<{ path: string; name: string }> {
   if (!release.dmg || !release.dmgName) throw new Error(`release ${release.tag} has no .dmg to download`);
   const doFetch = opts.fetch ?? fetch;
-  const res = await doFetch(release.dmg, { headers: { "user-agent": "chief-desktop" } });
+  const res = await doFetch(release.dmg, { headers: { "user-agent": "chief-desktop" }, signal: opts.signal });
   if (!res.ok || !res.body) throw new Error(`the download answered ${res.status}`);
   const total = Number(res.headers.get("content-length")) || null;
   const { createWriteStream, rmSync } = await import("node:fs");

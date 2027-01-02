@@ -19,6 +19,7 @@ import { accessItems, allowedFor, allowFor, ALLOWS, cliDecides, takeBack, WORDS,
 import { checkLinks, hasLinks } from "../links.ts";
 import { checkModels, checkReady } from "../ready.ts";
 import { addNote, changeNote } from "../workflow-notes.ts";
+import { checkRepair, correctRun, withPositions, type Repair } from "../repair.ts";
 import { generateTakeaway, takeawaysOn } from "../takeaway.ts";
 import { defaultWorkspace } from "../paths.ts";
 import { runProcess } from "../util/proc.ts";
@@ -27,7 +28,7 @@ import { cancelMcpCommand, commandTemplate, mcpCommandState, runMcpCommand } fro
 import { sandboxStatus } from "../sandbox/sandbox.ts";
 import type { Store } from "../store/store.ts";
 import { today } from "../today.ts";
-import { TERMINAL_RUN } from "../store/types.ts";
+import { TERMINAL_RUN, type RunRow } from "../store/types.ts";
 import { parseText, toYaml, validateWorkflow } from "../workflow/load.ts";
 import { describeInputs, mergeInputs, unansweredInputs, unansweredInputsMessage } from "../workflow/inputs.ts";
 import { describeCron, minuteKey, nextRun } from "../util/cron.ts";
@@ -626,6 +627,38 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     return c.json(runDetail(store, (await beginOnce(b.definition, b.inputs)).id), 201);
   });
 
+  const resume = async (runId: number) => {
+    const before = store.getRun(runId);
+    if (before) await ensureMcp(store, before.definition, before.base_dir ?? process.cwd());
+    const { run, retryFailed } = resumeRun(store, runId);
+    launch(runId, { retryFailed });
+    return run;
+  };
+  const rerun = async (old: RunRow, from: string | null) => {
+    const target = store.getWorkflow(old.workflow_id);
+    if (target?.base_dir) { try { mkdirSync(target.base_dir, { recursive: true }); } catch { /* reported by the run if it matters */ } }
+    if (target) await ensureMcp(store, target.definition, target.base_dir ?? process.cwd());
+    const run = rerunRun(store, old.id, from);
+    launch(run.id);
+    return run;
+  };
+  /** 26.16: the correction goes into the workflow (its later runs need it too) and the stopped run goes on. */
+  const carryOutRepair = async (repair: Repair) => {
+    const old = checkRepair(store, repair);
+    const wf = store.getWorkflow(old.workflow_id)!;
+    if (repair.mode === "resume") correctRun(store, old, repair.definition);
+    if (repair.saves) {
+      const saved = save(withPositions(repair.definition, wf.definition), { base_dir: wf.base_dir });
+      // The run now is what that version says, so its page has no newer version to offer.
+      if (repair.mode === "resume") store.setRunVersion(old.id, saved.version);
+    }
+    if (repair.mode === "resume") return resume(old.id);
+    // A workflow that was only run once stays off the list (25.4).
+    if (!wf.archived_at) return rerun(old, repair.from);
+    store.setWorkflowArchived(wf.id, false);
+    try { return await rerun(old, repair.from); } finally { store.setWorkflowArchived(wf.id, true); }
+  };
+
   /** 25.3: the person's Start on Chief bot's card. One card starts one run, whoever asks again. */
   const starting = new Set<number>();
   app.post("/api/assistant/turns/:id/start", async (c) => {
@@ -638,9 +671,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     if (starting.has(turnId)) return c.json({ error: "this run is already being started" }, 409);
     starting.add(turnId);
     try {
-      const { run_offer: offer, proposal } = turn.meta ?? {};
-      if (!offer && !proposal) throw new EngineError("this answer does not offer a run");
-      const run = offer ? await begin({ workflow: offer.workflow, inputs: b?.inputs ?? offer.inputs }) : await beginOnce(proposal.definition, b?.inputs);
+      const { run_offer: offer, proposal, repair } = turn.meta ?? {};
+      if (!offer && !proposal && !repair) throw new EngineError("this answer does not offer a run");
+      const run = repair ? await carryOutRepair(repair) : offer ? await begin({ workflow: offer.workflow, inputs: b?.inputs ?? offer.inputs }) : await beginOnce(proposal.definition, b?.inputs);
       store.patchAssistantMeta(turnId, { started_run: run.id });
       return c.json(runDetail(store, run.id), 201);
     } finally { starting.delete(turnId); }
@@ -649,13 +682,9 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   app.post("/api/runs/:id/rerun", async (c) => {
     const old = store.getRun(id(c.req.param("id"), "run id"));
     if (!old) throw new EngineError(`run ${c.req.param("id")} not found`);
-    const target = store.getWorkflow(old.workflow_id);
-    if (target?.base_dir) { try { mkdirSync(target.base_dir, { recursive: true }); } catch { /* reported by the run if it matters */ } }
-    if (target) await ensureMcp(store, target.definition, target.base_dir ?? process.cwd());
     // Optional `from`: start at that step, reusing earlier results.
     const b = await c.req.json().catch(() => ({}));
-    const run = rerunRun(store, old.id, b?.from == null || b.from === "" ? null : String(b.from));
-    launch(run.id);
+    const run = await rerun(old, b?.from == null || b.from === "" ? null : String(b.from));
     return c.json(runDetail(store, run.id), 201);
   });
   app.get("/api/runs/:id", (c) => c.json(runDetail(store, id(c.req.param("id"), "run id"))));
@@ -675,12 +704,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   // 20.6: the run's copy of the repository in the person's editor.
   app.post("/api/runs/:id/open-folder", async (c) => c.json(await openRunFolder(store, id(c.req.param("id"), "run id"))));
   app.post("/api/runs/:id/resume", async (c) => {
-    const runId = id(c.req.param("id"), "run id");
-    const before = store.getRun(runId);
-    if (before) await ensureMcp(store, before.definition, before.base_dir ?? process.cwd());
-    const { run, retryFailed } = resumeRun(store, runId);
-    launch(runId, { retryFailed });
-    return c.json({ run });
+    return c.json({ run: await resume(id(c.req.param("id"), "run id")) });
   });
   /** Body: { model } (null or "" for the CLI's default). */
   app.post("/api/runs/:id/steps/:node/model", async (c) => {

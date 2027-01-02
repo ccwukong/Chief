@@ -123,7 +123,7 @@ outcomes. Prose, the choices and an offered run change nothing; a workflow, a sc
 | a `chief-remember` block | One note of a workflow: new, changed by its `id`, or forgotten | `remember()` in `workflow-notes.ts`: the workflow exists, the note is one of its own | the server, immediately; Undo is in the answer |
 | a `chief-run` block (25.3) | A run to **offer**: a workflow and the values the person gave | `readRunBlock()`, then `checkRunReply()`: the workflow exists and is not archived, and it asks for every value given | nobody, until the person presses **Start** on the card. A value still needed opens the start form with the rest filled in. One card starts one run |
 | a `chief-options` block | Two to six short choices to offer the person | `readReply()` (truncated to six) | the page, as buttons |
-| a `chief-fix` block | A new prompt (and, only when the failure is the model, a model) for one agent step of the **open, stopped** run | `readFixBlock()`, then the same checks as changing the step on the run page | the server, immediately, through `changeStep`. The workflow in the designer is not changed, and the run does not start: the person presses Resume. The card's **Undo** puts the previous prompt and model back |
+| a `chief-fix` block | A new prompt (and, only when the failure is the model, a model) for one agent step of the **open, stopped** run | `readFixBlock()`, then the same checks as changing the step on the run page | the server, immediately, through `changeStep`. The workflow in the designer is not changed, and the run does not start: the person presses **Resume run #N** on the card, or Resume on the page. The card's **Undo** puts the previous prompt and model back |
 
 **In the designer**, a workflow block is a change to the canvas. chief checks it, notes what differs
 (`summarizeChange` → "Added: …", "Renamed to …"), and hands it to the page, which puts it on the canvas only
@@ -131,11 +131,22 @@ if the canvas has not been edited by hand in the meantime. The designer's own au
 there is one way a workflow is written. Each change is listed under the answer with **Undo**.
 
 **Outside the designer**, the same block is a **proposal**: a new workflow, checked against an empty
-definition, offered in a card with one sentence per step. **Run it once** (25.4) starts it and keeps it off the
-list of workflows; its run has **Keep this workflow**. **Create it and open the designer** stores it on the list.
+definition, offered in a card with one sentence per step. **Run it now** (25.4) starts it and keeps it off the
+list of workflows; its run has **Keep this workflow**. **Save to my workflows** stores it on the list.
 Nothing exists until the person presses one of them. This is the half that was missing until 2026-11-23, when
 asking for a workflow from the run list got "chief hasn't given me a format for workflow changes in this
 conversation" — true, and useless.
+
+**On a stopped run**, a workflow block that is that run's workflow (its name, or at least half of its steps) is a
+**correction** of it (26.16, `repair.ts`), checked against the run's own definition and given its name and the
+person's models. Chief compares it with what the run has done. When no completed step changes, the card has
+**Resume run #N**: the correction is written onto the run and into the workflow, and the run goes on. When a
+completed step has to change, it has **Run again from** that step: a new run that keeps the results before it. If
+the workflow has been edited since the run started, only the run is corrected, and a correction that can no longer
+be applied is refused with the reason.
+
+**Where files go** (26.18): the bot is told to write relative paths, so that what a run makes lands in the
+workflow's own folder, and that a project or document it is given is only read.
 
 **A schedule is not a draft.** It is written by the server inside the same answer, with the workflow's own
 inputs checked, so a schedule chief bot writes is exactly one added by hand — and one that would be refused

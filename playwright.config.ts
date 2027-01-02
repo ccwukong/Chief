@@ -45,10 +45,11 @@ export default defineConfig({
     // most two visible windows compete for the pointer; more than that made drags miss.
     { name: "browser", testMatch: /ui\.spec\.ts$/, fullyParallel: false },
     // Electron has no hidden mode, so locally these are left out unless windows were asked for.
+    // `CHIEF_E2E_HIDDEN=1` runs them with every window kept off the screen (e2e/desktop/helpers.ts).
     // The desktop app: Electron windows, one case after another (they share one build and one pointer).
     // The app is macOS only (dev plan §3), so Linux CI does not run these cases. The allowance is five
     // minutes because the .dmg cases build the image, and that build may now wait out a volume macOS is
     // still releasing and, failing that, make one fresh image (15.31) — patience the case never asserts.
-    ...(process.platform === "darwin" && (process.env.CI || process.env.CHIEF_E2E_HEADED) ? [{ name: "desktop", testMatch: /e2e\/desktop\/.*\.spec\.ts$/, fullyParallel: false, timeout: 300_000 }] : []),
+    ...(process.platform === "darwin" && (process.env.CI || process.env.CHIEF_E2E_HEADED || process.env.CHIEF_E2E_HIDDEN) ? [{ name: "desktop", testMatch: /e2e\/desktop\/.*\.spec\.ts$/, fullyParallel: false, timeout: 300_000 }] : []),
   ],
 });

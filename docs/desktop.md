@@ -39,7 +39,7 @@ The release's file name, `chief-<version>-apple-silicon.dmg`, is unchanged, so l
 The app asks GitHub for its newest release once at launch, and offers it when the version is higher
 (`Check for Updates…` in the Chief menu asks again on demand; `CHIEF_NO_UPDATE_CHECK=1` stops the
 launch check, and `CHIEF_UPDATE_URL` points the check at another release list). **Download and Open**
-saves the `.dmg` to `~/Downloads` and opens it, so the installer window appears and the update is the
+saves the `.dmg` to `~/Downloads`, with a small window that shows the progress and can cancel it, and opens it, so the installer window appears and the update is the
 same drag onto Applications as a first install. Nothing in `~/.chief` is touched.
 
 **It does not install itself, on purpose.** Electron's `autoUpdater` is Squirrel.Mac on macOS, and

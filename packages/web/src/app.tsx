@@ -301,7 +301,8 @@ export function App() {
           </div>
         )}
         {width < 768 && workflowChrome("flex-wrap border-b border-slate-200 bg-surface px-4")}
-        <main className="min-h-0 flex-1 overflow-auto" data-testid={`page-${page}`}>
+        {/* `relative`: an absolutely placed element in the page (an `sr-only` label) is laid out in here, not in the document (26.15). */}
+        <main className="relative min-h-0 flex-1 overflow-auto" data-testid={`page-${page}`}>
           {/* #/runs/37 opens over the list; #/runs/37/full (or a narrow window) shows the run alone. */}
           {page === "today" && <Today />}
           {page === "workflows" && <WorkflowPage name={route[1] ?? null} onMissing={forgetWorkflow} />}

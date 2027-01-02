@@ -58,6 +58,7 @@ test("E22.1-1 a failed step can be sent to Chief bot, which explains it and can 
     await page.getByTestId("assistant-fix-undo").click();
     await expect.poll(async () => (await srv.api("GET", `/api/runs/${id}`)).body.run.definition.nodes[0].prompt).toBe(before);
     await expect(page.getByTestId("assistant-fix")).toContainText("Put back");
+    await expect(page.getByTestId("assistant-fix-resume")).toHaveCount(0);
 
     await page.getByTestId("run-explain").click();
     await expect(page.getByTestId("assistant-turn-user").last()).toContainText("These errors came up");

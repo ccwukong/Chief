@@ -1,7 +1,14 @@
 import { describeShorthand } from "../workflow/schema.ts";
 
-/** Appended to every agent node prompt: how to hand results, side effects and questions back to chief. */
-export function agentContract(outputSchema: unknown, usesMcp = false): string {
+/**
+ * 26.18: where the files of a run go. Said to every step that could make one, because a prompt may name another place:
+ * a folder the person chose is the workflow's own folder, or the step's `cwd`, and then it is this one.
+ */
+const filesRule = (folder: string) =>
+  `Files: every file and folder you create goes inside your working folder, ${folder}. Use relative paths. If the instructions name another place for drafts, reports, logs, history or the like, create them here instead, under the same names, and look here first for earlier ones. Only the source files of a project you are asked to change are written in that project.`;
+
+/** Appended to every agent node prompt: how to hand results, side effects and questions back to chief. `folder`: where the step works, when it has tools that can write. */
+export function agentContract(outputSchema: unknown, usesMcp = false, folder: string | null = null): string {
   return [
     "",
     "---",
@@ -13,6 +20,7 @@ export function agentContract(outputSchema: unknown, usesMcp = false): string {
     '3. If your instructions say to ask or confirm before a write, do NOT perform it. Instead finish with {"status": "needs_input", "question": "<what you need to know>", "proposed": <what you intend to do or send>, "side_effects": [...]}. You will be resumed with the answer.',
     '4. If you cannot do the task (a tool you need was denied, a file or permission is missing, or the instructions cannot be carried out here), do not report it as done and do not invent a result. Finish with {"status": "blocked", "reason": "<what stopped you, with the exact error>", "needed": "<what would let you do it>", "side_effects": [...]}.',
     ...(usesMcp ? ['5. This applies only to the MCP servers you were told you may use. If one of them is not connected, needs authentication, or its tools cannot be loaded or keep failing, do not work around it and do not guess. Finish with {"status": "mcp_unavailable", "server": "<server name>", "error": "<the exact error you got>", "side_effects": [...]}. A server that answers "not found" or "no access" for one page or item is connected: do not report it as mcp_unavailable, finish with the blocked status and say what could not be opened. A server you were not given is not an error: simply do not use it.'] : []),
+    ...(folder ? [`${usesMcp ? 6 : 5}. ${filesRule(folder)}`] : []),
   ].join("\n");
 }
 

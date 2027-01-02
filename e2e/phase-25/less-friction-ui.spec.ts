@@ -156,6 +156,8 @@ test("E25.4-1 A proposed workflow is run once, and is on the list only when it i
     await page.goto(`${srv.url}/#/today`);
     await openBot(page);
     await expect(tid(page, "assistant-proposal-steps")).toContainText("List the Nordic capitals.");
+    await expect(tid(page, "assistant-proposal-once")).toHaveText("Run it now");
+    await expect(tid(page, "assistant-proposal-create")).toHaveText("Save to my workflows");
     await tid(page, "assistant-proposal-once").click();
     await expect(tid(page, "run-result")).toBeVisible();
     expect(await names()).toEqual(["tidy-files"]);

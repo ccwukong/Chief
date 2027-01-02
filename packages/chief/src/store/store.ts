@@ -276,6 +276,8 @@ export class Store {
   }
   /** For a step changed while the run is stopped. */
   updateRunDefinition(id: number, definition: unknown) { this.db.run("UPDATE run__runs SET definition_json = ? WHERE id = ?", [j(definition), id]); }
+  /** The version the run's definition now is (26.16). */
+  setRunVersion(id: number, version: number) { this.db.run("UPDATE run__runs SET workflow_version = ? WHERE id = ?", [version, id]); }
   childRuns(parentId: number): RunRow[] { return this.all("SELECT * FROM run__runs WHERE parent_run_id = ? ORDER BY id", [parentId]); }
   updateRun(id: number, patch: Partial<Record<"status" | "requested_action" | "owner_pid" | "error" | "started_at" | "finished_at" | "tokens_in" | "tokens_out" | "cost_usd" | "queued", any>> & { budget?: any; worktree?: any }) {
     const sets: string[] = []; const vals: any[] = [];

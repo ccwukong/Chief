@@ -321,7 +321,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   // Explained by itself only when Chief has no answer of its own, and not for a failure from long ago.
   const explain = s === "failed" && !d.fix && captured.length > 0 && Date.now() - Date.parse(run.finished_at ?? run.created_at) < 24 * 60 * 60_000 ? whatWentWrong(id, captured) : null;
   // One box a run: beside the error when there is one, else at the foot of the page.
-  const talk = <Assistant place={`run:${id}`} variant="inline" runId={id} explain={explain} placeholder="Ask about this run, or say what to do next time…" />;
+  const talk = <Assistant place={`run:${id}`} variant="inline" runId={id} explain={explain} stopped={shows("resume") ? { resume: () => act("resume"), moved: () => { void load(); setStreamKey((k) => k + 1); } } : null} placeholder="Ask about this run, or say what to do next time…" />;
   const howOpen = how ?? !(s === "completed" || asked.length > 0);
   const total = (run.definition?.nodes ?? []).length;
   const running = roots.findLast((n: any) => n.status === "running");
