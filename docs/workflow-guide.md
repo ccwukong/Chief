@@ -229,8 +229,9 @@ edges: [find -> act]
   want to choose between options, put an `ask` gate after the step that produces them.
 - `context: all` gives a step the results of every earlier step; `context: none` gives it nothing
   beyond its prompt.
-- Very large results are cut off in the prompt (setting `output-size-limit`); the stored result
-  stays complete, and `chief runs replay` shows exactly what each step was given.
+- A very large result (over the setting `output-size-limit`) is given to an agent step as a file to read, or
+  whole in its prompt when the step may not be able to read the file. Nothing is cut off, and
+  `chief runs replay` shows exactly what each step was given.
 
 ## Agent nodes
 
