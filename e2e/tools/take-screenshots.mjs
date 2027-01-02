@@ -295,6 +295,13 @@ try {
   // The palette's MCP count, not "…": the servers are read a moment after the page.
   await page.locator('[data-testid="palette"][data-ready="true"]').waitFor();
   await page.waitForTimeout(1200);
+  // The answer lies over the foot of the canvas: move the steps up, so that all of them are in the picture.
+  await page.mouse.move(300, 560);
+  await page.mouse.down();
+  await page.mouse.move(300, 310, { steps: 8 });
+  await page.mouse.up();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(400);
   await shot("chief-bot.png");
 
   // The theme is read before first render, so reload: a hash `goto` is a same-document navigation.

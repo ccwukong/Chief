@@ -193,7 +193,6 @@ try {
   await tid("assistant-run-start").click();
   await tid("run-title").waitFor();
   await page.waitForTimeout(600);
-  await tid("assistant-close").click();
 
   // 3. The question, at the top of the run.
   await tid("gate-item-0").waitFor({ timeout: 20_000 });
