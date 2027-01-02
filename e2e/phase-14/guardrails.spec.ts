@@ -1,21 +1,23 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ESLint } from "eslint";
 import { parse } from "yaml";
 import { expect, ROOT_DIR, test } from "../helpers";
 
 /**
  * Task 14.1: each lint rule is made to fail on purpose, since a rule that stops matching looks like a clean tree.
- * `lintText` with an in-repo path writes no file, so parallel workers watching the checkout are not disturbed.
+ * Linting from stdin under an in-repo path writes no file, so parallel workers watching the checkout are not disturbed.
  */
 
-const eslint = new ESLint({ cwd: ROOT_DIR });
-
-/** Lints `source` as if it were the file at `relPath`. */
+/**
+ * Lints `source` as if it were the file at `relPath`, in a process of its own as `npm run lint` does: on Node 22.18,
+ * Playwright's module loader cannot load the minimatch that typescript-eslint uses.
+ */
 const lintAs = async (relPath: string, source: string) => {
-  const results = await eslint.lintText(source, { filePath: join(ROOT_DIR, relPath) });
-  const messages = results.flatMap((r) => r.messages);
+  const r = spawnSync(process.execPath, [join(ROOT_DIR, "node_modules/eslint/bin/eslint.js"), "--stdin", "--stdin-filename", join(ROOT_DIR, relPath), "--format", "json"], { cwd: ROOT_DIR, input: source, encoding: "utf8" });
+  let results: { messages: { severity: number; ruleId: string | null; message: string }[] }[];
+  try { results = JSON.parse(r.stdout); } catch { throw new Error(`eslint did not run: ${r.stderr || r.stdout}`); }
+  const messages = results.flatMap((x) => x.messages);
   return { failed: messages.some((m) => m.severity === 2), out: messages.map((m) => `${m.ruleId}: ${m.message}`).join("\n") };
 };
 
