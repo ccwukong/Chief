@@ -371,7 +371,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                               const p = t.meta?.proposal;
                               if (!p) return;
                               setProblem(null);
-                              try { await startRun({ workflow: p.name, turn: t.id, fields: describeInputsOf(p.definition) }); onClose?.(); } catch (e: any) { setProblem(e.message); }
+                              try { await startRun({ workflow: p.name, turn: t.id, fields: describeInputsOf(p.definition), definition: p.definition }); onClose?.(); } catch (e: any) { setProblem(e.message); }
                             }}>Run it once</AsyncButton>
                         )}
                       {!t.meta.started_run && <>

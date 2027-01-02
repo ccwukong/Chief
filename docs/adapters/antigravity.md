@@ -63,11 +63,15 @@ node in the prompt which servers it may use, or that it may use none.
 
 `agy models` prints `id<TAB>display name` per line. These fill the model dropdown.
 
+## Plan mode and MCP tools
+
+Checked 2027-01-02: with `--mode plan`, a call to a server's tool is refused ("user denied permission for
+mcp(github/pull_request_read)") unless a rule allows it. To check links before a run (26.5) Chief passes
+`--settings '{"permissions":{"allow":["mcp(<server>/<tool>)", …]}}'`, which holds for that session only, with
+the tools whose name says they read. The names come from `~/.gemini/antigravity-cli/mcp/<server>/*.json`.
+agy calls every server through its tool `call_mcp_tool`; the real name is in the input's `ToolName`.
+
 ## Not verified
 
-- **Whether `--mode plan` lets the agent call MCP tools.** Chief passes it for a step with its tools off
-  (18.12). If plan mode blocks MCP calls that write, such a step cannot post or write through MCP either. Checking it needs
-  a server in the real `~/.gemini/config/mcp_config.json`: agy's sign-in is tied to `HOME`, so a
-  throw-away home cannot be used.
 - The behaviour on SIGINT (pause). The fake CLI covers Chief's side.
 - Whether `agy mcp list` includes servers that come from plugins.

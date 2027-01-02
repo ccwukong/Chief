@@ -283,18 +283,20 @@ export function InputFormWithJson({ fields, text, setText, stem, disabled, child
 }
 
 /** Every field, always shown (never folded away). Whether a run may start is `missingRequired`'s call, not this form's. */
-export function InputForm({ fields, value, onChange, stem = "input", disabled, note, plain = false }: {
+export function InputForm({ fields, value, onChange, stem = "input", disabled, note, problem, plain = false }: {
   fields: InputField[];
   value: Obj;
   onChange: (next: Obj) => void;
   stem?: string;
   disabled?: boolean;
   note?: (f: InputField) => string | undefined;
+  /** What is wrong with the value, said at the field. */
+  problem?: (f: InputField) => string | undefined;
   /** For someone starting a run, not designing one (25.2): no placeholder names. */
   plain?: boolean;
 }) {
   const one = (f: InputField) => {
-    const n = note?.(f);
+    const n = note?.(f), wrong = problem?.(f);
     const cur = getPath(value, f.path);
     const held = cur.found ? cur.value : undefined;
     const fromWorkflow = f.has_default && preview(held) === preview(f.default) && preview(f.default) !== "";
@@ -312,6 +314,7 @@ export function InputForm({ fields, value, onChange, stem = "input", disabled, n
         {f.description && <p className="mb-1 text-xs text-slate-500">{f.description}</p>}
         <FieldInput field={f} value={held} disabled={disabled} stem={`${stem}-${f.path}`} onChange={(v) => onChange(setInputPath(value, f.path, v))} />
         {n && <p className="mt-1 text-xs text-slate-500">{n}</p>}
+        {wrong && <p role="alert" data-testid={`${stem}-problem-${f.path}`} className="mt-1 text-sm text-destructive [overflow-wrap:anywhere]">{wrong}</p>}
       </div>
     );
   };

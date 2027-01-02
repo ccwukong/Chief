@@ -38,6 +38,8 @@ export interface AgentRequest {
    * the default), `agent` passes none, so the CLI's configuration and its own approvals decide.
    */
   autonomy?: "full" | "agent";
+  /** 26.5: of the servers' tools, approve only those whose name says they read. For a CLI that asks about each one. */
+  mcpReads?: boolean;
   allowedTools?: string[];
   disallowedTools?: string[];
   permissionMode?: string;

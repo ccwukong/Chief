@@ -15,6 +15,8 @@ landing page and the release notes take it from the same place.
   already have changed something is never run again: it stops and says why.
 - **Ready.** A workflow's page, and a workflow Chief bot proposes, say whether it can run on this machine or name
   the one thing to fix. Run makes the same check first. It asks each model for one word, at most once a day.
+- **Links are opened before a run starts.** If your login cannot open a link you typed, the form says so at that field
+  and nothing starts. You can skip the check, or start anyway.
 - **A workflow remembers what you tell it.** Say "next time, leave out the closed tickets" on a run or on the workflow's
   page. It is kept for that workflow, with Undo, and every later run is told. The page lists what it remembers.
 - **A failed run explains itself** when Chief does not already know the cause. It only reads and changes nothing, and it
@@ -38,6 +40,8 @@ landing page and the release notes take it from the same place.
 
 ### Fixed
 
+- On Antigravity, a step that had only read from a server was not moved to the backup model.
+- A question asked where you had asked one before could open a second conversation.
 - A page your login cannot open was reported as an MCP server that is not available.
 - A step with only a model was sent to the default CLI even when that CLI does not have the model. It now runs on the CLI
   that has it.

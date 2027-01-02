@@ -15,6 +15,7 @@ import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
 import type { Workflow } from "../workflow/schema.ts";
 import { BACKUP_MODEL, checkModelRef, DEFAULT_MODEL, ownModels, withModel, workflowModel } from "../model-checks.ts";
+import { checkLinks, hasLinks } from "../links.ts";
 import { checkModels, checkReady } from "../ready.ts";
 import { addNote, changeNote } from "../workflow-notes.ts";
 import { generateTakeaway, takeawaysOn } from "../takeaway.ts";
@@ -357,6 +358,17 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const dir = wf?.base_dir ?? (typeof b.base_dir === "string" && b.base_dir ? expandHome(b.base_dir) : join(workspace(), parsed.workflow!.name));
     await ensureMcp(store, parsed.workflow!, dir, b.again ? 0 : 30_000);
     return c.json(await checkReady(store, parsed.workflow!, dir, wf?.id ?? null, { again: !!b.again }));
+  });
+  /** 26.5: { workflow } or { definition }, and { inputs }: whether the links in them open for the login the run will use. */
+  app.post("/api/workflows/links", async (c) => {
+    const b = await body(c);
+    const wf = typeof b.workflow === "string" ? wfOr404(b.workflow) : null;
+    const parsed = validateWorkflow(wf ? wf.definition : b.definition);
+    // A workflow that cannot run is refused by Start itself, in its own words.
+    if (!parsed.ok || !hasLinks(parsed.workflow!, b.inputs)) return c.json({ links: [] });
+    const dir = wf?.base_dir ?? join(workspace(), parsed.workflow!.name);
+    await ensureMcp(store, parsed.workflow!, dir, 30_000);
+    return c.json({ links: await checkLinks(store, parsed.workflow!, dir, b.inputs) });
   });
   app.post("/api/workflows/import", async (c) => {
     const b = await body(c);

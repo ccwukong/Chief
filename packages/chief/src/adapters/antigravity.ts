@@ -1,4 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { onlyReads } from "../agent-errors.ts";
 import { runProcess, which } from "../util/proc.ts";
 import { emptyUsage, redact, slugServer, type AdapterInfo, type AgentAdapter, type AgentRequest, type AgentResult, type McpWritePlan, type McpWriteRequest, type ModelChoice } from "./types.ts";
 
@@ -66,7 +69,18 @@ export class AntigravityAdapter implements AgentAdapter {
     // 18.11: a step gets agy's approve-everything flag, or nothing (agy's own mode and rules decide).
     if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions"); }
     else args.push("--mode", req.builtinTools === "default" || Array.isArray(req.builtinTools) ? "auto" : "plan");
+    // Plan mode refuses every server call nobody approved; these rules hold for this session only.
+    if (req.mcpReads) {
+      const allow = req.servers.flatMap((x) => this.toolsOf(x.config?.cli_name ?? x.name).filter(onlyReads).map((t) => `mcp(${x.config?.cli_name ?? x.name}/${t})`));
+      if (allow.length) args.push("--settings", JSON.stringify({ permissions: { allow } }));
+    }
     return args;
+  }
+
+  /** agy keeps one file per tool of a server it has connected to. */
+  private toolsOf(server: string): string[] {
+    const home = process.env.CHIEF_ANTIGRAVITY_HOME || join(homedir(), ".gemini", "antigravity-cli");
+    try { return readdirSync(join(home, "mcp", server)).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { return []; }
   }
 
   /** No per-run switch to hide a server (`agy mcp disable` is global), so scoping is by instruction. */

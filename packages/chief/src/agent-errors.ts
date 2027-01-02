@@ -25,6 +25,9 @@ const HARMLESS = new Set(["todowrite", "todoread", "update_plan", "todo_list", "
 const READS = new Set(["read", "get", "list", "search", "find", "fetch", "grep", "glob", "view", "lookup", "ls", "describe"]);
 const ACTS = new Set(["create", "update", "delete", "write", "edit", "send", "post", "add", "remove", "set", "move", "merge", "run", "execute", "apply", "publish", "upload", "submit", "comment", "reply", "close", "assign", "save", "mark", "put", "patch", "invite", "share", "approve", "cancel", "start", "trigger", "copy", "rename", "replace", "insert"]);
 
+/** The tool a call was for: Antigravity calls every server through one tool and names the real one in its input. */
+export const toolCalled = (name: string, input: unknown): string => name === "call_mcp_tool" ? String((input as any)?.ToolName ?? name) : name;
+
 /** True only for a tool whose name says it reads (`Read`, `mcp__x__get_page`, `github.list_issues`). Anything else may have changed something. */
 export function onlyReads(tool: string): boolean {
   const name = tool.split(/__|\.|\//).filter(Boolean).at(-1) ?? "";

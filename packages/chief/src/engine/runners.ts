@@ -23,7 +23,7 @@ import { agentFolder } from "../paths.ts";
 import { worktreeChanges } from "../worktree.ts";
 import { keepChanged, keptDir, snapshot } from "../files.ts";
 import { requestReview } from "../routed.ts";
-import { isAccessError, modelLabel, onlyReads, refusalOf, type StepFailure } from "../agent-errors.ts";
+import { isAccessError, modelLabel, onlyReads, refusalOf, toolCalled, type StepFailure } from "../agent-errors.ts";
 import { backupFor, modelFor, noteModel, sameModel, type ModelRef } from "../model-checks.ts";
 import { describeWindow, inWindow, nextWindowStart, windowNow } from "../util/window.ts";
 
@@ -146,7 +146,11 @@ function noteSwitch(ctx: Ctx, nr: NodeRunRow, sw: Switched) {
 
 /** Tools this step used that may have changed something; a CLI reports its calls as it makes them, its side effects only at the end. */
 function toolsThatMayAct(ctx: Ctx, nr: NodeRunRow): string[] {
-  const used = ctx.store.messages(ctx.runId, { nodeId: nr.node_id, kinds: ["tool_use"] }).filter((m) => m.node_run_id === nr.id).map((m) => String(m.meta?.name ?? "tool"));
+  const used = ctx.store.messages(ctx.runId, { nodeId: nr.node_id, kinds: ["tool_use"] }).filter((m) => m.node_run_id === nr.id).map((m) => {
+    let input: unknown;
+    try { input = JSON.parse(m.content); } catch { /* a call without input */ }
+    return toolCalled(String(m.meta?.name ?? "tool"), input);
+  });
   return [...new Set(used.filter((t) => !onlyReads(t)))];
 }
 

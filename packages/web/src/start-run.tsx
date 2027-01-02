@@ -1,5 +1,5 @@
 /** Starting a run in one step (25.2): at once when the workflow asks for nothing, else one form with a Start button. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, get, getPage } from "./api";
 import { AsyncButton, ErrorBox, go, PanelResizeHandle, readDraft, removeDraft, useRightPanelResize, writeDraft } from "./ui";
 import { getPath, InputForm, InputFormWithJson, isObject, mergeInputs, parseInputs, templateFromFields, type InputField, type Obj } from "./run-inputs";
@@ -17,8 +17,11 @@ export interface StartRequest {
   turn?: number;
   /** The fields of a workflow that is not stored yet: a proposal run once (25.4). */
   fields?: InputField[];
+  definition?: unknown;
 }
-interface OpenRequest extends StartRequest { fields: InputField[] }
+interface LinkCheck { path: string; url: string; state: "open" | "closed" | "unknown"; why?: string }
+/** `go`: Start was pressed already, on a card. */
+interface OpenRequest extends StartRequest { fields: InputField[]; go?: boolean }
 
 /** A field that keeps a run from starting. One nobody declared and nothing fills has no other way to say it is needed. */
 const needed = (fields: InputField[], v: unknown) => fields.filter((f) => {
@@ -26,6 +29,17 @@ const needed = (fields: InputField[], v: unknown) => fields.filter((f) => {
   const r = getPath(v, f.path);
   return !r.found || r.value == null || r.value === "";
 });
+
+const holdsLink = (inputs: Obj) => /"\s*https?:\/\//i.test(JSON.stringify(inputs));
+/** 26.5: the links a server would not open. A check that fails or finds nothing certain never holds a run up. */
+async function closedLinks(req: StartRequest, inputs: Obj): Promise<LinkCheck[]> {
+  if (!holdsLink(inputs)) return [];
+  const subject = req.definition ? { definition: req.definition } : { workflow: req.workflow };
+  return api<{ links: LinkCheck[] }>("POST", "/api/workflows/links", { ...subject, inputs }).then((r) => r.links.filter((l) => l.state === "closed")).catch(() => []);
+}
+
+const openForm = (detail: OpenRequest) => { window.dispatchEvent(new CustomEvent<OpenRequest>("chief:start-run", { detail })); };
+const fieldsOf = async (req: StartRequest): Promise<InputField[]> => req.fields ?? (await get(`/api/workflows/${encodeURIComponent(req.workflow)}`)).input_refs ?? [];
 
 async function begin(req: StartRequest, inputs: Obj) {
   const d = req.turn != null
@@ -39,13 +53,16 @@ async function begin(req: StartRequest, inputs: Obj) {
 
 /** Throws when the run is refused, for the caller to show where the button was. */
 export async function startRun(req: StartRequest): Promise<void> {
-  const fields: InputField[] = req.fields ?? (await get(`/api/workflows/${encodeURIComponent(req.workflow)}`)).input_refs ?? [];
+  const fields = await fieldsOf(req);
   if (!fields.length) return begin(req, req.inputs ?? {});
-  window.dispatchEvent(new CustomEvent<OpenRequest>("chief:start-run", { detail: { ...req, fields } }));
+  openForm({ ...req, fields });
 }
 
-/** Starts from a card whose values are complete, without the form. */
-export const startNow = (req: StartRequest) => begin(req, req.inputs ?? {});
+/** Starts from a card whose values are complete. With a link among them the form opens and starts it, so the check is seen and can be skipped. */
+export async function startNow(req: StartRequest): Promise<void> {
+  if (holdsLink(req.inputs ?? {})) return openForm({ ...req, fields: await fieldsOf(req), go: true });
+  return begin(req, req.inputs ?? {});
+}
 
 /** Mounted once, in the app shell. */
 export function StartRunHost() {
@@ -71,6 +88,11 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const stored = !req.turn || !!req.inputs;
+  const [closed, setClosed] = useState<LinkCheck[]>([]);
+  const [phase, setPhase] = useState<"checking" | "starting" | null>(null);
+  /** The press of Start being answered; a later press, or a change to the form, leaves an earlier check behind. */
+  const press = useRef(0);
+  useEffect(() => () => { press.current = -1; }, []);
 
   useEffect(() => {
     if (!stored) return;
@@ -86,6 +108,9 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
   const edit = (next: string) => {
     setText(next);
     setError(null);
+    setClosed([]);
+    setPhase(null);
+    press.current++;
     const v = parseInputs(next);
     if (!v || req.inputs) return;
     if (JSON.stringify(v) === JSON.stringify(defaults)) removeDraft(draftKey); else writeDraft(draftKey, v);
@@ -93,15 +118,26 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
   const fill = (values: Obj) => edit(JSON.stringify(mergeInputs(defaults, values), null, 2));
   const value = parseInputs(text);
   const missing = value ? needed(fields, value) : [];
-  const start = async () => {
+  const start = async (check: boolean) => {
     if (!value) return;
+    const mine = ++press.current;
     setError(null);
+    setPhase(check ? "checking" : "starting");
     try {
+      if (check) {
+        const found = await closedLinks(req, value);
+        if (press.current !== mine) return;
+        setClosed(found);
+        setPhase(found.length ? null : "starting");
+        if (found.length) return;
+      }
       if (keep) await api("POST", "/api/input-sets", { workflow, name: name.trim(), values: value });
       await begin(req, value);
       onClose();
-    } catch (e: any) { setError(e.message); }
+    } catch (e: any) { setError(e.message); setPhase(null); }
   };
+  const went = useRef(false);
+  useEffect(() => { if (req.go && !went.current && !missing.length) { went.current = true; void start(true); } }, []);
 
   return (
     <>
@@ -117,6 +153,7 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           <ErrorBox error={error} testid="start-run-error" />
+          {asJson && closed.length > 0 && <ErrorBox error={closed.map((l) => `${l.path}: ${l.why}`).join("\n")} testid="start-run-links" />}
           {(before || sets.length > 0) && (
             <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
               {before && <Button variant="outline" size="sm" type="button" data-testid="start-run-same" onClick={() => fill(before)}>Same as last time</Button>}
@@ -133,7 +170,7 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
             ? <InputFormWithJson fields={fields} text={text} setText={edit} stem="start-run-inputs" />
             : (
               <>
-                <InputForm fields={fields} value={value ?? {}} plain stem="start-run-inputs" onChange={(next) => edit(JSON.stringify(next, null, 2))} />
+                <InputForm fields={fields} value={value ?? {}} plain stem="start-run-inputs" problem={(f) => closed.filter((l) => l.path === f.path || l.path.startsWith(`${f.path}.`)).map((l) => l.why).join(" ") || undefined} onChange={(next) => edit(JSON.stringify(next, null, 2))} />
                 <Button variant="link" type="button" className="h-auto px-0 text-xs text-slate-500" data-testid="start-run-json" onClick={() => setAsJson(true)}>Edit as JSON</Button>
               </>
             )}
@@ -147,9 +184,10 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2.5">
-          <AsyncButton data-testid="start-run-start" variant="default" disabled={!value || missing.length > 0} onClick={start}>Start</AsyncButton>
+          <AsyncButton data-testid="start-run-start" variant="default" disabled={!value || missing.length > 0} busy={phase !== null} onClick={() => { void start(!closed.length); }}>{closed.length ? "Start anyway" : "Start"}</AsyncButton>
+          {phase === "checking" && <Button variant="outline" type="button" data-testid="start-run-skip" onClick={() => { void start(false); }}>Start without checking</Button>}
           <span className="min-w-0 text-xs text-slate-500" data-testid="start-run-hint">
-            {!value ? "The JSON needs fixing first" : missing.length ? `Still needed: ${missing.map((f) => f.label).join(", ")}` : ""}
+            {phase === "checking" ? "Checking that it can open what you gave it…" : !value ? "The JSON needs fixing first" : missing.length ? `Still needed: ${missing.map((f) => f.label).join(", ")}` : ""}
           </span>
         </div>
       </aside>

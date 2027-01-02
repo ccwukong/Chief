@@ -162,6 +162,16 @@ anything starts, naming the label and the path.
 A flat name (`prlink`, one segment) is the easiest to ask for in a form, and is what the designer
 offers first; a section per block is a convention, not a requirement.
 
+### Links are opened before the run starts
+
+Start opens each link typed into the form once, with the CLI, model and servers of the step that reads it. If
+a connected server answers that the item is not there, or that your login may not see it, the field says so and
+nothing starts: correct it, or press **Start anyway**. Anything less certain never stops a run. It is one short
+agent call (measured: about 10 s with Claude Code, 20 to 25 s with Antigravity), which may only read;
+**Start without checking** skips it, and a link that opened is not asked about again for a day. It covers values
+that are a link and nothing else, in the form and on a card from Chief, and not runs started by a
+schedule, a trigger, a saved data set or the command line. `CHIEF_READY_CHECK=off` turns it off.
+
 ## Templates
 
 `{{…}}` inserts a value. It is a lookup only: there are no expressions.

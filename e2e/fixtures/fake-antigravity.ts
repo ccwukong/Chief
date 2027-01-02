@@ -43,8 +43,14 @@ emit({ event: "init", conversation_id: id, init: { model, cwd: process.cwd(), to
 emit({ event: "step_update", step_update: { conversation_id: id, step_index: 0, state: "DONE", step_type: "user_input" } });
 if (s.crash) { console.error("fake-agy: simulated crash"); s.logEnd("crash"); await exitAfterFlush(1); }
 if (await s.sleep()) { s.logEnd("sigint"); await exitAfterFlush(130); }
+// `server_tool`: a call to a server's tool, which agy makes through one tool of its own.
+if (s.turn.server_tool) {
+  const tool = { name: "call_mcp_tool", parameters: { ServerName: "github", ToolName: s.turn.server_tool, Arguments: {} } };
+  emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "call_mcp_tool", tool_info: tool } });
+  emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "DONE", step_type: "tool", tool_name: "call_mcp_tool", tool_info: { ...tool, output: "x" } } });
+}
 if (s.turn.error) {
-  emit({ event: "result", result: { conversation_id: id, status: "ERROR", response: "", error: "simulated agent error" } });
+  emit({ event: "result", result: { conversation_id: id, status: "ERROR", response: "", error: s.turn.error_text ?? "simulated agent error" } });
   s.logEnd("error"); await exitAfterFlush(1);
 }
 emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "x" } } } });

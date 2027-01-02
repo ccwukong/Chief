@@ -60,7 +60,10 @@ test("E26.1-2 a step that may have changed something is not run again on any mod
   const then = (tool: string) => fake({ by_start: [{ tools: [{ name: tool, result: "ok" }], error: LIMIT }, { output: { ok: true } }] });
   chief.importWorkflow(one("reads", `Look. ${then("mcp__claude_ai_Slack__slack_search_public")}`));
   chief.importWorkflow(one("writes", `Post. ${then("mcp__claude_ai_Slack__slack_send_message")}`));
-  const srv = await chief.serve();
+  const agy = (tool: string) => fake({ server_tool: tool, error: true, error_text: LIMIT });
+  chief.importWorkflow(one("agy-reads", `Look. ${agy("pull_request_read")}`, "agent: antigravity, "));
+  chief.importWorkflow(one("agy-writes", `Post. ${agy("create_issue")}`, "agent: antigravity, "));
+  const srv = await chief.serve({ env: { CHIEF_ANTIGRAVITY_BIN: FAKE_ANTIGRAVITY } });
   try {
     await srv.api("PUT", "/api/settings", { "backup-model": HAIKU });
     await ends(chief, srv, await start(srv, "reads"), "completed");
@@ -69,6 +72,10 @@ test("E26.1-2 a step that may have changed something is not run again on any mod
     expect(models(chief), "one call, and no second").toHaveLength(3);
     expect(d.node_runs[0].error).toContain("slack_send_message");
     expect(d.node_runs[0].error).toContain("not run again on the backup model");
+    // Antigravity calls every server through one tool: what counts is the server's own tool.
+    const onHaiku = await start(srv, "agy-reads");
+    await chief.until(async () => models(chief).at(-1) === "claude:haiku" && (await srv.api("GET", `/api/runs/${onHaiku}`)).body.run.status !== "running");
+    expect((await ends(chief, srv, await start(srv, "agy-writes"), "failed")).node_runs[0].error).toContain("create_issue");
   } finally { await srv.stop(); }
 });
 
