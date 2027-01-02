@@ -505,7 +505,9 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               ? <Button asChild variant="default"><a data-testid="run-fix-go" href={d.fix.href}>{d.fix.label}</a></Button>
               : d.fix.action === "other-values" && !run.workflow_archived
                 ? <AsyncButton data-testid="run-fix-go" variant="default" onClick={async () => { setError(null); try { await startRun({ workflow: run.workflow_name, inputs: usedInputs }); } catch (e: any) { setError(e.message); } }}>{d.fix.label}</AsyncButton>
-                : <AsyncButton data-testid="run-fix-go" variant="default" onClick={resume}>Try again</AsyncButton>}
+                : d.fix.action === "allow"
+                  ? <AsyncButton data-testid="run-fix-go" variant="default" className="h-auto whitespace-normal py-2" onClick={async () => { setError(null); try { await api("POST", `/api/workflows/${encodeURIComponent(run.workflow_name)}/access`, { allow: d.fix.allow }); } catch (e: any) { setError(e.message); return; } await resume(); }}>{d.fix.label}</AsyncButton>
+                  : <AsyncButton data-testid="run-fix-go" variant="default" onClick={resume}>Try again</AsyncButton>}
           </div>
         </div>
       )}

@@ -261,9 +261,19 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
     } catch (e: any) { setRefineError(e.message); } finally { setRefining(false); }
   };
 
+  /** Back to one quiet line. */
+  const rest = () => { setFolded(true); setUsed(false); input.current?.blur(); };
+  // Opened on the canvas and not used: a press anywhere else puts it away. A conversation stays until it is hidden.
+  const unusedDock = variant === "dock" && used && folded && !pending && !away;
+  useEffect(() => {
+    if (!unusedDock) return;
+    const onPress = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) rest(); };
+    document.addEventListener("pointerdown", onPress);
+    return () => document.removeEventListener("pointerdown", onPress);
+  }, [unusedDock]);
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void ask(question); }
-    if (e.key === "Escape") { if (historyOpen) setHistoryOpen(false); else if (onClose) onClose(); else if (designing != null) setFolded(true); }
+    if (e.key === "Escape") { if (historyOpen) setHistoryOpen(false); else if (onClose) onClose(); else if (designing != null) rest(); }
   };
 
   const put = (t: Turn, side: "before" | "after") => {
@@ -284,7 +294,9 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
     : ["Which runs failed, and why?", "What is waiting for me?", "What do my workflows do?"];
   const offered = !busy && !folded && turns.at(-1)?.role === "assistant" ? turns.at(-1)!.meta?.options ?? null : null;
   const shown = (!folded && turns.length > 0) || !!pending || away;
-  const open = used || shown || !!question.trim();
+  // On the canvas typed text does not keep it large: the line holds it until the person comes back.
+  const open = used || shown || (variant !== "dock" && !!question.trim());
+  const resting = variant === "dock" && !open;
 
   const history = (
     <span className="relative">
@@ -325,8 +337,9 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
   return (
     <>
       <div ref={box} data-testid="assistant-panel" data-variant={variant} data-place={place} data-run={runId ?? ""} data-designing={designing ?? undefined} data-open={open}
-        role="group" aria-label={variant === "dialog" ? "Ask, or say what you want done" : placeholder} className="min-w-0">
-          {shown && <div ref={list} data-testid="assistant-conversation" className={`space-y-2 overflow-auto pb-2 ${variant === "inline" ? "" : variant === "dock" ? "max-h-[40vh]" : "max-h-[55vh]"}`}>
+        role="group" aria-label={variant === "dialog" ? "Ask, or say what you want done" : placeholder}
+        className={variant !== "dock" ? "min-w-0" : `pointer-events-auto mx-auto min-w-0 rounded-lg border border-slate-300 bg-surface ${open ? "max-w-2xl p-3 shadow-xl" : "max-w-md p-1 shadow-md"}`}>
+          {shown && <div ref={list} data-testid="assistant-conversation" className={`space-y-2 overflow-auto pb-2 ${variant === "inline" ? "" : variant === "dock" ? "max-h-[28vh] lg:max-h-[40vh]" : "max-h-[55vh]"}`}>
             {turns.map((t, i) => t.role === "user" ? (
               <div key={t.id} data-testid="assistant-turn-user" data-index={i}
                 className="ml-8 whitespace-pre-wrap rounded-lg bg-slate-200 px-3 py-1.5 text-sm text-slate-900 dark:bg-slate-700 dark:text-slate-100">{t.text}
@@ -511,16 +524,16 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
             )}
           </div>}
 
-          <div>
+          <div className={resting ? "flex items-center gap-1" : undefined}>
             <ErrorBox error={error} testid="assistant-error" />
             {folded && turns.length > 0 && !busy && (
-              <Button variant="link" type="button" className="mb-1.5 h-auto px-0 text-xs text-slate-500" data-testid="assistant-unfold" onClick={() => setFolded(false)}>Show what was said here</Button>
+              <Button variant="link" type="button" className={`h-auto text-xs text-slate-500 ${resting ? "order-last shrink-0 px-2" : "mb-1.5 px-0"}`} data-testid="assistant-unfold" title="Show what was said here" onClick={() => setFolded(false)}>{resting ? "Last answer" : "Show what was said here"}</Button>
             )}
             {used && turns.length === 0 && !busy && place !== "today" && (
               // `whitespace-normal` overrides Button's `whitespace-nowrap`: suggestions are whole sentences.
-              <div className="mb-2 flex flex-col gap-1">
-                {suggestions.map((s, i) => (
-                  <Button variant="outline" className="h-auto w-full justify-start whitespace-normal rounded-lg border border-slate-300 px-2.5 py-1.5 text-left text-sm leading-snug" key={s} type="button" data-testid={`assistant-suggestion-${i}`} onClick={() => ask(s)}>{s}</Button>
+              <div className={`mb-2 flex gap-1 ${variant === "dock" ? "flex-wrap" : "flex-col"}`}>
+                {suggestions.slice(0, variant === "dock" ? 3 : undefined).map((s, i) => (
+                  <Button variant="outline" className={`h-auto justify-start whitespace-normal rounded-lg border border-slate-300 text-left leading-snug ${variant === "dock" ? "px-2 py-1 text-xs" : "w-full px-2.5 py-1.5 text-sm"}`} key={s} type="button" data-testid={`assistant-suggestion-${i}`} onClick={() => ask(s)}>{s}</Button>
                 ))}
               </div>
             )}
@@ -536,7 +549,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
               </div>
             )}
             <Textarea ref={input} data-testid={boxTestid} data-bot-box="" rows={1} autoFocus={autoFocus} aria-label={placeholder} onFocus={() => setUsed(true)}
-              className={`block w-full resize-none ${place === "today" ? "text-base" : "text-sm leading-5"}`} style={{ minHeight: place === "today" ? "4rem" : open ? "3.75rem" : "2.25rem", maxHeight: "33vh" }}
+              className={`block w-full resize-none ${resting ? "border-0 shadow-none" : ""} ${place === "today" ? "text-base" : "text-sm leading-5"}`} style={{ minHeight: place === "today" ? "4rem" : open ? "3.75rem" : "2.25rem", maxHeight: "33vh" }}
               placeholder={offered ? "Your own answer…" : placeholder}
               value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={onKey} disabled={busy} />
             {matches?.(question)}
@@ -590,7 +603,7 @@ export function Assistant({ place, variant, runId = null, designing = null, plac
                 </Button>
               )}
               <span className="min-w-0 flex-1 text-2xs text-slate-500">{place === "today" && !shown ? "Chief finds the workflow, or puts one together. Nothing runs until you press Start." : ""}</span>
-              {shown && !busy && designing != null && <Button variant="ghost" size="sm" type="button" className="h-7 px-1.5 text-2xs text-slate-600" data-testid="assistant-close" onClick={() => setFolded(true)}>Hide</Button>}
+              {shown && !busy && designing != null && <Button variant="ghost" size="sm" type="button" className="h-7 px-1.5 text-2xs text-slate-600" data-testid="assistant-close" onClick={rest}>Hide</Button>}
               {/* "Stop", not "Cancel": Cancel means a run is finished for good (15.90); here the thread goes on. */}
               {busy
                 ? <AsyncButton data-testid="assistant-cancel" variant="outline" className="shrink-0" busy={stopping} onClick={async () => { setStopping(true); await stop(); setStopping(false); }} title="Stop this answer. The conversation stays: ask something else straight after">Stop</AsyncButton>

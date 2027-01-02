@@ -1,6 +1,7 @@
 /** Whether a workflow would start and keep going on this machine, or the one thing to fix first (26.2). */
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { accessItems, allowedFor, cliDecides, type Allow } from "./access.ts";
 import { adapterBin, getAdapter, resolveServers } from "./adapters/index.ts";
 import { agentLabel, modelLabel, refusalOf, signInCommand, type Refusal } from "./agent-errors.ts";
 import { preflight, workFolder } from "./engine/engine.ts";
@@ -11,9 +12,9 @@ import type { Store } from "./store/store.ts";
 import { leafSteps } from "./workflow/load.ts";
 import type { Workflow } from "./workflow/schema.ts";
 
-export interface ReadyItem { text: string; label?: string; href?: string; command?: string }
+export interface ReadyItem { text: string; label?: string; href?: string; command?: string; allow?: Allow }
 /** `blocked`: it would fail. `attention`: it may. `unknown`: a model gave no clear answer. `off`: not checked (`CHIEF_READY_CHECK=off`). */
-export interface Ready { state: "ready" | "blocked" | "attention" | "unknown" | "off"; items: ReadyItem[] }
+export interface Ready { state: "ready" | "blocked" | "attention" | "unknown" | "off"; items: ReadyItem[]; allowed?: Allow[] }
 
 const checksOff = () => process.env.CHIEF_READY_CHECK === "off";
 
@@ -126,12 +127,16 @@ function environmentItem(error: string): ReadyItem {
 
 /** The caller has read the servers first (`ensureMcp`). */
 export async function checkReady(store: Store, wf: Workflow, ownDir: string, workflowId: number | null, o: { again?: boolean } = {}): Promise<Ready> {
+  return { ...(await readyState(store, wf, ownDir, workflowId, o)), allowed: cliDecides(store) ? allowedFor(store, workflowId) : [] };
+}
+
+async function readyState(store: Store, wf: Workflow, ownDir: string, workflowId: number | null, o: { again?: boolean }): Promise<Ready> {
   const env = preflight(store, wf, resolve(ownDir), workflowId).errors.map(environmentItem);
   if (checksOff()) return { state: "off", items: env };
   const models = await checkModels(store, wf, o);
   const blocked = [...env, ...models.blocked];
   if (blocked.length) return { state: "blocked", items: blocked };
-  const servers = missingServers(store, wf, ownDir);
+  const servers: ReadyItem[] = [...accessItems(store, wf, workflowId, workFolder(wf, ownDir)).map(({ text, allow, label }) => ({ text, allow, label })), ...missingServers(store, wf, ownDir)];
   if (servers.length) return { state: "attention", items: [...servers, ...models.covered] };
   if (models.unknown.length) return { state: "unknown", items: [...models.covered, { text: `${models.unknown.join(" and ")} gave no clear answer to a test, so Chief cannot say whether it will run.` }] };
   return { state: "ready", items: models.covered };

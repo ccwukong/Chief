@@ -557,6 +557,7 @@ The record contains whatever the agents read (for example Slack messages). It st
   CLI's own, set up in that CLI, and Chief passes the CLI's approve-everything flag, so a step can edit
   files, run commands and use the web with nobody asked. **Settings › General › Permissions**
   switches every step to the CLI's own rules instead, where anything that would ask is refused.
+  A workflow's page names a step that would be refused, and one button allows it for that workflow only.
 - **One switch turns a step's tools off.** `tools: none` (a checkbox in the designer) gives that step no
   files, commands or web, whatever Permissions says: use it for a step that reads text you do not
   control (Slack, pull requests, web pages). It is fully off on Claude Code, read only on Antigravity,

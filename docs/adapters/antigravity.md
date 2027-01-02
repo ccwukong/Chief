@@ -75,3 +75,11 @@ agy calls every server through its tool `call_mcp_tool`; the real name is in the
 
 - The behaviour on SIGINT (pause). The fake CLI covers Chief's side.
 - Whether `agy mcp list` includes servers that come from plugins.
+
+## Web search without approve-everything (26.10)
+
+Checked 2027-01-02, headless: `search_web` is refused with `permission check failed for custom "tool:search_web": user
+denied permission for custom(tool:search_web)`. Neither `custom(tool:search_web)` nor `custom(search_web)` in
+`--settings` lets it through, and the permissions page lists no action for it. Chief therefore offers
+`--dangerously-skip-permissions` for that one workflow, and says so on the button. `command(*)`, `write_file(*)` and
+`mcp(<server>/*)` are documented rules; Chief passes them when they were allowed, but they were not run here.

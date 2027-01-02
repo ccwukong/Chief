@@ -4,6 +4,7 @@ import { api, get, getPage } from "./api";
 import { AsyncButton, ErrorBox, go, PanelResizeHandle, readDraft, removeDraft, useRightPanelResize, writeDraft } from "./ui";
 import { getPath, InputForm, InputFormWithJson, isObject, mergeInputs, parseInputs, templateFromFields, type InputField, type Obj } from "./run-inputs";
 import { type InputSet } from "./input-sets";
+import { ALLOWED } from "./ready";
 import { Button } from "./components/ui/button";
 import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
@@ -21,7 +22,8 @@ export interface StartRequest {
 }
 interface LinkCheck { path: string; url: string; state: "open" | "closed" | "unknown"; why?: string }
 /** `go`: Start was pressed already, on a card. */
-interface OpenRequest extends StartRequest { fields: InputField[]; go?: boolean }
+interface OpenRequest extends StartRequest { fields: InputField[]; go?: boolean; access?: AccessItem[] }
+interface AccessItem { step: string; text: string; allow: string }
 
 /** A field that keeps a run from starting. One nobody declared and nothing fills has no other way to say it is needed. */
 const needed = (fields: InputField[], v: unknown) => fields.filter((f) => {
@@ -38,6 +40,9 @@ async function closedLinks(req: StartRequest, inputs: Obj): Promise<LinkCheck[]>
   return api<{ links: LinkCheck[] }>("POST", "/api/workflows/links", { ...subject, inputs }).then((r) => r.links.filter((l) => l.state === "closed")).catch(() => []);
 }
 
+/** 26.10: what a step needs that its CLI would refuse. Known at once, so it is asked before anything else. */
+const accessOf = (req: StartRequest): Promise<AccessItem[]> => req.definition ? Promise.resolve([]) : get<{ items: AccessItem[] }>(`/api/workflows/${encodeURIComponent(req.workflow)}/access`).then((r) => r.items).catch(() => []);
+
 const openForm = (detail: OpenRequest) => { window.dispatchEvent(new CustomEvent<OpenRequest>("chief:start-run", { detail })); };
 const fieldsOf = async (req: StartRequest): Promise<InputField[]> => req.fields ?? (await get(`/api/workflows/${encodeURIComponent(req.workflow)}`)).input_refs ?? [];
 
@@ -53,13 +58,15 @@ async function begin(req: StartRequest, inputs: Obj) {
 
 /** Throws when the run is refused, for the caller to show where the button was. */
 export async function startRun(req: StartRequest): Promise<void> {
-  const fields = await fieldsOf(req);
-  if (!fields.length) return begin(req, req.inputs ?? {});
-  openForm({ ...req, fields });
+  const [fields, access] = await Promise.all([fieldsOf(req), accessOf(req)]);
+  if (!fields.length && !access.length) return begin(req, req.inputs ?? {});
+  openForm({ ...req, fields, access });
 }
 
 /** Starts from a card whose values are complete. With a link among them the form opens and starts it, so the check is seen and can be skipped. */
 export async function startNow(req: StartRequest): Promise<void> {
+  const access = await accessOf(req);
+  if (access.length) return openForm({ ...req, fields: await fieldsOf(req), access });
   if (holdsLink(req.inputs ?? {})) return openForm({ ...req, fields: await fieldsOf(req), go: true });
   return begin(req, req.inputs ?? {});
 }
@@ -88,6 +95,14 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const stored = !req.turn || !!req.inputs;
+  const [access, setAccess] = useState<AccessItem[]>(req.access ?? []);
+  const allows = access.some((a) => a.allow === "everything") ? ["everything"] : [...new Set(access.map((a) => a.allow))];
+  const allowAndStart = async () => {
+    setError(null);
+    try { for (const allow of allows) await api("POST", `/api/workflows/${encodeURIComponent(workflow)}/access`, { allow }); } catch (e: any) { setError(e.message); return; }
+    setAccess([]);
+    void start(true);
+  };
   const [closed, setClosed] = useState<LinkCheck[]>([]);
   const [phase, setPhase] = useState<"checking" | "starting" | null>(null);
   /** The press of Start being answered; a later press, or a change to the form, leaves an earlier check behind. */
@@ -154,7 +169,10 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           <ErrorBox error={error} testid="start-run-error" />
           {asJson && closed.length > 0 && <ErrorBox error={closed.map((l) => `${l.path}: ${l.why}`).join("\n")} testid="start-run-links" />}
-          {(before || sets.length > 0) && (
+          {access.length > 0 && (
+            <div data-testid="start-run-access" className="mb-3 space-y-1 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 [overflow-wrap:anywhere]">{access.map((a) => <p key={a.step + a.text}>{a.text}</p>)}</div>
+          )}
+          {fields.length > 0 && (before || sets.length > 0) && (
             <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
               {before && <Button variant="outline" size="sm" type="button" data-testid="start-run-same" onClick={() => fill(before)}>Same as last time</Button>}
               {sets.length > 0 && (
@@ -166,7 +184,7 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
               )}
             </div>
           )}
-          {asJson
+          {!fields.length ? null : asJson
             ? <InputFormWithJson fields={fields} text={text} setText={edit} stem="start-run-inputs" />
             : (
               <>
@@ -174,7 +192,7 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
                 <Button variant="link" type="button" className="h-auto px-0 text-xs text-slate-500" data-testid="start-run-json" onClick={() => setAsJson(true)}>Edit as JSON</Button>
               </>
             )}
-          {stored && (
+          {stored && fields.length > 0 && (
             <div className="mt-4 border-t border-slate-200 pt-3">
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <Checkbox data-testid="start-run-keep" checked={keep} onCheckedChange={(v) => setKeep(!!v)} /> Keep these values for next time
@@ -184,7 +202,8 @@ function StartRunPanel({ req, onClose }: { req: OpenRequest; onClose: () => void
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2.5">
-          <AsyncButton data-testid="start-run-start" variant="default" disabled={!value || missing.length > 0} busy={phase !== null} onClick={() => { void start(!closed.length); }}>{closed.length ? "Start anyway" : "Start"}</AsyncButton>
+          {access.length > 0 && <AsyncButton data-testid="start-run-allow" variant="default" className="h-auto whitespace-normal py-2" disabled={!value || missing.length > 0 || phase !== null} onClick={allowAndStart}>Allow {allows.map((a) => ALLOWED[a]).join(" and ")}, and start</AsyncButton>}
+          <AsyncButton data-testid="start-run-start" variant={access.length ? "outline" : "default"} disabled={!value || missing.length > 0} busy={phase !== null} onClick={() => { void start(!closed.length); }}>{closed.length || access.length ? "Start anyway" : "Start"}</AsyncButton>
           {phase === "checking" && <Button variant="outline" type="button" data-testid="start-run-skip" onClick={() => { void start(false); }}>Start without checking</Button>}
           <span className="min-w-0 text-xs text-slate-500" data-testid="start-run-hint">
             {phase === "checking" ? "Checking that it can open what you gave it…" : !value ? "The JSON needs fixing first" : missing.length ? `Still needed: ${missing.map((f) => f.label).join(", ")}` : ""}

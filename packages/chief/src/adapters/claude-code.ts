@@ -21,6 +21,7 @@ const ACTING_TOOLS = [
   "ScheduleWakeup", "SendMessage", "ShareOnboardingGuide",
 ];
 const READ_TOOLS = ["Read", "Grep", "Glob"];
+const ALLOW_TOOLS: Record<string, string[]> = { web: ["WebSearch", "WebFetch"], commands: ["Bash"], files: ["Edit", "Write", "NotebookEdit"] };
 
 export const MCP_PROBE_PROMPT = "chief-mcp-probe: reply with the single word ok";
 
@@ -232,7 +233,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // left to Claude Code's own prompting is a tool that is denied. The user's own deny rules still apply.
     // 18.11: a step's built-in tools and permissions are Claude Code's own; Chief adds no rule, only, with full autonomy,
     // the CLI's approve-everything flag. The MCP rules above still pick the step's servers.
-    if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions"); }
+    if (req.builtinTools === "agent") {
+      if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions");
+      for (const a of req.allow ?? []) allowed.push(...(ALLOW_TOOLS[a] ?? []));
+    }
     else if (req.builtinTools === "default") allowed.push(...ACTING_TOOLS, ...READ_TOOLS);
     else if (req.builtinTools === "read-only" && req.readScope) {
       // 18.9: reading only under the given folders. The bare tool names are neither allowed nor denied: a deny rule

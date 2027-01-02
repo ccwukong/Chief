@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
 import { detectProviders, enabledProviders, providerLocated } from "./providers.ts";
 import { concurrencyBlock, describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
+import { allowedFor, offerFor, refusalText, WORDS } from "./access.ts";
 import { agentLabel, fixFor, signInCommand, type Fix, type StepFailure } from "./agent-errors.ts";
 import { BACKUP_MODEL, defaultModel, modelFor, recentModels, type ModelRef } from "./model-checks.ts";
 import { removeWorktree } from "./worktree.ts";
@@ -615,12 +616,17 @@ export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
 }
 
 /** 26.3: the one thing to do about a failed run, when Chief knows what stopped it. */
-function runFix(store: Store, run: { id: number; status: string; definition: any }): (Fix & { step: string }) | null {
+function runFix(store: Store, run: { id: number; workflow_id: number; status: string; definition: any }): (Fix & { step: string }) | null {
   if (run.status !== "failed") return null;
   const nr = store.nodeRuns(run.id).findLast((n) => n.status === "failed" && n.state?.failure);
   if (!nr) return null;
   const f = nr.state.failure as StepFailure;
-  return { step: nr.node_id, ...fixFor(f, nr.node_id, { backup: !!store.getSetting(BACKUP_MODEL, null), bin: adapterBin(store, f.agent), hasInputs: describeInputs(run.definition).length > 0 }) };
+  if (f.kind === "permission") {
+    const step = nr.node_id, need = f.need!, offer = offerFor(f.agent, need, allowedFor(store, run.workflow_id));
+    const text = `${refusalText(step, f.agent, need, offer, false)} The steps before it are kept.`;
+    return { step, text, ...(offer ? { label: `Allow ${WORDS[offer]} for this workflow and continue`, action: "allow" as const, allow: offer } : { label: "Try again", action: "resume" as const }) };
+  }
+  return { step: nr.node_id, ...fixFor(f as Parameters<typeof fixFor>[0], nr.node_id, { backup: !!store.getSetting(BACKUP_MODEL, null), bin: adapterBin(store, f.agent), hasInputs: describeInputs(run.definition).length > 0 }) };
 }
 
 /** Run detail as shown by `chief runs show` and the web UI. */

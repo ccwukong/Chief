@@ -224,6 +224,7 @@ export class Store {
     const r = this.db.query("SELECT script_hash FROM workflow__script_approvals WHERE workflow_id = ? AND node_id = ?").get(workflowId, nodeId) as any;
     return r?.script_hash ?? null;
   }
+  removeApproval(workflowId: number, nodeId: string) { this.db.run("DELETE FROM workflow__script_approvals WHERE workflow_id = ? AND node_id = ?", [workflowId, nodeId]); }
   setApproval(workflowId: number, nodeId: string, hash: string) {
     this.db.run("INSERT INTO workflow__script_approvals (workflow_id, node_id, script_hash, approved_at) VALUES (?, ?, ?, ?) ON CONFLICT(workflow_id, node_id) DO UPDATE SET script_hash = excluded.script_hash, approved_at = excluded.approved_at", [workflowId, nodeId, hash, now()]);
   }

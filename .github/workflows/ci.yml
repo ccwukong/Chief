@@ -107,8 +107,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
 
       - run: npx playwright test
-        env:
-          CHIEF_E2E_HEADLESS: "1"
 
       - name: Keep what failed
         if: failure()

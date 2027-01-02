@@ -858,6 +858,8 @@ function DesignerInner({ name }: { name: string | null }) {
           </EntryContext.Provider></DefsContext.Provider>
           {nodes.length === 0 && loadingName && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400" data-testid="canvas-loading">Loading {loadingName}…</div>}
           {nodes.length === 0 && !loadingName && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400" data-testid="canvas-empty">Drag a building block here.</div>}
+          {/* 26.9: over the canvas and nothing else, clear of the zoom buttons, so the panel keeps its whole height. */}
+          <div data-testid="designer-ask" className="pointer-events-none absolute bottom-3 left-14 right-3 z-10"><Assistant place={`workflow:${name ?? ""}`} variant="dock" designing={name ?? ""} placeholder={name ? "Change this workflow, or ask about it…" : "Say what the workflow should do…"} /></div>
         </div>
 
         <div data-testid="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabIndex={0}
@@ -1109,9 +1111,6 @@ function DesignerInner({ name }: { name: string | null }) {
           </aside>
         </>
       )}
-      <div data-testid="designer-ask" className="shrink-0 border-t border-slate-200 bg-surface px-4 py-2">
-        <div className="mx-auto max-w-3xl"><Assistant place={`workflow:${name ?? ""}`} variant="dock" designing={name ?? ""} placeholder={name ? "Change this workflow, or ask about it…" : "Say what the workflow should do…"} /></div>
-      </div>
       {importOpen && (
         <Modal title="Import a workflow" testid="import-modal" onClose={() => setImportOpen(false)}>
           <Tabs value={importTab} onValueChange={(v) => { setImportTab(v as "template" | "yaml"); setImportErrors([]); }}>

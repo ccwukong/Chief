@@ -35,19 +35,20 @@ export default defineConfig({
   fullyParallel: true,
   workers: 4,
   reporter: [["list"]],
-  // Browser cases run headed (a visible Chromium window) by default; CHIEF_E2E_HEADLESS=1 hides it.
+  // No window opens unless it is asked for: CHIEF_E2E_HEADED=1 (or --headed) shows the browser.
   // Cases that call the real agent CLI are opt-in: CHIEF_E2E_REAL=1.
   grepInvert: process.env.CHIEF_E2E_REAL ? undefined : /@real/,
-  use: { browserName: "chromium", headless: !!process.env.CHIEF_E2E_HEADLESS, trace: "retain-on-failure" },
+  use: { browserName: "chromium", headless: !process.env.CHIEF_E2E_HEADED, trace: "retain-on-failure" },
   projects: [
     { name: "cli-api", testIgnore: [/ui\.spec\.ts$/, /e2e\/desktop\//] },
     // Browser cases drag things with the mouse. Each file runs its cases one after another, so at
     // most two visible windows compete for the pointer; more than that made drags miss.
     { name: "browser", testMatch: /ui\.spec\.ts$/, fullyParallel: false },
+    // Electron has no hidden mode, so locally these are left out unless windows were asked for.
     // The desktop app: Electron windows, one case after another (they share one build and one pointer).
     // The app is macOS only (dev plan §3), so Linux CI does not run these cases. The allowance is five
     // minutes because the .dmg cases build the image, and that build may now wait out a volume macOS is
     // still releasing and, failing that, make one fresh image (15.31) — patience the case never asserts.
-    ...(process.platform === "darwin" ? [{ name: "desktop", testMatch: /e2e\/desktop\/.*\.spec\.ts$/, fullyParallel: false, timeout: 300_000 }] : []),
+    ...(process.platform === "darwin" && (process.env.CI || process.env.CHIEF_E2E_HEADED) ? [{ name: "desktop", testMatch: /e2e\/desktop\/.*\.spec\.ts$/, fullyParallel: false, timeout: 300_000 }] : []),
   ],
 });

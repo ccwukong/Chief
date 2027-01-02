@@ -15,6 +15,7 @@ import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
 import type { Workflow } from "../workflow/schema.ts";
 import { BACKUP_MODEL, checkModelRef, DEFAULT_MODEL, ownModels, withModel, workflowModel } from "../model-checks.ts";
+import { accessItems, allowedFor, allowFor, ALLOWS, cliDecides, takeBack, WORDS, type Allow } from "../access.ts";
 import { checkLinks, hasLinks } from "../links.ts";
 import { checkModels, checkReady } from "../ready.ts";
 import { addNote, changeNote } from "../workflow-notes.ts";
@@ -358,6 +359,24 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const dir = wf?.base_dir ?? (typeof b.base_dir === "string" && b.base_dir ? expandHome(b.base_dir) : join(workspace(), parsed.workflow!.name));
     await ensureMcp(store, parsed.workflow!, dir, b.again ? 0 : 30_000);
     return c.json(await checkReady(store, parsed.workflow!, dir, wf?.id ?? null, { again: !!b.again }));
+  });
+  /** 26.10: what its steps need that their CLI would refuse, and what the person allowed it. Asks no CLI. */
+  const access = (name: string) => {
+    const wf = wfOr404(name);
+    return { allowed: cliDecides(store) ? allowedFor(store, wf.id) : [], items: accessItems(store, wf.definition, wf.id, wf.base_dir ?? process.cwd()) };
+  };
+  app.get("/api/workflows/:name/access", (c) => c.json(access(c.req.param("name"))));
+  const allowOf = (v: unknown) => { if (!ALLOWS.includes(v as Allow)) throw new EngineError(`\`allow\` is one of ${ALLOWS.join(", ")}`); return v as Allow; };
+  app.post("/api/workflows/:name/access", async (c) => {
+    const allow = allowOf((await body(c)).allow), wf = wfOr404(c.req.param("name"));
+    allowFor(store, wf.id, allow);
+    log(`workflow "${wf.name}" was allowed ${WORDS[allow]}`);
+    return c.json(access(wf.name));
+  });
+  app.delete("/api/workflows/:name/access/:allow", (c) => {
+    const wf = wfOr404(c.req.param("name"));
+    takeBack(store, wf.id, allowOf(c.req.param("allow")));
+    return c.json(access(wf.name));
   });
   /** 26.5: { workflow } or { definition }, and { inputs }: whether the links in them open for the login the run will use. */
   app.post("/api/workflows/links", async (c) => {

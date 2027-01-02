@@ -71,8 +71,8 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
 
 - **Runner:** Playwright Test for all e2e cases, including CLI and API cases that need no browser.
   Browser cases (Phase 6) run against the real server and the built web UI.
-- **Headed by default.** Browser cases open a visible Chromium window so the run can be watched.
-  Set `CHIEF_E2E_HEADLESS=1` only where there is no display (CI).
+- **Headless by default.** No case opens a window unless the user asks to watch: then set
+  `CHIEF_E2E_HEADED=1`. The desktop cases always open Electron windows, so outside CI they run only with it.
 - **Layout:** `e2e/phase-<n>/*.spec.ts`. Test titles start with the case ID from the test plan,
   e.g. `E1.6-1 select gate pauses the run`.
 - **Isolation:** every test gets its own `CHIEF_HOME` under `e2e/.tmp/`, so tests never touch the real `~/.chief/`.

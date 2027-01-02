@@ -40,6 +40,8 @@ export interface AgentRequest {
   autonomy?: "full" | "agent";
   /** 26.5: of the servers' tools, approve only those whose name says they read. For a CLI that asks about each one. */
   mcpReads?: boolean;
+  /** 26.10, with `autonomy: "agent"`: what the person allowed this workflow on top of the CLI's own rules, for this session. */
+  allow?: ("web" | "commands" | "files" | "servers" | "everything")[];
   allowedTools?: string[];
   disallowedTools?: string[];
   permissionMode?: string;

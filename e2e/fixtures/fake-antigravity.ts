@@ -49,6 +49,16 @@ if (s.turn.server_tool) {
   emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "call_mcp_tool", tool_info: tool } });
   emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "DONE", step_type: "tool", tool_name: "call_mcp_tool", tool_info: { ...tool, output: "x" } } });
 }
+// `refused`: a tool nobody allowed, refused as agy does in print mode unless it was started to approve everything.
+if (s.turn.refused && !argv.includes("--dangerously-skip-permissions")) {
+  const info = { name: s.turn.refused, parameters: { query: "x" } };
+  emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: s.turn.refused, tool_info: info } });
+  emit({ event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "ERROR", step_type: "tool", tool_name: s.turn.refused, tool_info: { ...info, error: { type: "TOOL_ERROR", message: `permission check failed for custom "tool:${s.turn.refused}": user denied permission for custom(tool:${s.turn.refused})` } } } });
+  // The real one goes on for a while, trying other ways.
+  if (s.turn.then_ms) { const until = Date.now() + s.turn.then_ms; while (Date.now() < until) await new Promise((r) => setTimeout(r, 50)); }
+  emit({ event: "result", result: { conversation_id: id, status: "SUCCESS", response: "", num_turns: 1, usage } });
+  s.logEnd("refused"); await exitAfterFlush(0);
+}
 if (s.turn.error) {
   emit({ event: "result", result: { conversation_id: id, status: "ERROR", response: "", error: s.turn.error_text ?? "simulated agent error" } });
   s.logEnd("error"); await exitAfterFlush(1);

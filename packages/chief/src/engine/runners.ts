@@ -23,7 +23,8 @@ import { agentFolder } from "../paths.ts";
 import { worktreeChanges } from "../worktree.ts";
 import { keepChanged, keptDir, snapshot } from "../files.ts";
 import { requestReview } from "../routed.ts";
-import { isAccessError, modelLabel, onlyReads, refusalOf, toolCalled, type StepFailure } from "../agent-errors.ts";
+import { allowedFor, cliDecides, needOfTool, needsOf, noteAccess, refusedTool, type Need } from "../access.ts";
+import { agentLabel, isAccessError, modelLabel, onlyReads, refusalOf, toolCalled, type StepFailure } from "../agent-errors.ts";
 import { backupFor, modelFor, noteModel, sameModel, type ModelRef } from "../model-checks.ts";
 import { describeWindow, inWindow, nextWindowStart, windowNow } from "../util/window.ts";
 
@@ -276,7 +277,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     } catch (e: any) { return String(e?.message ?? e); }
   };
   /** A failure Chief can name keeps its kind, for the run page's one button (26.3). */
-  const failAs = (kind: StepFailure["kind"], error: string, server?: string) => setStatus(ctx, nr, "failed", { error, state: { ...(nr.state ?? {}), failure: { kind, agent: on.agent, model: on.model, ...(server ? { server } : {}) } satisfies StepFailure } });
+  const failAs = (kind: StepFailure["kind"], error: string, server?: string, need?: Need) => setStatus(ctx, nr, "failed", { error, state: { ...(nr.state ?? {}), failure: { kind, agent: on.agent, model: on.model, ...(server ? { server } : {}), ...(need ? { need } : {}) } satisfies StepFailure } });
   let on: ReturnType<typeof useModel>;
   try { on = useModel(own); } catch (e: any) { return fail(ctx, nr, e.message); }
 
@@ -342,18 +343,25 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
 
   const cwd = state().cwd ?? agentFolder(node, ctx.baseDir);
   // 18.11: a step's tools and permissions are the agent CLI's; Chief only says whether it runs with full autonomy.
-  const autonomy: "full" | "agent" = ctx.store.getSetting<string>("agent-permissions", "full") === "agent" ? "agent" : "full";
+  // 26.10: what the person allowed this workflow, read now so that a resume has what was allowed since.
+  const allowed = allowedFor(ctx.store, getRun(ctx).workflow_id);
+  const autonomy: "full" | "agent" = cliDecides(ctx.store) && !allowed.includes("everything") ? "agent" : "full";
+  const named = needsOf(String(node.prompt ?? ""));
 
   for (;;) {
     ctx.store.updateNodeRun(nr.id, { state: { ...state(), cwd, prompt_sent: true } });
     if (nr.status !== "running") setStatus(ctx, nr, "running");
     reload();
 
+    // 26.10: tools called and not answered yet, what was let through, and the first call nobody had allowed.
+    const calls: string[] = [], through = new Set<Need>();
+    let refused: { tool: string; need: Need } | null = null, ended = false;
     const res = await on.adapter.run({
       // 18.12: `tools: none` is the one switch a step has: no built-in tools, whatever Agent permissions says.
-      prompt: prompt!, resumeSessionId: resume, model: on.model ?? undefined, servers: on.servers, allServers: on.all, unrestricted: on.unrestricted, builtinTools: node.tools === "none" ? "none" : "agent", autonomy,
+      prompt: prompt!, resumeSessionId: resume, model: on.model ?? undefined, servers: on.servers, allServers: on.all, unrestricted: on.unrestricted, builtinTools: node.tools === "none" ? "none" : "agent", autonomy, allow: allowed,
       cwd, timeoutMs: parseDuration(node.timeout, 30 * 60_000),
-      shouldStop: () => shouldStop(ctx),
+      // The web is refused whole, so a step that was told to use it cannot do its task. A command or a file may be one of many.
+      shouldStop: () => shouldStop(ctx) ?? (refused?.need === "web" && named.includes("web") ? (ended = true, "cancel") : null),
       onSpawn: (child) => ctx.store.updateNodeRun(nr.id, { state: { ...state(), child } }),
       onEvent: (e) => {
         if (e.type === "init") {
@@ -367,9 +375,14 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
           record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: on.agent, cwd, resume: resume ?? null });
           record(ctx, nr, "in", "prompt", e.prompt, { resume: resume ?? null });
         } else if (e.type === "tool_use") {
+          calls.push(e.name);
           event(ctx, "agent_tool", { node_id: nr.node_id, name: e.name }, nr.id);
           record(ctx, nr, "out", "tool_use", e.input === undefined ? "" : JSON.stringify(e.input, null, 2), { name: e.name });
         } else if (e.type === "tool_result") {
+          const called = calls.shift() ?? "", tool = autonomy === "agent" && node.tools !== "none" && e.is_error ? refusedTool(e.content ?? "", called) : null;
+          const need = needOfTool(tool ?? called);
+          if (need && tool) refused ??= { tool, need };
+          else if (need && !e.is_error) through.add(need);
           record(ctx, nr, "in", "tool_result", e.content ?? "", { is_error: e.is_error });
         } else if (e.type === "text") {
           event(ctx, "agent_text", { node_id: nr.node_id, text: e.text.slice(0, 2000) }, nr.id);
@@ -386,6 +399,14 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     reload();
 
     if (res.interrupted) return setStatus(ctx, nr, "interrupted");
+    // Narrowed by hand: TypeScript does not see the assignment inside the callback.
+    const stop = refused as { tool: string; need: Need } | null;
+    if (autonomy === "agent") {
+      if (stop) noteAccess(ctx.store, on.agent, stop.need, false);
+      for (const n of through) if (n !== stop?.need && !allowed.includes(n)) noteAccess(ctx.store, on.agent, n, true);
+    }
+    const notAllowed = () => failAs("permission", `${agentLabel(on.agent)} was not allowed to use ${stop!.tool.replace(/^custom\(tool:/, "")}: nobody is there to approve it during a run, and its own settings do not allow it.`, undefined, stop!.need);
+    if (stop && ended && getRun(ctx).requested_action !== "cancel") return notAllowed();
     if (res.cancelled) return setStatus(ctx, nr, "cancelled");
 
     if (res.error) {
@@ -440,6 +461,8 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       }
     }
 
+    // Nothing usable after a refused call: asking again for the JSON only costs a minute.
+    if (problem && stop) return notAllowed();
     if (problem) {
       const repairs = state().repairs ?? 0;
       if (repairs < MAX_REPAIRS && nr.session_id) {
@@ -462,6 +485,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     }
     // 18.2: a step that could not do its task is a failure, not a result the next step or round builds on.
     if (value.status === "blocked") {
+      if (stop) return notAllowed();
       const denied = [...new Set(res.denials ?? [])];
       const needed = value.needed ? ` Needed: ${String(value.needed)}.` : "";
       return fail(ctx, nr, `blocked: ${String(value.reason ?? "the agent could not do the task and gave no reason")}.${needed}${denied.length ? ` ${on.agent} denied: ${denied.join(", ")}.` : ""}`);

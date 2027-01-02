@@ -87,15 +87,16 @@ export class OpenCodeAdapter implements AgentAdapter {
 
   /** Unrequested servers are switched off via an inline config override merged for this run only. */
   configOverride(req: AgentRequest): string | null {
-    if (req.unrestricted) return null;
     const chosen = new Set(req.servers.map((s) => s.name));
-    const off = req.allServers.filter((s) => !chosen.has(s.name));
-    if (!off.length) return null;
+    const off = req.unrestricted ? [] : req.allServers.filter((s) => !chosen.has(s.name));
+    const allow = req.builtinTools === "agent" && req.autonomy === "agent" ? (req.allow ?? []).flatMap((a) => a === "web" ? ["websearch", "webfetch"] : a === "commands" ? ["bash"] : a === "files" ? ["edit"] : []) : [];
+    if (!off.length && !allow.length) return null;
     let base: any = {};
     try { base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}"); } catch { /* not JSON: replaced */ }
     const mcp = { ...(base.mcp ?? {}) };
     for (const s of off) { const k = s.config?.cli_name ?? s.name; mcp[k] = { ...(mcp[k] ?? {}), enabled: false }; }
-    return JSON.stringify({ ...base, mcp });
+    const permission = allow.length ? { permission: { ...(typeof base.permission === "string" ? { "*": base.permission } : base.permission ?? {}), ...Object.fromEntries(allow.map((a) => [a, "allow"])) } } : {};
+    return JSON.stringify({ ...base, ...(off.length ? { mcp } : {}), ...permission });
   }
 
   async run(req: AgentRequest): Promise<AgentResult> {

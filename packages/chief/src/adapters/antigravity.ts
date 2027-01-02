@@ -67,7 +67,11 @@ export class AntigravityAdapter implements AgentAdapter {
     if (req.model) args.push("--model", req.model);
     if (req.resumeSessionId) args.push("--conversation", req.resumeSessionId);
     // 18.11: a step gets agy's approve-everything flag, or nothing (agy's own mode and rules decide).
-    if (req.builtinTools === "agent") { if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions"); }
+    if (req.builtinTools === "agent") {
+      if (req.autonomy !== "agent") args.push("--dangerously-skip-permissions");
+      const allow = (req.allow ?? []).flatMap((a) => a === "commands" ? ["command(*)"] : a === "files" ? ["write_file(*)"] : a === "servers" ? req.servers.map((x) => `mcp(${x.config?.cli_name ?? x.name}/*)`) : []);
+      if (req.autonomy === "agent" && allow.length) args.push("--settings", JSON.stringify({ permissions: { allow } }));
+    }
     else args.push("--mode", req.builtinTools === "default" || Array.isArray(req.builtinTools) ? "auto" : "plan");
     // Plan mode refuses every server call nobody approved; these rules hold for this session only.
     if (req.mcpReads) {

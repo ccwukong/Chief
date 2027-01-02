@@ -1404,9 +1404,10 @@ test("E9.23-1 a sidebar on the left replaces the top bar", async ({ chief, boot,
   await page.goto(srv.url + "/#/designer/side");
   const canvas = await box("canvas"), side = await box("sidenav"), ask = await box("designer-ask");
   expect(canvas.x).toBeGreaterThanOrEqual(side.width - 1);
-  // Under the canvas there is one line to say a change in (26.7), and nothing else.
+  // The canvas reaches the foot of the window, with one line on it to say a change in (26.9).
   expect(ask.height).toBeLessThan(64);
-  expect(canvas.y + canvas.height + ask.height).toBeGreaterThan(900 - 40);
+  expect(ask.y + ask.height).toBeLessThan(canvas.y + canvas.height);
+  expect(canvas.y + canvas.height).toBeGreaterThan(900 - 40);
 });
 
 const DONE_WF = `name: done\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'Go ${fake({ output: { ok: 1 } })}' }\n`;

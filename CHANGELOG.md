@@ -17,6 +17,10 @@ landing page and the release notes take it from the same place.
   the one thing to fix. Run makes the same check first. It asks each model for one word, at most once a day.
 - **Links are opened before a run starts.** If your login cannot open a link you typed, the form says so at that field
   and nothing starts. You can skip the check, or start anyway.
+- **Chief says when a step would be refused a tool.** With Permissions set to what each CLI already allows, a step that
+  needs the web, commands or file changes is named before the run, and one button allows it for that workflow only.
+  If a tool is refused during a run, the run says which, and its button allows it and continues from that step.
+  Antigravity cannot be allowed web search alone, so there the button says it allows everything for that workflow.
 - **A workflow remembers what you tell it.** Say "next time, leave out the closed tickets" on a run or on the workflow's
   page. It is kept for that workflow, with Undo, and every later run is told. The page lists what it remembers.
 - **A failed run explains itself** when Chief does not already know the cause. It only reads and changes nothing, and it
@@ -28,6 +32,8 @@ landing page and the release notes take it from the same place.
 
 - **Chief bot has no tab and no panel any more.** Ask in the box on Today, on a workflow's page, under its canvas or
   on a run, and the answer appears there. Anywhere else, press ⌘K. Each page keeps its own conversation.
+- On the canvas, the box to change a workflow is one line that opens over the canvas only. The settings panel keeps its
+  full height, which matters on a laptop screen.
 - **Choose a model, not a CLI and then a model.** One list with a search holds the models of every agent CLI you have,
   the recent ones first. Settings › General has one model for everything; **Runs with** beside Run changes it for one
   workflow, and **Use one model for every step** clears the steps' own.

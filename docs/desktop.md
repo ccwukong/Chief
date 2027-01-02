@@ -216,7 +216,7 @@ and two schedulers must never work over one database.
 The cases are in `e2e/desktop/` (Playwright's `desktop` project, which launches the staged app):
 
 ```sh
-npx playwright test --project=desktop
+CHIEF_E2E_HEADED=1 npx playwright test --project=desktop
 ```
 
 They build what they need once. E10.5-1 also runs `npm run package --workspace desktop`, mounts the

@@ -10,7 +10,7 @@ The workflow that uses this plan is in [../AGENTS.md](../AGENTS.md).
 - **Black box:** tests run the `chief` CLI (`node packages/chief/src/cli.ts`) or call the HTTP API, and
   assert on output, exit codes and `--json` data. They do not import engine code.
 - **Isolation:** each test has its own `CHIEF_HOME` and working directory under `e2e/.tmp/`.
-- **Browser cases run one at a time per file** (two visible windows at most), because they drag
+- **Browser cases run one at a time per file** (two browsers at most), because they drag
   with a real mouse; palette drops and hand-drawn connections are retried only when nothing appeared.
 - **No MCP setup in tests.** chief has no MCP configuration; tests change what the fake CLI
   reports (`FAKE_CLAUDE_MCP_LIST`) instead of registering servers in chief.
@@ -23,14 +23,14 @@ The workflow that uses this plan is in [../AGENTS.md](../AGENTS.md).
 - **Scripts** run in the real macOS sandbox; nothing about the sandbox is faked.
 - **Desktop cases** (Phase 10) drive the packaged Electron app with Playwright's `_electron`, with the
   same fake agent CLI in the sidecar's environment. They need `npm run build` and `npm run build:desktop`
-  first, and they run headed: a window is the point.
+  first, and always open windows, so outside CI they run only with `CHIEF_E2E_HEADED=1`.
 
 ## 2. How to run
 
 ```sh
 npx playwright test -g "E9.22-1|E9.21-1"   # the cases a change touches (the default, see AGENTS.md)
 npm run e2e                          # all phases (full regression): only when the user asks for it
-CHIEF_E2E_HEADLESS=1 npm run e2e     # same, without a visible browser window
+CHIEF_E2E_HEADED=1 npm run e2e       # same, in visible windows and with the desktop cases
 npx playwright test e2e/phase-1      # one phase
 CHIEF_E2E_REAL=1 npx playwright test --grep @real   # real Claude Code cases
 ```
@@ -42,6 +42,9 @@ Updated each time cases are run: a targeted run after a change (the default), or
 | Phase | Date | Suite run | Passed | Failed | Not run | Notes |
 |---|---|---|---|---|---|---|
 | 26.1–26.4 | 2027-01-02 | Related cases, headless, projects `cli-api` and `browser`: phases 1, 2, 4–7, 9, 11, 15–18, 20–26 and plan-coverage | 540 | 0 | 8 skipped (3 of them planned: E26.5-1, E26.6-1, E26.7-1); phases 0, 3, 8, 10, 12–14, 19 and the `desktop` project | The six new cases passed. Fake CLIs only: no real CLI was asked. `npm run check` passed |
+| 26.9, 26.10, headless by default (full suite) | 2027-01-02 | `npm run e2e`, headless, fake CLIs | 602 | 1 | 5 skipped; `desktop` not run | E15.126-1 failed once: after a reload the designer's New button did not appear within the 90 s allowance. Cause not found; it then passed 66 of 66 repeats, 60 of them with ten workers |
+| 26.10, and headless by default | 2027-01-02 | `phase-26/access`, `phase-9/assistant` and plan-coverage, headless, fake CLIs | 23 | 0 | the rest of the suite and `desktop` | Before that a full run in visible windows was stopped at test 576 of 608 to make headless the default; its one failure was E9.64-2 (focus, "inactive"), which passed headless. By hand on real CLIs: web search refused and then allowed alone on Claude Code; refused on Antigravity and recognised; not refused on OpenCode |
+| 26.9 | 2027-01-02 | `cli-api` and `browser`, phases 6, 9, 15, 17, 20, 25, 26 and plan-coverage, headless, fake CLIs | 372 | 1 | 4; the other phases and `desktop` not run | E9.30-1 (dragging the panel edge) failed once under load, then passed 4 of 4 alone. Seen in the browser at 1440×790. `npm run check` passed |
 | 26.5 | 2027-01-02 | `cli-api` and `browser`, every phase, headless, fake CLIs | 599 | 0 | 5 (real CLIs); `desktop` not run | Checked by hand against real Claude Code and Antigravity with two public GitHub links: both told the good one from the missing one. `npm run check` passed |
 | 26.8 | 2027-01-02 | `cli-api` and `browser`, every phase, headless, fake CLIs | 595 | 2 | 6 (real CLIs and planned); `desktop` not run | E15.95-1: a real bug of 26.7, the first conversation's timestamp was compared as text and a second one was opened after 06:00 UTC; fixed in `placeAssistantThread`. E9.70-1: failed once under load, then passed 6 of 6 alone. After the fix phases 9, 15, 26 and plan-coverage: 300 passed, 0 failed, 5 skipped. `npm run check` passed |
 | 26.6 | 2027-01-02 | Headless, projects `cli-api` and `browser`: phases 4–9, 11, 15–18, 20–26; then, after the fixes, phases 0, 3, 6, 9, 10, 12–15, 19, 21, 22, 26 and plan-coverage | 464, then 379 | 8, then 0 | 6 skipped as planned in the last run; phases 1 and 2; the `desktop` project | One failure was a defect: a bot model stored without its CLI was given to the next default CLI. It is now dropped when the default CLI changes. The other seven expected controls that are gone. Fake CLIs only. `npm run check` passed |
@@ -745,6 +748,10 @@ Case IDs are `E<task>-<n>`. `Kind`: `cli`, `api`, `ui`, `real` (real agent CLI),
 | E26.7-2 | 26.7 | ui, api | `CHIEF_EXPLAIN=on`, the bot set to all tools and every MCP server: open a run that failed for a reason Chief does not know, again after a reload, one it does know, and one with the setting off | The first is explained once, without the question being shown as the person's, a correction in that answer is not applied, and the CLI was given read tools only. The known one and the one with the setting off ask no agent |
 | E26.8-1 | 26.8 | ui, api | Say "next time, …" on a run and undo it; say it on the workflow's page; run it and another workflow; edit the note, add one, remove both, running in between; `#/gists`; 375 px | It is kept for that workflow only and listed at once; each later run is told the notes as they are then, and the step's record holds them; there is no Gists item or page and nothing to save after a run |
 | E26.8-2 | 26.8 | api | The bot changes a note by its number, names no workflow, names a note of another workflow, forgets one; a workflow is renamed; a note is added while a run waits at a gate | The answer carries what was there before, for Undo; the missing name is asked for once and corrected; the wrong number is refused with the reason; the notes follow the new name; the waiting run is not told |
+| E26.9-1 | 26.9 | ui | The designer at 1440×790 and 1280×720 with a step selected: the ask box at rest, opened, left, asked, hidden and opened again; 375 px | The settings panel keeps the height of the window; the box is inside the canvas and clear of the zoom buttons in every state; it goes back to one line with the text kept; an answer stays while the canvas is used and comes back after **Hide** |
+| E26.10-1 | 26.10 | ui, api | Permissions set to what each CLI allows; a Claude Code step told to use web search; its page, Run, the button, then taken back; another workflow like it; 375 px | The page names the step and the tool instead of Ready; Run asks before anything starts; the run gets web search and nothing else; the other workflow is not allowed it |
+| E26.10-2 | 26.10 | ui, api | An Antigravity step refused web search during a run, which would have gone on for 20 s | The step stops at once and is not asked again; the error names the tool; the button says it allows everything for this workflow, and the run goes on from that step; the setting is unchanged |
+| E26.10-3 | 26.10 | api | Prompts that forbid the tools; a CLI never seen to refuse; the CLI's own settings allowing it; a file with an `allow:` key; one refused command; a rename | No warning without a reason; the file allows nothing; the step with one refused command completes; what was allowed follows the new name |
 
 ### Phase 25 — Less to do before something happens
 

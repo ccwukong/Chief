@@ -14,8 +14,8 @@ breaking them fails CI.
   below `768px`, where there is no header bar, they are a row of their own above the page. The rail has one
   item for the four. A new view of a workflow is a tab here, not a rail item.
 - **chief bot (`assistant.tsx`, 26.7)**: No rail item and no panel. One component in three shapes:
-  `inline` on the page it answers about (Today, a workflow, a run), `dock` folded to one line at the foot of the
-  canvas, `dialog` from ⌘K where the page has no box. It is one quiet line until it is used, and its buttons say
+  `inline` on the page it answers about (Today, a workflow, a run), `dock` one line on the
+  canvas, opening over it and never over or under the settings panel (26.9), `dialog` from ⌘K where the page has no box. It is one quiet line until it is used, and its buttons say
   what they do (*Ask*, *Fix it for me*), never the bot's name.
 - **Today (`pages/today.tsx`, 25.1)**: the default page. One box, then what needs the person, what is ready to
   read, what comes next, and the workflows. A group with nothing in it is not drawn.
