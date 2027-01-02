@@ -8,6 +8,8 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.9.1] — 2027-01-02
+
 ### Added
 
 - **Backup model.** Choose one in Settings › General. When a step's model is refused (a usage limit, a plan that
