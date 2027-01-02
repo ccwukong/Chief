@@ -30,6 +30,8 @@ landing page and the release notes take it from the same place.
 
 ### Changed
 
+- **The designer's checks are one line**, such as "4 problems on this machine", that opens when you press it. Errors
+  that keep a workflow from being saved still open by themselves.
 - **Chief bot has no tab and no panel any more.** Ask in the box on Today, on a workflow's page, under its canvas or
   on a run, and the answer appears there. Anywhere else, press ⌘K. Each page keeps its own conversation.
 - On the canvas, the box to change a workflow is one line that opens over the canvas only. The settings panel keeps its

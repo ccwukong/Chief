@@ -87,6 +87,35 @@ type Phase = "empty" | "saving" | "saved" | "blocked";
 
 interface Validation { ok: boolean; errors: string[]; warnings: string[]; environment: string[]; estimates: { node_id: string; chars: number; est_tokens: number }[] }
 
+const counted = (n: number, one: string) => n ? [`${n} ${one}${n === 1 ? "" : "s"}`] : [];
+
+/** What checking the workflow found, in one line that opens (26.11). Its place is kept while the answer is awaited, so nothing below moves (B.17). */
+function Checks({ v }: { v: Validation | null }) {
+  // What the person chose holds until the result turns: errors keep the workflow from being saved, so they open by themselves.
+  const [chosen, setChosen] = useState<{ ok: boolean; open: boolean } | null>(null);
+  if (!v) return <div data-testid="validation-wait" className="mb-3 h-8" />;
+  const open = chosen?.ok === v.ok ? chosen.open : !v.ok;
+  const found = [...counted(v.errors.length, "error"), ...counted(v.warnings.length, "warning"), ...(v.environment.length ? [`${counted(v.environment.length, "problem")[0]} on this machine`] : [])];
+  const tone = !v.ok ? "text-red-800" : found.length ? "text-amber-800" : "text-green-800";
+  const heading = "mt-2 text-xs font-semibold uppercase text-slate-500";
+  return (
+    <div data-testid="validation" data-ok={v.ok} className="mb-3 text-sm">
+      <Button variant="ghost" type="button" data-testid="validation-toggle" aria-expanded={open} className={`h-8 w-full justify-between px-2 font-semibold ${tone}`} onClick={() => setChosen({ ok: v.ok, open: !open })}>
+        <span data-testid="validation-summary" className="min-w-0 truncate">{found.join(" · ") || "Valid"}</span>
+        <span className={open ? "rotate-90" : ""}><Chevron dir="right" /></span>
+      </Button>
+      {open && (
+        <div data-testid="validation-details" className="mt-1 rounded border border-slate-200 bg-slate-50 px-3 py-2 [overflow-wrap:anywhere]">
+          {v.errors.length > 0 && <ul data-testid="validation-errors" className="list-disc pl-5 text-red-800">{v.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+          {v.warnings.length > 0 && <ul data-testid="validation-warnings" className="list-disc pl-5 text-amber-800">{v.warnings.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+          {v.environment.length > 0 && <><div className={heading}>On this machine</div><ul data-testid="validation-environment" className="list-disc pl-5 text-slate-700">{v.environment.map((e, i) => <li key={i}>{e}</li>)}</ul></>}
+          {v.estimates.length > 0 && <><div className={heading}>Prompt size (before templates)</div><ul data-testid="validation-estimates" className="mono text-xs">{v.estimates.map((e) => <li key={e.node_id}>{e.node_id}: ~{e.est_tokens} tokens</li>)}</ul></>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DesignerInner({ name }: { name: string | null }) {
   const flow = useReactFlow();
   // React Flow needs the theme by name for its own dots and controls.
@@ -909,15 +938,7 @@ function DesignerInner({ name }: { name: string | null }) {
               <Button variant="link" size="sm" className="px-0" type="button" data-testid="archived-unarchive" onClick={() => void toggleArchive()}>Unarchive</Button>
             </div>
           )}
-          {validation && (
-            <div data-testid="validation" data-ok={validation.ok} className="mb-4 rounded border border-slate-200 bg-slate-50 p-3 text-sm">
-              <div className={`font-semibold ${validation.ok ? "text-green-800" : "text-red-800"}`} data-testid="validation-summary">{validation.ok ? "Valid" : `${validation.errors.length} error${validation.errors.length === 1 ? "" : "s"}`}</div>
-              {validation.errors.length > 0 && <ul data-testid="validation-errors" className="mt-1 list-disc pl-5 text-red-800">{validation.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
-              {validation.warnings.length > 0 && <ul data-testid="validation-warnings" className="mt-1 list-disc pl-5 text-amber-800">{validation.warnings.map((e, i) => <li key={i}>{e}</li>)}</ul>}
-              {validation.environment.length > 0 && (<><div className="mt-2 text-xs font-semibold uppercase text-slate-500">On this machine</div><ul data-testid="validation-environment" className="list-disc pl-5 text-slate-700">{validation.environment.map((e, i) => <li key={i}>{e}</li>)}</ul></>)}
-              {validation.estimates.length > 0 && (<><div className="mt-2 text-xs font-semibold uppercase text-slate-500">Prompt size (before templates)</div><ul data-testid="validation-estimates" className="mono text-xs">{validation.estimates.map((e) => <li key={e.node_id}>{e.node_id}: ~{e.est_tokens} tokens</li>)}</ul></>)}
-            </div>
-          )}
+          {phase !== "empty" && <Checks v={validation} />}
           <Tabs value={tab} onValueChange={(v) => setTab(v as "workflow" | "step")}>
             <TabsList aria-label="Side panel" data-testid="panel-tabs" className="mb-3 w-full">
               {([["workflow", "Workflow"], ["step", sel && selected ? `Step: ${sel.id || "(no id)"}` : pickedEdge ? "Connection" : "Step"]] as const).map(([key, label]) => (

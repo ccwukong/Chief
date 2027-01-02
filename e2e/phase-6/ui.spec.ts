@@ -502,6 +502,7 @@ test("E6.5-4 validation problems are shown as you go and keep the workflow from 
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
   await saved(page, "broken", 1);
   await expect(tid(page, "validation")).toHaveAttribute("data-ok", "true");
+  await tid(page, "validation-toggle").click();
   await expect(tid(page, "validation-estimates")).toContainText("slack: ~");
 });
 
@@ -651,7 +652,7 @@ test("E6.5-7 the check panel shows the sandbox, cannot turn it off, and asks bef
   await expect(tid(page, "approval-needed")).toHaveCount(0);
   stored = (await srv.api("GET", "/api/workflows/scripted")).body;
   expect(stored.approvals).toEqual([expect.objectContaining({ node_id: "job", approved: true })]);
-  await expect(tid(page, "validation-warnings")).toHaveCount(0);
+  await expect(tid(page, "validation-summary")).not.toContainText("warning");
   const run = chief.run(["run", "scripted", "--json"]);
   expect(run.code, run.stdout + run.stderr).toBe(0);
   expect(run.json().node_runs[0].output).toMatchObject({ passed: true, exit_code: 0, value: { ok: true } });
