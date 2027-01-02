@@ -252,6 +252,9 @@ function checkInputFields(wf: Workflow, errors: string[]) {
   }
 }
 
+/** zod 4 says "Invalid input: expected string, received undefined" for a field that is not there. */
+const plainIssue = (m: string) => m.replace(/^Invalid input: expected .*, received undefined$/, "Required").replace(/^Invalid input: expected /, "Expected ");
+
 /** Schema + graph + template validation; environment-dependent checks (MCP servers, sandbox paths) live in the engine. */
 export function validateWorkflow(raw: unknown): ValidationResult {
   const errors: string[] = [];
@@ -280,7 +283,7 @@ export function validateWorkflow(raw: unknown): ValidationResult {
   }
   const parsed = workflowSchema.safeParse(raw);
   if (!parsed.success) {
-    for (const i of parsed.error.issues) errors.push(`${i.path.join(".") || "workflow"}: ${i.message}`);
+    for (const i of parsed.error.issues) errors.push(`${i.path.join(".") || "workflow"}: ${plainIssue(i.message)}`);
     return { ok: false, errors, warnings };
   }
   if (errors.length) return { ok: false, errors, warnings };

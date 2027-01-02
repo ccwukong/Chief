@@ -133,7 +133,7 @@ const workflowNode = z
     type: z.literal("workflow"),
     /** A workflow's name, or one placeholder that gives it when the step runs (19.2). */
     workflow: z.string().refine((w) => /^[a-z0-9][a-z0-9-]*$/.test(w) || /^\s*\{\{[^{}]+\}\}\s*$/.test(w), "`workflow` is the name of the workflow to run, or one placeholder that gives it, such as {{item.workflow}}"),
-    inputs: z.record(z.any()).optional(),
+    inputs: z.record(z.string(), z.any()).optional(),
     key: z.string().min(1).optional(),
     detach: z.boolean().optional(),
   })
@@ -168,7 +168,8 @@ const mapNode = z
     position: common.position,
     when,
     type: z.literal("for-each"),
-    over: z.any(),
+    /** Optional to the schema only: a for-each still being drawn has none yet, and is kept. */
+    over: z.any().optional(),
     mode: z.string().default("sequential"),
     "max-parallel": z.number().int().positive().default(3),
     "on-error": z.enum(["fail", "continue"]).default("fail"),
@@ -259,7 +260,7 @@ export const workflowSchema = z
     /** Older finished runs are deleted when a run completes (17.6). */
     "keep-runs": z.number().int().positive().optional(),
     budget: z.object({ "warn-usd": z.number().positive().optional(), "max-usd": z.number().positive().optional() }).strict().optional(),
-    inputs: z.record(z.any()).default({}),
+    inputs: z.record(z.string(), z.any()).default({}),
     "input-fields": z.array(inputField).optional(),
     nodes: z.array(nodeSchema).min(1),
     edges: z.array(edge).default([]),

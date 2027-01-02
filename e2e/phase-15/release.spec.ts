@@ -104,7 +104,9 @@ test("E15.18-1 the build generates the notices and ships them, and the tree has 
   expect(existsSync(join(ROOT_DIR, "THIRD-PARTY-NOTICES.md"))).toBe(false);
   expect(existsSync(join(ROOT_DIR, "NOTICE"))).toBe(false);
 
-  execSync("npm run build && npm run build --workspace desktop", { cwd: ROOT_DIR, stdio: "pipe" });
+  // Not `npm run build`: that builds the web UI again, which empties packages/web/dist under other workers' pages (a reload got
+  // "not found", seen twice as E15.126-1). Global setup has built it from the current sources.
+  execSync("npm run build --workspace chief && npm run build --workspace desktop", { cwd: ROOT_DIR, stdio: "pipe" });
   const files = ["LICENSE", "THIRD-PARTY-NOTICES.md"];
   for (const f of files) {
     expect(existsSync(join(ROOT_DIR, "dist", f)), `dist/${f}`).toBe(true);

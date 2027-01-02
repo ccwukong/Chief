@@ -8,6 +8,13 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.9.2] — 2027-01-02
+
+### Security
+
+- Updated `zod`, `hono` and `@hono/node-server` past their open advisories. Only the one for `zod` could reach Chief: a
+  workflow file made for it could use up memory when imported.
+
 ## [0.9.1] — 2027-01-02
 
 ### Added
