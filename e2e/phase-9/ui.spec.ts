@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { chooseWorkflow, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showSettings, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet, pressRun } from "../helpers";
+import { chooseWorkflow, expect, fake, FAKE_ANTIGRAVITY, FAKE_CODEX, FAKE_GROK, FAKE_OPENCODE, ROOMY_LAYOUT_KEYS, ROOT_DIR, showInput, showSettings, showStep, showStepClosed, test as base, type Server, roomyLayout, openInputSetPanel, gotoRuns, saveAndStartInputSet, pressRun, openBot } from "../helpers";
 
 const test = base.extend<{ boot: (opts?: { env?: Record<string, string>; compact?: boolean }) => Promise<Server> }>({
   boot: async ({ chief }, use) => {
@@ -1427,9 +1427,11 @@ test("E9.23-1 a sidebar on the left replaces the top bar", async ({ chief, boot,
   }
 
   await page.goto(srv.url + "/#/designer/side");
-  const canvas = await box("canvas"), side = await box("sidenav");
+  const canvas = await box("canvas"), side = await box("sidenav"), ask = await box("designer-ask");
   expect(canvas.x).toBeGreaterThanOrEqual(side.width - 1);
-  expect(canvas.y + canvas.height).toBeGreaterThan(900 - 40);
+  // Under the canvas there is one line to say a change in (26.7), and nothing else.
+  expect(ask.height).toBeLessThan(64);
+  expect(canvas.y + canvas.height + ask.height).toBeGreaterThan(900 - 40);
 });
 
 const DONE_WF = `name: done\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'Go ${fake({ output: { ok: 1 } })}' }\n`;
@@ -3100,12 +3102,11 @@ test("E15.75-1 chief bot's header has no \"?\", because the panel is the explana
   try {
     await page.setViewportSize({ width: 1200, height: 800 });
     await page.goto(srv.url + "/#/designer");
-    await page.getByTestId("nav-assistant").click();
+    await openBot(page);
     const panel = page.getByTestId("assistant-panel");
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("help-assistant"), "no \"?\" in the panel's header").toHaveCount(0);
     await expect(panel.getByTestId("help-text-assistant")).toHaveCount(0);
-    await expect(page.getByTestId("assistant-reach")).toBeVisible();
     await expect(page.getByTestId("assistant-history")).toBeVisible();
   } finally {
     await srv.stop();
@@ -3490,9 +3491,11 @@ test("E15.45-1 the panel is usable without a tooltip: its reach and history are 
   const srv = await boot();
   try {
     await page.setViewportSize({ width: 1200, height: 800 });
+    await srv.api("POST", "/api/assistant", { question: "hello" });
     await page.goto(srv.url + "/#/runs");
-    await page.getByTestId("nav-assistant").click();
-    await expect(page.getByTestId("assistant-panel")).toBeVisible();
+    await openBot(page);
+    await page.getByTestId("assistant-about").locator("summary").click();
+    await expect(page.getByTestId("assistant-reach")).toBeVisible();
     await expect(page.getByTestId("assistant-reach")).toContainText("read-only");
     await expect(page.getByTestId("assistant-folder")).toContainText("in ");
     await expect(page.getByTestId("assistant-settings-link")).toHaveAttribute("href", "#/settings/bot");

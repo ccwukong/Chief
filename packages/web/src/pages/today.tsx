@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { get } from "../api";
-import { sendToChiefBot } from "../explain-run";
+import { Assistant } from "../assistant";
 import { usePolling } from "../polling";
 import { previewText } from "../reading";
 import { RunButton } from "../start-run";
-import { AsyncButton, ErrorBox, Status, useDraft } from "../ui";
+import { ErrorBox, Status } from "../ui";
 import { nextText } from "../when-picker";
 import { Card } from "../components/ui/card";
-import { Textarea } from "../components/ui/textarea";
 
 interface Named { name: string; description?: string | null }
 
@@ -42,40 +41,30 @@ export function Today() {
   const [d, setD] = useState<any | null>(null);
   const [all, setAll] = useState<Named[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [text, setText, clearText] = useDraft("today:ask", "");
   const load = useCallback(() => get("/api/today").then((v) => { setD(v); setError(null); }).catch((e) => setError(e.message)), []);
   usePolling(load, 5000, [load]);
   useEffect(() => { get("/api/workflows").then(setAll).catch(() => {}); }, []);
 
-  const ask = () => {
-    if (!text.trim()) return;
-    sendToChiefBot(text);
-    clearText();
-  };
-  const matches = matchWorkflows(text, all);
   const quiet = d && !d.needs.length && !d.running.length && !d.ready.length && !d.coming.length;
 
   return (
     <div className="page-width py-6" data-testid="page-column">
       <h1 className="mb-3 text-xl font-semibold">Today</h1>
       <Card className="mb-6 p-3">
-        <Textarea data-testid="today-ask" aria-label="What do you want done?" autoFocus rows={2} className="block w-full resize-none text-base"
-          placeholder="What do you want done? Say it in your own words" value={text} onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(); } }} />
-        {matches.length > 0 && (
-          <ul data-testid="today-matches" className="mt-2 rounded border border-slate-200">
-            {matches.map((w) => (
-              <li key={w.name} data-testid={`today-match-${w.name}`} className={ROW}>
-                <span className="min-w-0 flex-1"><b className="font-medium">{w.name}</b>{w.description && <span className="block truncate text-xs text-slate-500">{w.description}</span>}</span>
-                <RunButton workflow={w.name} testid={`today-match-run-${w.name}`} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs text-slate-500">Chief bot finds the workflow, or puts one together. Nothing runs until you press Start.</span>
-          <AsyncButton data-testid="today-ask-send" variant="default" disabled={!text.trim()} onClick={ask}>Ask</AsyncButton>
-        </div>
+        <Assistant place="today" variant="inline" autoFocus boxTestid="today-ask" sendTestid="today-ask-send" placeholder="What do you want done? Say it in your own words"
+          matches={(text) => {
+            const found = matchWorkflows(text, all);
+            return found.length > 0 && (
+              <ul data-testid="today-matches" className="mt-2 rounded border border-slate-200">
+                {found.map((w) => (
+                  <li key={w.name} data-testid={`today-match-${w.name}`} className={ROW}>
+                    <span className="min-w-0 flex-1"><b className="font-medium">{w.name}</b>{w.description && <span className="block truncate text-xs text-slate-500">{w.description}</span>}</span>
+                    <RunButton workflow={w.name} testid={`today-match-run-${w.name}`} />
+                  </li>
+                ))}
+              </ul>
+            );
+          }} />
       </Card>
       <ErrorBox error={error} />
       {!d && !error && <p className="text-sm text-slate-500">Loading…</p>}

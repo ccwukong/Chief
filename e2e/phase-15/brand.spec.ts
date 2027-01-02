@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, ROOT_DIR, test } from "../helpers";
+import { expect, ROOT_DIR, test, openBot } from "../helpers";
 
 // Task 15.134. The CLI's usage line is the control: the rename must not reach the command.
 test("E15.134-1 the app is written Chief, and the command is still chief", async ({ chief, page }) => {
@@ -11,9 +11,8 @@ test("E15.134-1 the app is written Chief, and the command is still chief", async
     await expect(page).toHaveTitle(/^Chief\b/);
     await expect(page.getByTestId("brand")).toHaveAttribute("title", "Chief");
     await expect(page.getByTestId("brand")).toContainText("Chief");
-    await expect(page.getByTestId("nav-assistant")).toHaveAttribute("title", "Chief bot");
-    await page.getByTestId("nav-assistant").click();
-    await expect(page.getByRole("complementary", { name: "Chief bot" })).toBeVisible();
+    await openBot(page);
+    await expect(page.getByRole("dialog", { name: "Ask, or say what you want done" })).toBeVisible();
   } finally {
     await srv.stop();
   }

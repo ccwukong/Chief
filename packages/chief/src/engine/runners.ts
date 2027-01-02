@@ -23,6 +23,8 @@ import { agentFolder } from "../paths.ts";
 import { worktreeChanges } from "../worktree.ts";
 import { keepChanged, keptDir, snapshot } from "../files.ts";
 import { requestReview } from "../routed.ts";
+import { isAccessError, modelLabel, onlyReads, refusalOf, type StepFailure } from "../agent-errors.ts";
+import { backupFor, noteModel, sameModel, type ModelRef } from "../model-checks.ts";
 import { describeWindow, inWindow, nextWindowStart, windowNow } from "../util/window.ts";
 
 type Mode = "forward" | "compensate";
@@ -123,6 +125,30 @@ const sameServer = (s: { name: string; config: any }, named: unknown) => {
   const n = norm(named);
   return !!n && [s.name, s.config?.cli_name, s.config?.tool_prefix, String(s.config?.cli_name ?? "").replace(/^claude\.ai\s+/i, "")].some((x) => norm(x) === n);
 };
+
+/** 26.1: what a step or an ask gate ran on instead, kept in its state. */
+interface Switched { from: ModelRef; to: ModelRef; reason: string; at: string }
+/** How long later steps start on the backup without asking the refused model again. */
+const SWITCH_HOLDS_MS = 60 * 60_000;
+
+/** The backup an earlier step of this run already had to move to from the same model. */
+function switchedEarlier(ctx: Ctx, own: ModelRef): Switched | null {
+  const last = ctx.store.nodeRuns(ctx.runId).findLast((n) => n.state?.switched && sameModel(n.state.switched.from, own))?.state.switched as Switched | undefined;
+  return last && Date.now() - Date.parse(last.at) < SWITCH_HOLDS_MS ? last : null;
+}
+
+function noteSwitch(ctx: Ctx, nr: NodeRunRow, sw: Switched) {
+  const cur = ctx.store.getNodeRun(nr.id)!;
+  ctx.store.updateNodeRun(nr.id, { state: { ...(cur.state ?? {}), switched: sw } });
+  event(ctx, "model_switched", { node_id: nr.node_id, from: sw.from, to: sw.to, reason: sw.reason }, nr.id);
+  record(ctx, nr, "system", "model_switched", `${modelLabel(sw.from.agent, sw.from.model)} was refused: ${sw.reason}\nThis step runs on the backup model instead: ${modelLabel(sw.to.agent, sw.to.model)}.`, { from: sw.from, to: sw.to });
+}
+
+/** Tools this step used that may have changed something; a CLI reports its calls as it makes them, its side effects only at the end. */
+function toolsThatMayAct(ctx: Ctx, nr: NodeRunRow): string[] {
+  const used = ctx.store.messages(ctx.runId, { nodeId: nr.node_id, kinds: ["tool_use"] }).filter((m) => m.node_run_id === nr.id).map((m) => String(m.meta?.name ?? "tool"));
+  return [...new Set(used.filter((t) => !onlyReads(t)))];
+}
 
 const MAX_INFRA_RETRIES = 1;
 const MAX_REPAIRS = 1;
@@ -246,12 +272,23 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed
 export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any, mode: Mode = "forward"): Promise<void> {
   let nr = nr0;
   const reload = () => (nr = ctx.store.getNodeRun(nr.id)!);
-  const adapterName = defaultAdapter(ctx, node);
+  const own: ModelRef = { agent: defaultAdapter(ctx, node), model: node.model ?? null };
   // MCP servers differ per folder (local scope, .mcp.json).
-  const { servers, all, errors, unrestricted } = resolveServers(ctx.store, adapterName, node.mcp, agentFolder(node, ctx.mcpDir ?? ctx.baseDir));
-  if (errors.length) return fail(ctx, nr, errors.join("; "));
-  let adapter;
-  try { adapter = getAdapter(ctx.store, adapterName); } catch (e: any) { return fail(ctx, nr, e.message); }
+  const mcpFolder = agentFolder(node, ctx.mcpDir ?? ctx.baseDir);
+  /** What the step runs on: its own CLI and model, or the backup once those were refused (26.1). */
+  const useModel = (m: ModelRef) => ({ ...m, ...resolveServers(ctx.store, m.agent, node.mcp, mcpFolder), adapter: getAdapter(ctx.store, m.agent) });
+  /** The backup, ready to use, or why it cannot take this step. */
+  const useBackup = async (m: ModelRef): Promise<ReturnType<typeof useModel> | string> => {
+    try {
+      if (!(Array.isArray(node.mcp) && !node.mcp.length) && Date.now() - ctx.store.mcpReadAt(m.agent, mcpFolder) > 5 * 60_000) ctx.store.replaceMcpServers(m.agent, mcpFolder, await getAdapter(ctx.store, m.agent).discoverMcp(mcpFolder));
+      const u = useModel(m);
+      return u.errors.length ? u.errors.join("; ") : u;
+    } catch (e: any) { return String(e?.message ?? e); }
+  };
+  /** A failure Chief can name keeps its kind, for the run page's one button (26.3). */
+  const failAs = (kind: StepFailure["kind"], error: string, server?: string) => setStatus(ctx, nr, "failed", { error, state: { ...(nr.state ?? {}), failure: { kind, agent: on.agent, model: on.model, ...(server ? { server } : {}) } satisfies StepFailure } });
+  let on: ReturnType<typeof useModel>;
+  try { on = useModel(own); } catch (e: any) { return fail(ctx, nr, e.message); }
 
   // Checked before any gate answer is consumed, so a blocked node keeps its answer.
   if (budgetBlocked(ctx)) return;
@@ -259,6 +296,23 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
   let prompt: string | undefined;
   let resume: string | null = null;
   const state = () => nr.state ?? {};
+  // A step already on the backup stays there (its session is that CLI's), unless its own model was changed since.
+  const mine = state().switched as Switched | undefined;
+  const sessionAgent = mine?.to.agent ?? own.agent;
+  const held = mine && sameModel(mine.from, own) ? mine : nr.session_id ? null : switchedEarlier(ctx, own);
+  if (mine && !held) { const { switched: _, ...rest } = state(); ctx.store.updateNodeRun(nr.id, { state: rest }); reload(); }
+  if (held) {
+    const u = await useBackup(held.to);
+    if (typeof u !== "string") { on = u; if (!mine) { noteSwitch(ctx, nr, held); reload(); } }
+  }
+  if (on.errors.length) return failAs("server", on.errors.join("; "));
+  /** The step's whole prompt, for a session that knows nothing yet. */
+  const whole = (rendered: string, learned: string) => mode === "compensate" ? rendered + compensationContract()
+    : rendered + learned + personChangesNote(nr) + earlierResults(ctx, node, nr, scope) + agentContract(node["output-schema"], on.servers.length > 0);
+  const renderedPrompt = () => String(render(ctx, nr, node.prompt, scope));
+  /** A question this step asked and its answer, told again when the step has to start a new session. */
+  let answered = "";
+  const fromTheStart = () => whole(renderedPrompt(), mode === "compensate" ? "" : learnedFrom(ctx, node).text) + answered;
 
   if (nr.status === "waiting_gate") {
     const gate = ctx.store.latestGateFor(nr.id);
@@ -267,14 +321,17 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       ctx.store.consumeGate(gate.id);
       prompt = answerPrompt(gate.answer ?? {});
       resume = nr.session_id;
+      answered = `\n\n---\nYou already asked the person about this step:\n${String(gate.payload?.message ?? "")}${gate.payload?.value != null ? `\nWhat you proposed:\n${typeof gate.payload.value === "string" ? gate.payload.value : JSON.stringify(gate.payload.value, null, 2)}` : ""}\n\n${prompt}`;
     }
   } else if (nr.status === "interrupted" && nr.session_id && state().prompt_sent) {
     prompt = RESUME_PROMPT;
     resume = nr.session_id;
   }
+  // Its model was changed away from the backup while it waited: that session belongs to another CLI.
+  if (resume && sessionAgent !== on.agent) { prompt = fromTheStart(); resume = null; }
 
   if (prompt === undefined) {
-    const rendered = String(render(ctx, nr, node.prompt, scope));
+    const rendered = renderedPrompt();
     const gateState = irreversibleGate(ctx, node, nr, rendered.slice(0, 2000));
     if (gateState !== "proceed") return;
     reload();
@@ -283,15 +340,14 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
       ? ctx.store.latestNodeRun(ctx.runId, node.id, nr.parent_node_run_id, scope.loop.round - 2) : null;
     // 20.8: told once, in a fresh session; a loop round continuing its session already has it.
     let learned = { text: "", runs: [] as number[] };
-    if (before?.status === "completed" && before.session_id) {
+    if (before?.status === "completed" && before.session_id && (before.state?.switched?.to.agent ?? own.agent) === on.agent) {
       resume = before.session_id;
-      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, true)}${agentContract(node["output-schema"], servers.length > 0)}`;
-    } else if (mode === "compensate") prompt = rendered + compensationContract();
-    else {
-      learned = learnedFrom(ctx, node);
-      prompt = rendered + learned.text + personChangesNote(nr) + earlierResults(ctx, node, nr, scope) + agentContract(node["output-schema"], servers.length > 0);
+      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, true)}${agentContract(node["output-schema"], on.servers.length > 0)}`;
+    } else {
+      if (mode !== "compensate") learned = learnedFrom(ctx, node);
+      prompt = whole(rendered, learned.text);
     }
-    ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), ...(learned.runs.length ? { learned_from: learned.runs } : {}), prompt_chars: prompt.length, authored_chars: rendered.length, est_tokens: estimateTokens(prompt), mcp: unrestricted ? "all" : servers.map((s) => s.name), model: node.model ?? null } });
+    ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), ...(learned.runs.length ? { learned_from: learned.runs } : {}), prompt_chars: prompt.length, authored_chars: rendered.length, est_tokens: estimateTokens(prompt), mcp: on.unrestricted ? "all" : on.servers.map((s) => s.name), model: on.model } });
   }
 
   const cwd = state().cwd ?? agentFolder(node, ctx.baseDir);
@@ -303,9 +359,9 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     if (nr.status !== "running") setStatus(ctx, nr, "running");
     reload();
 
-    const res = await adapter.run({
+    const res = await on.adapter.run({
       // 18.12: `tools: none` is the one switch a step has: no built-in tools, whatever Agent permissions says.
-      prompt: prompt!, resumeSessionId: resume, model: node.model, servers, allServers: all, unrestricted, builtinTools: node.tools === "none" ? "none" : "agent", autonomy,
+      prompt: prompt!, resumeSessionId: resume, model: on.model ?? undefined, servers: on.servers, allServers: on.all, unrestricted: on.unrestricted, builtinTools: node.tools === "none" ? "none" : "agent", autonomy,
       cwd, timeoutMs: parseDuration(node.timeout, 30 * 60_000),
       shouldStop: () => shouldStop(ctx),
       onSpawn: (child) => ctx.store.updateNodeRun(nr.id, { state: { ...state(), child } }),
@@ -314,11 +370,11 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
           ctx.store.updateNodeRun(nr.id, { session_id: e.session_id });
           // 20.9: what the CLI says it has, kept for Settings. Only from a step Chief added no tool rule to (not
           // `tools: none`); MCP tools are left out, as each step picks its servers and they are listed elsewhere.
-          if (e.tool_names && node.tools !== "none") ctx.store.setSetting(`tools.${adapterName}`, { tools: e.tool_names.filter((t) => !t.startsWith("mcp__")), permission_mode: e.permission_mode ?? null, autonomy, run_id: ctx.runId, at: new Date().toISOString() });
+          if (e.tool_names && node.tools !== "none") ctx.store.setSetting(`tools.${on.agent}`, { tools: e.tool_names.filter((t) => !t.startsWith("mcp__")), permission_mode: e.permission_mode ?? null, autonomy, run_id: ctx.runId, at: new Date().toISOString() });
         }
         if (e.type === "sent") {
           if (!resume) { const cur = ctx.store.getNodeRun(nr.id)!; ctx.store.updateNodeRun(nr.id, { input: { ...(cur.input ?? {}), prompt_chars: e.prompt.length, est_tokens: estimateTokens(e.prompt) } }); }
-          record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: adapterName, cwd, resume: resume ?? null });
+          record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: on.agent, cwd, resume: resume ?? null });
           record(ctx, nr, "in", "prompt", e.prompt, { resume: resume ?? null });
         } else if (e.type === "tool_use") {
           event(ctx, "agent_tool", { node_id: nr.node_id, name: e.name }, nr.id);
@@ -343,6 +399,27 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     if (res.cancelled) return setStatus(ctx, nr, "cancelled");
 
     if (res.error) {
+      const refused = refusalOf(res.error);
+      if (refused) {
+        noteModel(ctx.store, on, { kind: refused, error: res.error });
+        const acted = toolsThatMayAct(ctx, nr);
+        const to = state().switched ? null : backupFor(ctx.store, on);
+        // Not on any model again once it may have changed something: the next try could do it twice.
+        if (acted.length) return failAs(refused, `${res.error}\nThis step was not run again${to ? " on the backup model" : ""}, because it had already used ${acted.join(", ")}, which may have changed something. Check that before you press Resume.`);
+        if (to) {
+          const next = await useBackup(to);
+          if (typeof next === "string") return failAs(refused, `${res.error}\nThe backup model, ${modelLabel(to.agent, to.model)}, could not take this step: ${next}`);
+          const sameCli = next.agent === on.agent;
+          noteSwitch(ctx, nr, { from: { agent: on.agent, model: on.model }, to, reason: res.error, at: new Date().toISOString() });
+          reload();
+          on = next;
+          ctx.store.updateNodeRun(nr.id, { input: { ...(nr.input ?? {}), mcp: on.unrestricted ? "all" : on.servers.map((s) => s.name), model: on.model } });
+          reload();
+          // The same CLI carries a continued session over to the other model; anything else starts again in full.
+          if (!(sameCli && resume)) { prompt = fromTheStart(); resume = null; }
+          continue;
+        }
+      }
       // Infrastructure failure: never retried once the node has reported a write.
       const retries = state().infra_retries ?? 0;
       const hasEffects = ctx.store.sideEffects({ nodeRunId: nr.id }).length > 0;
@@ -353,8 +430,9 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
         resume = null;
         continue;
       }
-      return fail(ctx, nr, res.error);
+      return refused ? failAs(refused, res.error) : fail(ctx, nr, res.error);
     }
+    noteModel(ctx.store, on);
 
     const parsed = extractJson(res.text);
     let problem: string | null = null;
@@ -364,7 +442,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     else {
       value = parsed.value;
       // Only a server this node was given counts as unavailable.
-      const lost = value.status === "mcp_unavailable" && servers.some((s) => sameServer(s, value.server));
+      const lost = value.status === "mcp_unavailable" && on.servers.some((s) => sameServer(s, value.server));
       if (value.status === "mcp_unavailable" && !lost) delete value.status;
       if (mode === "forward" && value.status !== "needs_input" && value.status !== "blocked" && !lost) {
         const issues = validateShorthand(node["output-schema"], value);
@@ -387,13 +465,16 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
 
     if (mode === "forward") recordSideEffects(ctx, nr, value.side_effects);
     if (value.status === "mcp_unavailable") {
-      return fail(ctx, nr, `MCP server "${String(value.server ?? "unknown")}" is not available in ${adapterName}: ${String(value.error ?? "no error message given")}`);
+      const server = String(value.server ?? "unknown"), said = String(value.error ?? "no error message given");
+      // 26.3: a server that answered "not found" or "no access" is connected.
+      if (isAccessError(said)) return failAs("access", `${server} answered, but would not open what this step asked for: ${said}`, server);
+      return failAs("server", `MCP server "${server}" is not available in ${on.agent}: ${said}`, server);
     }
     // 18.2: a step that could not do its task is a failure, not a result the next step or round builds on.
     if (value.status === "blocked") {
       const denied = [...new Set(res.denials ?? [])];
       const needed = value.needed ? ` Needed: ${String(value.needed)}.` : "";
-      return fail(ctx, nr, `blocked: ${String(value.reason ?? "the agent could not do the task and gave no reason")}.${needed}${denied.length ? ` ${adapterName} denied: ${denied.join(", ")}.` : ""}`);
+      return fail(ctx, nr, `blocked: ${String(value.reason ?? "the agent could not do the task and gave no reason")}.${needed}${denied.length ? ` ${on.agent} denied: ${denied.join(", ")}.` : ""}`);
     }
     if (mode === "forward" && value.status === "needs_input") {
       openGate(ctx, { nodeRun: nr, kind: "approve", reason: "needs_input", payload: { message: String(value.question ?? "The agent needs your input."), value: value.proposed ?? null } });
@@ -572,9 +653,11 @@ const formPrompt = (instruction: string, previous: string, prose: string) => [
 
 /** Null when the node was stopped or failed. */
 async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: any): Promise<ReturnType<typeof checkForm> | null> {
-  const adapterName = defaultAdapter(ctx, node);
+  let on: ModelRef = { agent: defaultAdapter(ctx, node), model: node.model ?? null };
+  const earlier = switchedEarlier(ctx, on);
+  if (earlier) { on = earlier.to; noteSwitch(ctx, nr, earlier); }
   let adapter;
-  try { adapter = getAdapter(ctx.store, adapterName); } catch (e: any) { fail(ctx, nr, e.message); return null; }
+  try { adapter = getAdapter(ctx.store, on.agent); } catch (e: any) { fail(ctx, nr, e.message); return null; }
   if (budgetBlocked(ctx)) return null;
   const instruction = String(render(ctx, nr, node.prompt ?? "", scope));
   const before: Record<string, unknown> = {};
@@ -590,14 +673,15 @@ async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
   if (previous.length > limit) { event(ctx, "output_truncated", { ref: "previous steps", chars: previous.length, node_id: nr.node_id }, nr.id); previous = previous.slice(0, limit) + "\n…[truncated]"; }
 
   setStatus(ctx, nr, "running");
-  let prompt = formPrompt(instruction, previous, prose.join("\n\n"));
+  const first = formPrompt(instruction, previous, prose.join("\n\n"));
+  let prompt = first;
   let resume: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await adapter.run({
-      prompt, resumeSessionId: resume, model: node.model, servers: [], allServers: ctx.store.mcpServers(adapterName, resolve(ctx.mcpDir ?? ctx.baseDir)), builtinTools: "none",
+      prompt, resumeSessionId: resume, model: on.model ?? undefined, servers: [], allServers: ctx.store.mcpServers(on.agent, resolve(ctx.mcpDir ?? ctx.baseDir)), builtinTools: "none",
       cwd: ctx.baseDir, timeoutMs: 5 * 60_000, shouldStop: () => shouldStop(ctx),
       onEvent: (e) => {
-        if (e.type === "sent") { record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: adapterName, purpose: "work out the gate's form" }); record(ctx, nr, "in", "prompt", e.prompt, { resume }); }
+        if (e.type === "sent") { record(ctx, nr, "in", "command", e.argv.join(" "), { adapter: on.agent, purpose: "work out the gate's form" }); record(ctx, nr, "in", "prompt", e.prompt, { resume }); }
         else if (e.type === "text") record(ctx, nr, "out", "agent_text", e.text);
       },
     });
@@ -607,7 +691,23 @@ async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
     record(ctx, nr, "out", "result", res.text, { session_id: res.sessionId, usage: res.usage, error: res.error });
     if (res.interrupted) { setStatus(ctx, cur, "interrupted"); return null; }
     if (res.cancelled) { setStatus(ctx, cur, "cancelled"); return null; }
-    if (res.error) { fail(ctx, cur, res.error); return null; }
+    if (res.error) {
+      const refused = refusalOf(res.error);
+      if (refused) noteModel(ctx.store, on, { kind: refused, error: res.error });
+      // No tools here, so nothing can have been changed: the backup takes over from the start.
+      const to = refused && !cur.state?.switched ? backupFor(ctx.store, on) : null;
+      if (to) {
+        noteSwitch(ctx, nr, { from: on, to, reason: res.error, at: new Date().toISOString() });
+        on = to;
+        adapter = getAdapter(ctx.store, on.agent);
+        prompt = first;
+        resume = null;
+        attempt = -1;
+        continue;
+      }
+      setStatus(ctx, cur, "failed", { error: res.error, ...(refused ? { state: { ...(cur.state ?? {}), failure: { kind: refused, agent: on.agent, model: on.model } satisfies StepFailure } } : {}) });
+      return null;
+    }
     const parsed = extractJson(res.text);
     const form = parsed.ok ? checkForm(parsed.value) : parsed.problem;
     if (typeof form !== "string") return form;

@@ -254,6 +254,17 @@ in what the CLI itself allows:
 | `antigravity` | `agy` | Told in the prompt only | `--dangerously-skip-permissions` | Tokens only |
 | `opencode` | `opencode` | Other servers switched off for the run | `--auto` | Yes |
 
+### When a model is refused
+
+**Settings › General › Backup agent CLI** (setting `backup-model`: `{"agent": "claude-code", "model": "haiku"}`, or
+`null`) names what takes over when a CLI refuses a step's model: a usage limit, a model the plan does not include, a
+login. The step starts again on the backup with its whole prompt, and for the next hour the later steps of that run
+that use the same model start there too. The run page and the record name both models. There is no backup until you
+choose one: the prompt goes to that CLI's provider.
+
+A step that has used a tool that may have changed something is not run again. Chief goes by the tool's name: `get`,
+`list`, `read` and `search` tools only read; anything else, a shell command included, may have acted.
+
 ### Tools and permissions
 
 A step's built-in tools (reading and editing files, running commands, the web) and the rules about them

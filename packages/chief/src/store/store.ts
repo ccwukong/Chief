@@ -516,7 +516,7 @@ export class Store {
   /** Newest first, without messages. `title` is the first question asked, never rewritten. */
   assistantThreads(): AssistantThreadRow[] {
     return this.all<AssistantThreadRow>(
-      `SELECT t.id, t.title, t.created_at, t.updated_at, t.current,
+      `SELECT t.id, t.title, t.created_at, t.updated_at, t.current, t.place,
               (SELECT COUNT(*) FROM assistant__messages m WHERE m.thread_id = t.id AND m.role IN ('user', 'assistant')) AS turns
          FROM assistant__threads t ORDER BY t.updated_at DESC, t.id DESC`,
     );
@@ -543,11 +543,19 @@ export class Store {
     const u = r?.meta?.usage;
     return Number(u?.input_tokens ?? 0) + Number(u?.cache_read_tokens ?? 0) + Number(u?.cache_write_tokens ?? 0);
   }
-  createAssistantThread(title = ""): number {
+  /** 26.7: a place's conversation. Outside a run, one left alone for six hours is over: the place starts clean. */
+  placeAssistantThread(place: string): number | null {
+    const since = place.startsWith("run:") ? "" : new Date(Date.now() - 6 * 60 * 60_000).toISOString();
+    return (this.db.query("SELECT id FROM assistant__threads WHERE place = ? AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT 1").get(place, since) as any)?.id ?? null;
+  }
+  /** A renamed workflow keeps its conversations. */
+  renameAssistantPlace(from: string, to: string) { this.db.run("UPDATE assistant__threads SET place = ? WHERE place = ?", [to, from]); }
+  moveAssistantThread(id: number, place: string) { this.db.run("UPDATE assistant__threads SET place = ? WHERE id = ?", [place, id]); }
+  createAssistantThread(title = "", place = "chief"): number {
     const ts = now();
     // Only one thread is current.
     this.db.run("UPDATE assistant__threads SET current = 0");
-    return this.insert("INSERT INTO assistant__threads (title, created_at, updated_at, current) VALUES (?, ?, ?, 1)", [title.slice(0, 120), ts, ts]);
+    return this.insert("INSERT INTO assistant__threads (title, created_at, updated_at, current, place) VALUES (?, ?, ?, 1, ?)", [title.slice(0, 120), ts, ts, place]);
   }
   /** Made current, and bumped so the list shows it first. */
   useAssistantThread(id: number): boolean {

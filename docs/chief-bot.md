@@ -1,6 +1,7 @@
 # Chief bot: how it is designed
 
-Chief bot is the assistant behind the sparkle in the left rail. It answers questions about Chief and about a
+Chief bot has no page of its own: it is the box on Today, on a workflow's page, under its canvas and on a run,
+and ⌘K opens it anywhere else. It answers questions about Chief and about a
 run, it builds and changes the workflow on the designer's canvas, and it adds, changes and removes schedules.
 This document is the design: what it is made of, what it is given, what it may return, what is recorded, and
 what it deliberately does not have.
@@ -13,7 +14,7 @@ plan, and why the prompt is the programme.
 ## The shape of it
 
 ```
-  page (the panel)            server                        agent CLI                  model
+  page (its box)              server                        agent CLI                  model
   ─────────────────           ──────                        ─────────                  ─────
   question ──── HTTP ────▶    ask.ts: build the prompt  ──▶  one process per question ──▶ provider
                               check what comes back         its own session store
@@ -27,13 +28,14 @@ Three parts, and the boundaries between them are the design:
 
 | Part | What it owns | What it never does |
 |---|---|---|
-| `packages/web/src/assistant.tsx` | The panel: the question, the answer, the change it applied, Undo, the history dropdown | Talk to a CLI, or decide what the agent is told |
+| `packages/web/src/assistant.tsx` | The box, wherever it is: the question, the answer, the change it applied, Undo, the history dropdown | Talk to a CLI, or decide what the agent is told |
 | `packages/chief/src/ask.ts` | Assembling the prompt, choosing the CLI, sessions, compaction, checking and writing what comes back | Call a model, hold an API key, or know what a workflow is *for* |
 | the agent CLI | The model, its own authentication, the tool loop, and the session that is continued | Persist anything Chief needs; Chief keeps its own record |
 
 `assistant-design.ts` holds the words — the system prompts and the blocks the agent may return — and the
 checks on a proposed change. It is separate from `ask.ts` because two conversation modes share it: the
-designer's canvas and the panel opened anywhere else.
+designer's canvas and everywhere else.
+
 ## One question, one process
 
 Chief bot is **not a running agent**. There is no daemon, no open socket to a model, and nothing that happens
@@ -61,24 +63,24 @@ conversation has never seen, so the next prompt must list it) or when it has bee
 When any of that fails, the next question is a **fresh** session given the context again plus the last ten
 exchanges.
 
-The panel allows one question at a time — while an answer is in flight the box is locked and the button is
+Each conversation takes one question at a time — while an answer is in flight the box is locked and the button is
 **Stop** — and Stop is a signal to the CLI's process group, the same way a paused run stops
-(`cancelAssistantAnswer`). A stopped answer is not a failure: the panel says so, and nothing recorded is lost.
+(`cancelAssistantAnswer`). A stopped answer is not a failure: the page says so, and nothing recorded is lost.
 
 ## What it is given
 
-The panel is the context. The same code answers in three situations, and each one is handed different
+The page is the context. The same code answers in three situations, and each one is handed different
 material.
 
 | Asked | It is given | Assembled by |
 |---|---|---|
-| In the designer | The workflow **on the canvas** exactly as it is now, valid or not: steps, prompts, schemas, edges, inputs, budget, the workflow's validity errors, the MCP servers the CLI reports for its folder, its schedules with their `#id`s, and the workflow names already taken | `describeCanvas()` |
+| On a workflow's page or its canvas | The workflow **on the canvas** exactly as it is now, valid or not: steps, prompts, schemas, edges, inputs, budget, the workflow's validity errors, the MCP servers the CLI reports for its folder, its schedules with their `#id`s, and the workflow names already taken | `describeCanvas()` |
 | On a run's page | That run described in full: the steps as drawn, each attempt with its status, the prompt it was sent, its result, the text it wrote besides the result, tool calls, gate questions and answers, side effects, and the events of note | `describeRun()` |
 | Anywhere else | Chief as a whole: every workflow with its description, its steps, the inputs it asks for and its saved data sets, every schedule with its `#id`, the newest 20 runs with status and error, and the gates waiting for the person | `describeOverview()` |
 
 On a run's page and in the designer it is also given **Chief as a whole** (`describeOverview`), so a question
 asked while designing ("which runs failed?") is answered about this machine instead of refused. That was a
-real report: the panel declined a question it could have answered, because it had the run's record and
+real report: it declined a question it could have answered, because it had the run's record and
 nothing else.
 
 Two smaller rules keep the prompt honest:
@@ -118,7 +120,7 @@ outcomes. Prose, the choices and an offered run change nothing; a workflow, a sc
 | a `chief-workflow` block | The **complete** workflow | `checkProposal()` | the page, through the canvas, then the designer's autosave |
 | a `chief-schedule` block | One schedule to create, change or delete | `checkScheduleReply()`, `checkSchedule()`, the cron parser | the server, immediately, through the same functions the Schedules page uses |
 | a `chief-run` block (25.3) | A run to **offer**: a workflow and the values the person gave | `readRunBlock()`, then `checkRunReply()`: the workflow exists and is not archived, and it asks for every value given | nobody, until the person presses **Start** on the card. A value still needed opens the start form with the rest filled in. One card starts one run |
-| a `chief-options` block | Two to six short choices to offer the person | `readReply()` (truncated to six) | the panel, as buttons |
+| a `chief-options` block | Two to six short choices to offer the person | `readReply()` (truncated to six) | the page, as buttons |
 | a `chief-fix` block | A new prompt (and, only when the failure is the model, a model) for one agent step of the **open, stopped** run | `readFixBlock()`, then the same checks as changing the step on the run page | the server, immediately, through `changeStep`. The workflow in the designer is not changed, and the run does not start: the person presses Resume. The card's **Undo** puts the previous prompt and model back |
 
 **In the designer**, a workflow block is a change to the canvas. chief checks it, notes what differs
@@ -163,7 +165,7 @@ connection.
 ## What it may reach
 
 chief bot is an **agent**, not a prompt form: it has the CLI's own tools and, optionally, its MCP servers.
-What it gets is a setting, and the panel says which one is in force ("read-only tools in its folder and in Chief's directory, no
+What it gets is a setting, and **Answered by …** under the box says which one is in force ("read-only tools in its folder and in Chief's directory, no
 MCP servers") beside the folder it works in.
 
 | Setting | Default | Meaning |
@@ -222,7 +224,7 @@ run, and the CLI's own settings decide what it may call.
 
 **Every tool call is recorded**, because a conversation with tools is a run and a run is recorded in full:
 the tool's name and input, and its result (capped at 4,000 characters), as `tool` rows in the thread. The
-panel shows them beside the answer (`assistantActions`), so the bot's actions are visible rather than implied.
+box shows them beside the answer (`assistantActions`), so the bot's actions are visible rather than implied.
 
 ## Sessions, memory and compaction
 
@@ -248,7 +250,7 @@ because the right number depends on the CLI, and a person can move it without a 
 3. That id is what **retires the session**: a session whose newest message is at or before it is never
    resumed again. A session begun after a compaction resumes normally, which is why this is an id and not a
    flag.
-4. The next answer comes from a **fresh** session seeded with the notes, and the panel says so: "Context
+4. The next answer comes from a **fresh** session seeded with the notes, and the answer says so: "Context
    compacted · started from notes (N tokens)". A reply that suddenly comes from a fresh session looks like it
    forgot things unless it says why.
 
@@ -270,11 +272,19 @@ The conversation lives in its own `assistant` schema, never in browser storage.
 | Table | Holds |
 |---|---|
 | `assistant__messages` | Every row of every conversation: `user`, `prompt`, `assistant`, `tool` — the question, the exact prompt and command line, each tool call and result, and the answer with its adapter, model, session, usage, cost, whether it continued, the fingerprint, and what it changed |
-| `assistant__threads` | One row per conversation: a title taken from its first question (set once, at most 120 characters), when it was created and last used, which one is current, and the memory and compaction columns above |
+| `assistant__threads` | One row per conversation: a title taken from its first question (set once, at most 120 characters), the place it belongs to, when it was created and last used, which one is current, and the memory and compaction columns above |
 
-**History is a dropdown, not a second list in the panel.** The header's clock opens past conversations over
-the thread: pick one to carry on where you left off, or use its bin to delete that conversation and
-everything in it — which asks first, because it cannot be undone. **New** starts a fresh thread and keeps the
+**Each place has its own conversation.** `place` is `today`, `chief` (⌘K), `workflow:<name>` or `run:<id>`. A
+run's conversation stays with the run. Anywhere else, one left alone for six hours is over, and the place starts
+clean; the old one is in the history.
+
+**A failed run explains itself.** When a run fails for a reason Chief does not know, opening it asks once what went wrong.
+That question only reads, with no MCP server, whatever the bot is set to, and nothing in the answer is applied. It can be switched off in Settings › Chief bot
+(`explain-failures`).
+
+**History is a dropdown.** The clock under the box lists past conversations: pick one to carry on where you left
+off (one about a run or a workflow opens on its page), or use its bin to delete that conversation and
+everything in it — which asks first, because it cannot be undone. **Start over** starts a fresh thread and keeps the
 old one. The typed question is a draft, like every other text field: a reload does not lose it.
 
 **Refine rewrites the question before it is sent.** The sparkle button in the composer sends the typed text
@@ -282,13 +292,13 @@ to `POST /api/prompts/refine` with the bot's own CLI and model, and puts the rew
 original is kept behind "Back to my text", also as a draft, so a rewrite is never a loss. It is a separate
 call from the answer, and the bot never sees the original unless the person sends it.
 
-The panel reaches the rest of chief over HTTP only; it imports no engine code.
+The box reaches the rest of chief over HTTP only; it imports no engine code.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/assistant?run_id=&workflow=` | The conversation, the CLI and model that will answer *this page*, what it may reach, the folder, and the actions taken |
-| `POST /api/assistant` | Ask. `{ question, model?, run_id?, workflow? }` — `workflow` is the designer's canvas |
-| `DELETE /api/assistant/pending` | Stop the answer in flight |
+| `GET /api/assistant?place=&run_id=&workflow=` | The conversation, the CLI and model that will answer *this page*, what it may reach, the folder, and the actions taken |
+| `POST /api/assistant` | Ask. `{ question, place?, model?, run_id?, workflow?, auto? }` — `workflow` is the workflow on the page; `auto` is a question Chief asked itself, and its answer changes nothing |
+| `DELETE /api/assistant/pending?place=` | Stop the answer in flight |
 | `GET /api/assistant/threads` | Past conversations |
 | `POST /api/assistant/threads` | Start a new one |
 | `POST /api/assistant/threads/:id/use` | Continue that one |
@@ -301,7 +311,7 @@ where a run's reader looks for it.
 
 ## Which CLI answers
 
-One function answers that question everywhere (`assistantAdapterFor`), so the line in the panel cannot name
+One function answers that question everywhere (`assistantAdapterFor`), so the line under the box cannot name
 one CLI while another answers. In order:
 
 1. `assistant-adapter`, when it names a CLI — a decision about the assistant itself wins everywhere;
@@ -318,7 +328,7 @@ model is never reused for the bot.
 Errors are the CLI's words plus chief's reading of them (`explainAgentError`), because "usage limit" and
 "model not in your plan" need different actions:
 
-| What happened | What the panel says |
+| What happened | What the answer says |
 |---|---|
 | A plan or quota refused the request | That it is not something chief can retry; the CLI's own message names the limit, which model is excluded, or when it resets. Switch the model, or the CLI. |
 | The model is not on this plan | That the model is not included, and to pick another or switch the CLI |
@@ -333,7 +343,7 @@ Errors are the CLI's words plus chief's reading of them (`explainAgentError`), b
 - **No model of its own, and no API key.** chief calls no model, which is also why Mastra was considered and
   rejected: it needs a model provider, and giving it one over a CLI would put a second tool loop on top of an
   invisible first one.
-- **No background agent.** Nothing runs between questions; closing the panel, the page or the browser ends
+- **No background agent.** Nothing runs between questions; closing the page or the browser ends
   nothing that was running, because nothing was.
 - **No autonomous change.** A workflow changes only through a block chief checked and the page applied, and
   a schedule only through a block chief checked. The bot cannot edit the database, the files or the CLI's
@@ -351,11 +361,11 @@ Errors are the CLI's words plus chief's reading of them (`explainAgentError`), b
 |---|---|
 | `packages/chief/src/ask.ts` | One answer end to end: context, prompt, CLI choice, session and resume, compaction, checking the reply, writing a schedule, the record |
 | `packages/chief/src/assistant-design.ts` | The prompts and the three blocks; the canvas description; `checkProposal` and `summarizeChange` |
-| `packages/chief/src/server/app.ts` | The `/api/assistant` endpoints, `/api/runs/:id/ask`, and the settings the panel reads |
-| `packages/web/src/assistant.tsx` | The panel: turns, actions, changes with Undo, proposals, history, Stop, the Refine button |
+| `packages/chief/src/server/app.ts` | The `/api/assistant` endpoints, `/api/runs/:id/ask`, and the settings the page reads |
+| `packages/web/src/assistant.tsx` | The box and the ⌘K dialog: turns, actions, changes with Undo, proposals, history, Stop, the Refine button |
 | `packages/web/src/pages/settings.tsx` | Settings › chief bot: CLI, model, reach, MCP, compaction budget |
 | `packages/chief/src/store/store.ts` | The `assistant` schema's reads and writes, including the thread memory and its token figure |
-| `packages/chief/src/store/migrations/005-assistant.sql`, `006-assistant-threads.sql`, `009-assistant-memory.sql` | The tables, the threads, the compaction columns |
+| `packages/chief/src/store/migrations/005-assistant.sql`, `006-assistant-threads.sql`, `009-assistant-memory.sql`, `021-assistant-place.sql` | The tables, the threads, the compaction columns, the place |
 
 ## Reading further
 

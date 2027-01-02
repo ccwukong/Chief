@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { expect, fake, test } from "../helpers";
+import { expect, fake, test, openBot } from "../helpers";
 
 /** Phase 20.7: files linked in Chief bot. */
 
@@ -56,7 +56,7 @@ test("E20.7-2 Link a file in the bot panel: the path is linked to the question a
   const tid = (id: string) => page.getByTestId(id);
   try {
     await page.goto(`${srv.url}/#/runs`);
-    await tid("nav-assistant").click();
+    await openBot(page);
     await tid("assistant-link").click();
     await tid("assistant-link-path").fill(notes);
     await tid("assistant-link-path").press("Enter");

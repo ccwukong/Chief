@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, test as base, type Server, roomyLayout } from "../helpers";
+import { expect, fake, test as base, type Server, roomyLayout, openBot } from "../helpers";
 
 /** Task 9.62: ask about a run. */
 
@@ -110,14 +110,12 @@ test("E9.62-2 on a run's page the assistant is about that run: a draft survives 
   await page.goto(`${srv.url}/#/runs/${id}`);
   await expect(tid(page, "run-status")).toHaveText("failed");
 
-  await tid(page, "nav-assistant").click();
+  await openBot(page);
   const panel = tid(page, "assistant-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute("data-run", String(id));
-  await expect(tid(page, "assistant-context")).toHaveText(`about run #${id}`);
   await expect(tid(page, "assistant-suggestion-0")).toHaveText("What went wrong, and what should I do next?");
   await expect(tid(page, "assistant-send")).toBeDisabled();
-  await expect(tid(page, "assistant-reach")).toContainText("claude-code");
 
   // A typed question is a draft: a reload keeps it.
   const q = `why did big fail? ${fake({ text: "Because **the prompt was too long**.\n\n- change the model\n- press Resume", sleep_ms: 600, cost: 0.03 })}`;
@@ -140,6 +138,9 @@ test("E9.62-2 on a run's page the assistant is about that run: a draft survives 
   await expect(tid(page, "assistant-turn-user")).toHaveText(q);
   await expect(tid(page, "assistant-question")).toHaveValue("");
   await expect(tid(page, "assistant-error")).toHaveCount(0);
+  await tid(page, "assistant-about").locator("summary").click();
+  await expect(tid(page, "assistant-reach")).toBeVisible();
+  await expect(tid(page, "assistant-reach")).toContainText("claude-code");
   const call = chief.calls().filter((c) => c.prompt.includes("## The question")).at(-1)!;
   expect(call.prompt).toContain(`looking at the page of run #${id}`);
   expect(call.prompt).toContain("### Step big (agent, attempt 1): failed");

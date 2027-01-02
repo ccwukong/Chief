@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
-import { assistantAdapterFor, describeRun } from "./ask.ts";
+import { assistantAdapterFor, assistantModelFor, describeRun } from "./ask.ts";
 import { extractJson } from "./engine/contract.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
@@ -122,7 +122,7 @@ export function generateTakeaway(store: Store, runId: number): Promise<TakeawayR
 
   const job = (async () => {
     const adapterName = assistantAdapterFor(store, { run });
-    const model = store.getSetting<string>("assistant-model", "") || undefined;
+    const model = assistantModelFor(store, adapterName) ?? undefined;
     try {
       const adapter = getAdapter(store, adapterName);
       const prompt = takeawayPrompt(store, run, store.previousTakeaway(name, runId));

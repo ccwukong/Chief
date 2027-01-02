@@ -217,13 +217,15 @@ See [docs/desktop.md](docs/desktop.md) for what the build does.
 
 ## Chief bot
 
-**Talk to it and a workflow appears.** The sparkle item in the left rail of every page opens Chief bot in a
-panel of its own beside the page. In the designer, say what the workflow should do — "collect what shipped this week, draft a
+**Talk to it and a workflow appears.** There is no Chief bot page to go to: the box on Today, on a
+workflow's page and on a run is where you ask, and the answer comes back right there. Anywhere else, press ⌘K.
+Say what the workflow should do — "collect what shipped this week, draft a
 review, let me approve it before it goes out" — and it answers and builds it: the steps, their prompts
-and the arrows appear on the canvas as you talk, so there is nothing to drag around. When a choice is
+and the arrows appear as you talk, so there is nothing to drag around. When a choice is
 open it offers a few options to pick from, and you can always type your own instead.
 
-**Ask it what went wrong.** On a run's page, "what went wrong, and what should I do next?" is answered
+**A failed run says what went wrong.** When Chief cannot tell by itself, the run's page explains it without being
+asked, and **Fix it for me** corrects it. On a run's page, "what went wrong, and what should I do next?" is answered
 from that run's own record: the step, the error, the cause in a few lines, and the next move. Elsewhere
 it knows your workflows, the recent runs and the gates waiting for you ("which runs failed, and why?",
 "what is waiting for me?"). Also on the command line: `chief runs ask <id> "<question>"`.
@@ -251,10 +253,10 @@ for the rest of the conversation (Claude Code gets a read rule for exactly that 
 there. Keys, tokens, shell start-up files and Chief's own data are refused. A Claude Code session can
 also become a workflow: `chief workflow from-session <session.jsonl>`.
 
-**Its conversations are kept, and one can be thrown away.** The clock in its header lists past
-conversations as a dropdown over the thread: pick one to carry on where you left off, and each row has
-a bin that deletes that conversation and everything in it, after asking. New starts a fresh thread and
-keeps the old one.
+**Its conversations are kept, and one can be thrown away.** Each page keeps its own conversation. The clock under the box lists past
+ones: pick one to carry on where you left off, and each row has
+a bin that deletes that conversation and everything in it, after asking. **Start over** starts a fresh one and
+keeps the old.
 
 A schedule is part of authoring too, and it needs no form: "run this every weekday at 9am" adds one,
 "pause it" or "make it 6pm instead" changes it, and "remove #3" deletes it — quote the number the
@@ -264,7 +266,7 @@ schedule. Chief checks the expression and the workflow's inputs with the same ch
 gets, and writes it the same way, so a schedule it wrote behaves exactly like one added by hand — and
 one that would be refused is refused with the reason, before anything is written.
 
-![Chief bot building a workflow: the conversation in the panel, the steps it made on the canvas behind it](docs/screenshots/chief-bot.png)
+![Chief bot building a workflow: the conversation under the canvas, the steps it made above it](docs/screenshots/chief-bot.png)
 
 ## How a workflow is built
 
@@ -385,20 +387,20 @@ services each step may use, any script — because using it is your own responsi
   version for the steps that have not completed.
   A step that stops to ask you something it cannot resolve can be changed the same way instead of
   answered, and a prompt you already fixed in the designer can be pulled into the run.
-- **Chief bot.** The sparkle item in the left rail, which opens a panel beside the page: see [Chief bot](#chief-bot) above.
+- **Chief bot.** On the page you are on, or ⌘K: see [Chief bot](#chief-bot) above.
 - **Schedules.** Every cron schedule with the workflow it starts, what its expression means, when it
   last fired and when it fires next, and its inputs. The expression and the inputs are **edited in
   place**: click either, change it, and it saves when you leave the field (Enter saves, Escape puts
   back what is stored) — no Save button, as everywhere. Each row carries its **number** (`#3`), which
   is what you quote when you ask Chief bot to change it: "move #3 to 18:00", "pause #3", "remove #3".
   A pause/play glyph switches one on and off, and a bin removes it after asking. Above the form the
-  page says Chief bot can do all of this in a sentence, with a link that opens the panel.
+  page says you can do all of this in a sentence, with **Say it in words** to do it.
   Schedules fire while Chief is running (see the desktop app above; with the CLI it is `chief serve`).
 - **Replay.** Every message of a run, in order, for finding out what happened.
 - **Settings.** The agent CLIs (each with a switch, and its path found for you), the default agent
   CLI, where workflow folders go, **Appearance** (the theme: Light, Dark, System; the text size:
-  Default to Largest; and shadcn's five greys), and **Chief bot**: the CLI and model that answer in
-  the assistant panel, what it may reach, and how far a conversation may grow before it is
+  Default to Largest; and shadcn's five greys), and **Chief bot**: the CLI and model that answer,
+  what it may reach, and how far a conversation may grow before it is
   compacted. Everything saves itself — there is no Save button anywhere in the app.
 - **Notifications.** The bell in the top right corner shows how many gates are waiting for you and
   lists them; each one opens its run.

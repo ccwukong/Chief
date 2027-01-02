@@ -13,8 +13,10 @@ breaking them fails CI.
   (**Overview**, **Runs**, **Schedules**, **Advanced**) sit at the left of the header bar, before the page's own controls;
   below `768px`, where there is no header bar, they are a row of their own above the page. The rail has one
   item for the four. A new view of a workflow is a tab here, not a rail item.
-- **chief bot panel (`assistant.tsx`)**: A first-class column beside the page (not a floating bubble),
-  full-width below `768px`.
+- **chief bot (`assistant.tsx`, 26.7)**: No rail item and no panel. One component in three shapes:
+  `inline` on the page it answers about (Today, a workflow, a run), `dock` folded to one line at the foot of the
+  canvas, `dialog` from ⌘K where the page has no box. It is one quiet line until it is used, and its buttons say
+  what they do (*Ask*, *Fix it for me*), never the bot's name.
 - **Today (`pages/today.tsx`, 25.1)**: the default page. One box, then what needs the person, what is ready to
   read, what comes next, and the workflows. A group with nothing in it is not drawn.
 - **The answer first (25.5, 25.7)**: a page opens on what the person came for (a question, a result, a description in
@@ -73,7 +75,7 @@ Always use `<Button>` from `packages/web/src/components/ui/button.tsx` (or `<Asy
 | **Primary action** (1 per view or panel) | `<Button variant="default">` or `<AsyncButton variant="default">` | Solid `bg-primary` block. Examples: *New input data set*, *Save data set*, *Start run*, *Create*, *Add schedule*, *Run*. |
 | **Secondary action** | `<Button variant="outline">` or `<AsyncButton variant="outline">` | Bordered block. Examples: *Import*, *Export*, *Clone*, *Pause*, *Resume*, *Refine*, *Copy*, *Expand*, *Keep/Cancel* in dialogs. |
 | **Icon / chrome button** | `<Button variant="ghost" size="icon-sm">` or `size="icon"` | Borderless icon trigger: close `×`, collapse/expand chevrons, prev/next arrows, history clock, `+` new chat. Always set `aria-label` and `title`. |
-| **Inline text action** **(enforced)** | `<Button variant="link" className="h-auto px-0 …">` | Inline actions in prose, section headers, or table rows (*Clear the values*, *Ask chief bot*, *Start*, *Change its model*, *Keep it*). **Never** fake a link with `variant="ghost"` + `underline`. |
+| **Inline text action** **(enforced)** | `<Button variant="link" className="h-auto px-0 …">` | Inline actions in prose, section headers, or table rows (*Clear the values*, *Say it in words*, *Start*, *Change its model*, *Keep it*). **Never** fake a link with `variant="ghost"` + `underline`. |
 | **Remove / delete trigger** | `<TrashButton>` from `ui.tsx` | Always a quiet slate bin glyph that turns `--destructive` on hover. Never a filled red button. |
 | **Destructive confirmation / non-delete hazard** | `<Button variant="destructive">` / `<AsyncButton variant="destructive">` | **Only** inside a confirmation dialog (*Delete run*, *Delete workflow*) or for non-delete high-impact actions (*Cancel run*, *Reject gate*). |
 | **Async server action** | `<AsyncButton>` from `ui.tsx` | Required for any button that awaits an HTTP request (shows a spinner and prevents double clicks). |

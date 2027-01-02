@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { adapterBin, availableAdapters, getAdapter, unknownAdapter } from "./adapters/index.ts";
 import { detectProviders } from "./providers.ts";
 import { concurrencyBlock, describeWidening, EngineError, preflight, workFolder } from "./engine/engine.ts";
+import { agentLabel, fixFor, signInCommand, type Fix, type StepFailure } from "./agent-errors.ts";
+import { BACKUP_MODEL } from "./model-checks.ts";
 import { removeWorktree } from "./worktree.ts";
 import { widenedScripts } from "./engine/runners.ts";
 import { effectiveBudget } from "./engine/context.ts";
@@ -312,25 +314,11 @@ export async function listModels(store: Store, adapter: string, refresh = false)
   if (signIn) {
     log(`models: ${adapter} is installed but not signed in`);
     const bin = adapterBin(store, adapter);
-    return { adapter, models: [], signIn: true, note: `${cliName(adapter, bin)} is installed but not signed in. Sign in once in a terminal — \`${signInHint(adapter, bin)}\` — then refresh.` };
+    return { adapter, models: [], signIn: true, note: `${agentLabel(adapter)} is installed but not signed in. Sign in once in a terminal — \`${signInCommand(adapter, bin)}\` — then refresh.` };
   }
   // Failures are not cached either.
   if (r.models.length || !r.note) store.setSetting(`models.${adapter}`, { at: Date.now(), models: r.models, note: r.note });
   return { adapter, ...r };
-}
-
-const CLI_NAME: Record<string, string> = {
-  "claude-code": "Claude Code", codex: "Codex", "grok-build": "Grok Build", antigravity: "Antigravity", opencode: "OpenCode",
-};
-const cliName = (adapter: string, bin: string) => CLI_NAME[adapter] ?? bin;
-
-function signInHint(adapter: string, bin: string): string {
-  if (adapter === "grok-build") return `${bin} login`;
-  if (adapter === "claude-code") return "claude /login";
-  if (adapter === "codex") return "codex login";
-  if (adapter === "antigravity") return "agy login";
-  if (adapter === "opencode") return "opencode auth login";
-  return `${bin} login`;
 }
 
 /** Validates a schedule without writing it; every way a schedule is written goes through this. */
@@ -615,6 +603,15 @@ export function deleteRuns(store: Store, ids: number[]): { deleted: number[] } {
   return { deleted: unique };
 }
 
+/** 26.3: the one thing to do about a failed run, when Chief knows what stopped it. */
+function runFix(store: Store, run: { id: number; status: string; definition: any }): (Fix & { step: string }) | null {
+  if (run.status !== "failed") return null;
+  const nr = store.nodeRuns(run.id).findLast((n) => n.status === "failed" && n.state?.failure);
+  if (!nr) return null;
+  const f = nr.state.failure as StepFailure;
+  return { step: nr.node_id, ...fixFor(f, nr.node_id, { backup: !!store.getSetting(BACKUP_MODEL, null), bin: adapterBin(store, f.agent), hasInputs: describeInputs(run.definition).length > 0 }) };
+}
+
 /** Run detail as shown by `chief runs show` and the web UI. */
 export function runDetail(store: Store, runId: number) {
   const run = store.getRun(runId);
@@ -642,6 +639,7 @@ export function runDetail(store: Store, runId: number) {
     // 21.2: why a queued run waits — its workflow's `max-concurrent`, or Settings' Runs at once.
     queued_for: run.queued && run.status === "pending" ? (() => { const b = concurrencyBlock(store, run); return b ? { kind: "max-concurrent", limit: b.limit, open: b.open } : { kind: "max-runs" }; })() : null,
     messages: store.messageCount(runId),
+    fix: runFix(store, run),
     budget: effectiveBudget(store, run),
   };
 }

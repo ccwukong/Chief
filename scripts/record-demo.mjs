@@ -87,6 +87,8 @@ const serverEnv = {
   CHIEF_CODEX_BIN: "/nonexistent/codex",
   CHIEF_GROK_BIN: "/nonexistent/grok",
   CHIEF_TAKEAWAYS: "off",
+  CHIEF_READY_CHECK: "off",
+  CHIEF_EXPLAIN: "off",
   CHIEF_ANTIGRAVITY_BIN: "/nonexistent/agy",
   CHIEF_OPENCODE_BIN: "/nonexistent/opencode",
   FAKE_CLAUDE_STATE: fakeStateDir,

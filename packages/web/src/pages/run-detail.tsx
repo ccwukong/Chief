@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, get, pretty, tokenCount, usd } from "../api";
-import { explainRunQuestion, explainStepQuestion, sendToChiefBot } from "../explain-run";
+import { agentName, api, get, pretty, tokenCount, usd } from "../api";
+import { Assistant } from "../assistant";
+import { askHere, explainRunQuestion, explainStepQuestion, whatWentWrong } from "../explain-run";
 import { AsyncButton, ConfirmDeleteRuns, ErrorBox, go, readDraft, removeDraft, Status, TrashButton, writeDraft } from "../ui";
 import { SHOW_BUDGETS, SHOW_COST } from "../features";
 import { GateCard } from "./gates";
@@ -13,6 +14,7 @@ import { previewText } from "../reading";
 import { describeInputsOf, getPath, mergeInputs } from "../run-inputs";
 import { usePolling, useReveal } from "../polling";
 import { ScheduleThis } from "../when-picker";
+import { startRun } from "../start-run";
 import { type Takeaway } from "../takeaway";
 import { GistSaver } from "./library";
 import { hashQuery } from "../ui";
@@ -315,6 +317,25 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     .filter((nodeId: string) => !(d.node_runs as any[]).some((r: any) => r.node_id === nodeId && r.status === "completed"));
 
   const asked = [...loose, ...forYou];
+  // 26.1: steps that ran on the backup model, one line per pair of models.
+  const onBackup = new Map<string, { from: any; to: any; steps: Set<string> }>();
+  for (const n of d.node_runs as any[]) {
+    const sw = n.state?.switched;
+    if (!sw) continue;
+    const key = JSON.stringify([sw.from, sw.to]);
+    const line = onBackup.get(key) ?? { from: sw.from, to: sw.to, steps: new Set<string>() };
+    line.steps.add(n.node_id);
+    onBackup.set(key, line);
+  }
+  const modelWords = (m: any) => `${agentName(m.agent)}${m.model ? ` with ${m.model}` : "'s default model"}`;
+  const captured = [
+    ...(run.error && s === "failed" ? [{ label: "The run", text: String(run.error) }] : []),
+    ...d.node_runs.filter((n: any) => n.status === "failed" && n.error).map((n: any) => ({ label: `Step ${n.node_id}`, text: String(n.error) })),
+  ];
+  // Explained by itself only when Chief has no answer of its own, and not for a failure from long ago.
+  const explain = s === "failed" && !d.fix && captured.length > 0 && Date.now() - Date.parse(run.finished_at ?? run.created_at) < 24 * 60 * 60_000 ? whatWentWrong(id, captured) : null;
+  // One box a run: beside the error when there is one, else at the foot of the page.
+  const talk = <Assistant place={`run:${id}`} variant="inline" runId={id} explain={explain} placeholder="Ask about this run…" />;
   const howOpen = how ?? !(s === "completed" || asked.length > 0);
   const total = (run.definition?.nodes ?? []).length;
   const running = roots.findLast((n: any) => n.status === "running");
@@ -361,7 +382,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
               : MODEL_AUTH_ERROR.test(n.error ?? "")
                 ? "This step's model or account was refused — a step left on the CLI's default model uses whatever that CLI is configured with, and that can need an account this machine is not signed in to. "
                 : "This step failed. "}
-            <Button variant="link" className="h-auto px-0" type="button" data-testid={`fix-step-${n.id}`} onClick={() => sendToChiefBot(explainStepQuestion(id, n.node_id, n.error ?? ""))}>Fix with Chief bot</Button>
+            <Button variant="link" className="h-auto px-0" type="button" data-testid={`fix-step-${n.id}`} onClick={() => askHere(explainStepQuestion(id, n.node_id, n.error ?? ""))}>Fix this step</Button>
             {". "}
             <Button variant="link" className="h-auto px-0" type="button" onClick={() => setOpen(n.id)}>Change its model</Button>
             , then press Resume: only this step and the ones after it run again.
@@ -382,7 +403,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
             {n.error && (
               <div className="mb-2">
                 <div className="whitespace-pre-wrap text-red-700" data-testid="node-error">{n.error}</div>
-                {n.status === "failed" && <Button variant="link" className="mt-1 h-auto px-0" type="button" data-testid={`fix-step-${n.id}`} onClick={() => sendToChiefBot(explainStepQuestion(id, n.node_id, n.error))}>Fix with Chief bot</Button>}
+                {n.status === "failed" && <Button variant="link" className="mt-1 h-auto px-0" type="button" data-testid={`fix-step-${n.id}`} onClick={() => askHere(explainStepQuestion(id, n.node_id, n.error))}>Fix this step</Button>}
               </div>
             )}
             {n.node_type === "workflow" && n.state?.run_id != null && (
@@ -487,19 +508,28 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
         </div>
         {confirmDelete && <ConfirmDeleteRuns ids={[run.id]} onClose={() => setConfirmDelete(false)} onDone={() => go("/runs?tab=runs")} />}
       </div>
-      <ErrorBox error={error ?? (run.error && s === "failed" ? run.error : null)} testid="run-error" />
-      {(() => {
-        const captured = [
-          ...(run.error && s === "failed" ? [{ label: "The run", text: String(run.error) }] : []),
-          ...d.node_runs.filter((n: any) => n.status === "failed" && n.error).map((n: any) => ({ label: `Step ${n.node_id}`, text: String(n.error) })),
-        ];
-        if (!captured.length) return null;
-        return (
-          <div className="mb-3 -mt-1">
-            <Button variant="link" className="h-auto px-0" type="button" data-testid="run-explain" onClick={() => sendToChiefBot(explainRunQuestion(id, captured))}>Explain with Chief bot</Button>
+      {d.fix && (
+        <div data-testid="run-fix" className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          <p className="[overflow-wrap:anywhere]">{d.fix.text}{d.fix.command && <> <code className="mono" data-testid="run-fix-command">{d.fix.command}</code></>}</p>
+          <div className="mt-2">
+            {d.fix.href
+              ? <Button asChild variant="default"><a data-testid="run-fix-go" href={d.fix.href}>{d.fix.label}</a></Button>
+              : d.fix.action === "other-values" && !run.workflow_archived
+                ? <AsyncButton data-testid="run-fix-go" variant="default" onClick={async () => { setError(null); try { await startRun({ workflow: run.workflow_name, inputs: usedInputs }); } catch (e: any) { setError(e.message); } }}>{d.fix.label}</AsyncButton>
+                : <AsyncButton data-testid="run-fix-go" variant="default" onClick={resume}>Try again</AsyncButton>}
           </div>
-        );
-      })()}
+        </div>
+      )}
+      {[...onBackup.values()].map((l) => (
+        <p key={[...l.steps].join()} data-testid="run-on-backup" className="mb-3 text-sm text-slate-700">{modelWords(l.from)} was refused, so {l.steps.size === 1 ? "step" : "steps"} <b>{[...l.steps].join(", ")}</b> ran on your backup: {modelWords(l.to)}.</p>
+      ))}
+      <ErrorBox error={error ?? (run.error && s === "failed" ? run.error : null)} testid="run-error" />
+      {captured.length > 0 && (
+        <div className="mb-5">
+          <Button variant="link" className="mb-2 h-auto px-0" type="button" data-testid="run-explain" onClick={() => askHere(explainRunQuestion(id, captured))}>Fix it for me</Button>
+          {talk}
+        </div>
+      )}
       {opened && s === "failed" && <p className="mb-3 text-sm text-slate-700" data-testid="folder-opened">Opened with <span className="mono">{opened}</span>. Change what the step needs there, then press Resume: the step that runs again is told what you changed.</p>}
 
       {outdated.length > 0 && (
@@ -539,6 +569,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
           ))}
         </Card>
       )}
+      {captured.length === 0 && <div className="mb-5">{talk}</div>}
 
       {d.side_effects.length > 0 && (
         <Card className="mb-5" data-testid="side-effects">

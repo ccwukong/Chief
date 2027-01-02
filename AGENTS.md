@@ -224,10 +224,11 @@ Work proceeds phase by phase, in the order of `docs/dev-plan.md` §7.
   expand control — the working area gets the room (15.70, asked 2026-11-22: "remove this, let the left
   navbar not expandable"). No page may scroll sideways at 375 px wide; wide tables scroll inside their
   own box, and a hint or a path that is too long wraps instead of widening the page.
-- **chief bot is a place in the shell, not an overlay.** It is a rail item beside the destinations
-  that opens a **panel of its own column** next to the page (full width below 768 px), with the page
-  keeping its layout beside it. Do not put it back in a floating bubble: the bubble covered page
-  controls and read as an ad-hoc helper rather than as part of chief (asked 2026-11-22).
+- **chief bot has no place of its own.** It is a box on the page the question is about (Today, a
+  workflow, its canvas, a run) and answers there; where a page has no box, ⌘K opens one. No rail item, no
+  panel, no bubble, no button named after it: the person asks about what they are looking at, not "the
+  bot" (26.7, asked 2027-01-02: "like an air, users don't need to think about its existence"). This
+  replaces the panel of 2026-11-22. Each page keeps its own conversation (`assistant__threads.place`).
 
 ## Safety rules that must not regress
 

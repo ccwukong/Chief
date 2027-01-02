@@ -10,6 +10,7 @@ import { AGENT_NAME, api, get } from "../api";
 import { SHOW_BUDGETS } from "../features";
 import { useAppTheme } from "../theme";
 import { autoLayout, cleanNode, newNode, placeNodes, type NodeDef } from "../designer/model";
+import { Assistant } from "../assistant";
 import { designerBridge } from "../designer/bridge";
 import { startRun } from "../start-run";
 import { NodePanel } from "../designer/panel";
@@ -1116,6 +1117,9 @@ function DesignerInner({ name }: { name: string | null }) {
           </aside>
         </>
       )}
+      <div data-testid="designer-ask" className="shrink-0 border-t border-slate-200 bg-surface px-4 py-2">
+        <div className="mx-auto max-w-3xl"><Assistant place={`workflow:${name ?? ""}`} variant="dock" designing={name ?? ""} placeholder={name ? "Change this workflow, or ask about it…" : "Say what the workflow should do…"} /></div>
+      </div>
       {importOpen && (
         <Modal title="Import a workflow" testid="import-modal" onClose={() => setImportOpen(false)}>
           <Tabs value={importTab} onValueChange={(v) => { setImportTab(v as "template" | "yaml"); setImportErrors([]); }}>

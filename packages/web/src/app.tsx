@@ -9,16 +9,16 @@ import { Library } from "./pages/library";
 import { Today } from "./pages/today";
 import { WorkflowPage } from "./pages/workflow";
 import { StartRunHost } from "./start-run";
-import { Assistant } from "./assistant";
+import { AssistantDialog } from "./assistant";
 import { WorkflowSwitcher } from "./designer/workflow-menu";
-import { go, readDraft, removeDraft, useDraft, useHashRoute, useWindowWidth, writeDraft } from "./ui";
+import { go, readDraft, removeDraft, useHashRoute, useWindowWidth, writeDraft } from "./ui";
 import { cn } from "./lib/utils";
 import { usePolling } from "./polling";
 import { Button } from "./components/ui/button";
 import { Separator } from "./components/ui/separator";
 
 /** Must match API_LEVEL in the server. */
-const REQUIRED_API = 20;
+const REQUIRED_API = 22;
 
 const NAV = [["today", "Today"], ["workflows", "Workflows"], ["library", "Gists"]] as const;
 /** One rail item, four tabs. Each keeps its address, and the open workflow travels with the tab (23.3). The canvas is last (25.7). */
@@ -76,36 +76,21 @@ const Icon = ({ name, className = "h-5 w-5" }: { name: string; className?: strin
   </svg>
 );
 
-/** The sparkle every AI feature in chief carries. */
-function Sparkle() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4 shrink-0">
-      <path d="M8 1.5l1.4 3.9 3.9 1.4-3.9 1.4L8 12.1 6.6 8.2 2.7 6.8l3.9-1.4z" fill="currentColor" />
-      <path d="M12.6 10.4l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor" />
-    </svg>
-  );
-}
-
-function RailItem({ text, icon, href, testid, captionTestid, active, pressed, title, onClick, ...rest }: {
-  text: string; icon: ReactNode; href?: string; testid: string; captionTestid: string;
-  active: boolean; pressed?: boolean; title?: string; onClick?: () => void;
-  "aria-current"?: "page"; "aria-controls"?: string;
+function RailItem({ text, icon, href, testid, captionTestid, active, onClick, ...rest }: {
+  text: string; icon: ReactNode; href: string; testid: string; captionTestid: string;
+  active: boolean; onClick?: () => void; "aria-current"?: "page";
 }) {
-  const inner = (
-    <>
-      <span className={ICON_BOX}>{icon}</span>
-      <span data-testid={captionTestid} className={cn("hidden md:block", CAPTION)}>{text}</span>
-    </>
-  );
   const className = cn(
     "group flex items-center rounded-md text-sm font-medium transition-colors",
     NAV_ITEM_COMPACT,
     active ? SELECTED : "text-slate-700 hover:bg-slate-100",
   );
-  return href
-    ? <a href={href} data-testid={testid} title={title} onClick={onClick} className={className} {...rest}>{inner}</a>
-    // `h-auto` overrides Button's `h-9`, which clips the caption.
-    : <Button variant="ghost" type="button" data-testid={testid} title={title} onClick={onClick} aria-pressed={pressed} className={cn("h-auto text-left", className)} {...rest}>{inner}</Button>;
+  return (
+    <a href={href} data-testid={testid} onClick={onClick} className={className} {...rest}>
+      <span className={ICON_BOX}>{icon}</span>
+      <span data-testid={captionTestid} className={cn("hidden md:block", CAPTION)}>{text}</span>
+    </a>
+  );
 }
 
 export function App() {
@@ -195,13 +180,28 @@ export function App() {
 
   const width = useWindowWidth();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [assistantOpen, setAssistantOpen] = useDraft("ui:assistant-open", false);
-  // Pages open the assistant by dispatching `chief:open-assistant` on window.
+  // 26.7: ⌘K goes to the page's own box; a page without one gets it in a dialog. Pages ask for it with `chief:ask`.
+  const [asking, setAsking] = useState(false);
+  const stopAsking = useCallback(() => setAsking(false), []);
   useEffect(() => {
-    const on = () => setAssistantOpen(true);
-    window.addEventListener("chief:open-assistant", on);
-    return () => window.removeEventListener("chief:open-assistant", on);
+    const on = () => {
+      const own = document.querySelector<HTMLTextAreaElement>("main [data-bot-box]");
+      if (!own) { setAsking((v) => !v); return; }
+      own.scrollIntoView({ block: "nearest" });
+      own.focus();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); on(); } };
+    window.addEventListener("chief:ask", on);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("chief:ask", on); window.removeEventListener("keydown", onKey); };
   }, []);
+  useEffect(() => setAsking(false), [routeKey]);
+  /** The box is in plain sight there, so nothing points at it. */
+  const ownBox = page === "today" || page === "designer" || (page === "workflows" && !!route[1]);
+  const askButton = (className: string, testid: string) => (
+    <Button variant="ghost" type="button" data-testid={testid} title="Ask, or say what you want done (⌘K)" aria-label="Ask, or say what you want done"
+      className={cn("h-8 shrink-0 gap-1.5 px-2 text-xs text-slate-500", className)} onClick={() => window.dispatchEvent(new CustomEvent("chief:ask"))}>Ask <kbd className="mono hidden text-2xs md:inline">⌘K</kbd></Button>
+  );
   useEffect(() => setMenuOpen(false), [routeKey]);
   useEffect(() => {
     if (!menuOpen) return;
@@ -238,7 +238,8 @@ export function App() {
           <Icon name="menu" />
         </Button>
         <a href="#/today" className="text-lg font-bold tracking-tight">Chief</a>
-        <a href={gatesHref} data-testid="gates-badge-bar" data-count={badgeCount} data-no-agent={noAgent || undefined} className={`ml-auto rounded px-2 py-1 text-xs font-semibold ${gatesTone}`}>{gatesText}</a>
+        {ownBox ? <span className="ml-auto" /> : askButton("ml-auto", "ask-bar")}
+        <a href={gatesHref} data-testid="gates-badge-bar" data-count={badgeCount} data-no-agent={noAgent || undefined} className={`rounded px-2 py-1 text-xs font-semibold ${gatesTone}`}>{gatesText}</a>
       </header>
       {menuOpen && <div data-testid="nav-backdrop" className="fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setMenuOpen(false)} />}
 
@@ -259,29 +260,22 @@ export function App() {
             return (
               <RailItem key={key} text={text} icon={<Icon name={key === "workflows" ? "designer" : key} className="h-[18px] w-[18px]" />}
                 href={key === "workflows" ? workflowTabHref(here ? page : lastTab, workflow, all) : key === "library" ? "#/gists" : `#/${key}`} testid={`nav-${key}`} captionTestid={`nav-${key}-caption`}
-                active={here && !assistantOpen} aria-current={here && !assistantOpen ? "page" : undefined}
-                onClick={() => { if (key === "workflows") carryWorkflow(here ? page : lastTab, workflow, all); if (assistantOpen) setAssistantOpen(false); }} />
+                active={here} aria-current={here ? "page" : undefined}
+                onClick={() => { if (key === "workflows") carryWorkflow(here ? page : lastTab, workflow, all); }} />
             );
           })}
-          {/* chief bot: a toggle, not a page. */}
-          <RailItem text="Chief" icon={<Sparkle />} testid="nav-assistant"
-            captionTestid="nav-assistant-caption" active={assistantOpen} pressed={assistantOpen} aria-controls="assistant-panel"
-            title="Chief bot" onClick={() => setAssistantOpen(!assistantOpen)} />
           <Separator className={RAIL_RULE} data-testid="rail-rule-settings" />
           <RailItem text={SETTINGS[1]} icon={<Icon name="settings" className="h-[18px] w-[18px]" />}
             href={`#/${SETTINGS[0]}`} testid={`nav-${SETTINGS[0]}`} captionTestid={`nav-${SETTINGS[0]}-caption`}
-            active={page === SETTINGS[0] && !assistantOpen} aria-current={page === SETTINGS[0] && !assistantOpen ? "page" : undefined}
-            onClick={() => { if (assistantOpen) setAssistantOpen(false); }} />
+            active={page === SETTINGS[0]} aria-current={page === SETTINGS[0] ? "page" : undefined} />
         </nav>
       </aside>
-      <Assistant open={assistantOpen} setOpen={setAssistantOpen}
-        runId={page === "runs" && route[1] && Number.isInteger(Number(route[1])) ? Number(route[1]) : null}
-        designing={page === "designer" ? route[1] ?? "" : null} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div data-testid="app-header" className="hidden h-12 shrink-0 items-center gap-3 border-b border-slate-200 bg-surface px-4 md:flex">
           {/* Pages portal their own controls into #page-bar. */}
           {width >= 768 && workflowChrome("self-stretch flex-nowrap")}
           <div id="page-bar" data-testid="page-bar" className="flex min-w-0 flex-1 items-center" />
+          {!ownBox && askButton("", "ask")}
           <Notifications waiting={waiting} noAgent={noAgent} found={found} route={routeKey} />
         </div>
         {noAgent && (
@@ -323,6 +317,7 @@ export function App() {
           {!["today", "workflows", "runs", "designer", "schedules", "library", "settings"].includes(page) && <div className="p-6">Page not found.</div>}
         </main>
       </div>
+      {asking && <AssistantDialog onClose={stopAsking} />}
       <StartRunHost />
     </div>
   );

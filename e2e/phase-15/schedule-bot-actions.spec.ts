@@ -1,4 +1,4 @@
-import { expect, fake, test } from "../helpers";
+import { expect, fake, test, openBot } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Task 15.106: chief bot writes schedules — create with JSON inputs, change and delete by `#id`. */
@@ -59,7 +59,7 @@ test("E15.106-1 chief bot creates a schedule with the inputs in a sentence, chan
     await expect(tid(page, "schedule-cron-2")).toHaveValue("0 10 * * 1-5");
     await expect(tid(page, "schedule-inputs-summary-2")).toHaveText("team: payments");
     await page.goto(`${srv.url}/#/runs`);
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     await expect(tid(page, "assistant-panel")).toBeVisible();
     const line = page.locator('[data-testid="assistant-schedule"]').last();
     await expect(line).toHaveAttribute("data-action", "create");
@@ -87,7 +87,7 @@ test("E15.106-2 a delete is shown as an amber line naming what went, and never a
     const ok = await ask(`remove #1 ${fake({ text: withSchedule("Removed.", { action: "delete", id: 1 }) })}`);
     expect((ok.body.conversation as any[]).at(-1).meta.schedule).toMatchObject({ action: "delete", id: 1 });
     await page.goto(`${srv.url}/#/runs`);
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     const line = page.locator('[data-testid="assistant-schedule"]').last();
     await expect(line).toHaveAttribute("data-action", "delete");
     await expect(line).toContainText("Removed schedule #1 of nightly");

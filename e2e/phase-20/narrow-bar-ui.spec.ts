@@ -1,4 +1,4 @@
-import { expect, fake, test } from "../helpers";
+import { expect, fake, test, openBot } from "../helpers";
 
 /** 20.11: the designer's bar stays in the window at every width, so its buttons can always be pressed. */
 
@@ -26,22 +26,12 @@ test("E20.11-1 at every window width the designer's bar is inside the window, on
       await page.keyboard.press("Escape");
     }
 
-    // Chief bot's panel takes a third of the window: the bar leaves the top row while it would not fit, and comes back
-    // when the panel closes (it once ran past the window's edge at 1440 px with the panel open).
+    // Asking about the workflow happens at the foot of the canvas, so it never takes width from the bar (26.7).
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${srv.url}/#/designer/a-workflow-with-a-longish-name`);
     await expect(tid("designer-status")).toContainText("Saved");
+    await openBot(page);
     await expect(tid("page-bar").getByTestId("designer-bar")).toHaveCount(1);
-    await tid("nav-assistant").click();
-    await expect(tid("page-bar").getByTestId("designer-bar"), "not in the top row beside the panel").toHaveCount(0);
-    for (const id of ["wf-picker", "btn-new", "btn-run", "btn-import", "btn-export", "btn-clone"]) {
-      await expect(tid(id)).toBeVisible();
-      const box = (await tid(id).boundingBox())!;
-      expect(box.y, `${id} with the panel open: not above the window`).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width, `${id} with the panel open: not past its right edge`).toBeLessThanOrEqual(1440);
-    }
-    await tid("assistant-close").click();
-    await expect(tid("page-bar").getByTestId("designer-bar"), "back in the top row").toHaveCount(1);
   } finally {
     await srv.stop();
   }

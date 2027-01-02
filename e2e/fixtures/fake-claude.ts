@@ -19,6 +19,7 @@
  *                 prompt (the last one repeats): a step that fails once and works when retried
  *   by_attempt    [turn, turn, …]  as by_start, counted per directive rather than per prompt: for a retry
  *                 whose prompt gains text (what a person changed), so is a new prompt
+ * FAKE_CLAUDE_REFUSES=opus,default: these models are refused, whatever the prompt, as a plan without them does.
  * Without a directive the reply is {"ok": true, "side_effects": []}, unless FAKE_CLAUDE_RULES
  * points to a JSON file of [{ match, turns }] rules matched against the first prompt.
  */
@@ -171,6 +172,8 @@ emit({ type: "system", subtype: "init", session_id: session.id, model, tools: pr
 
 const usage = () => ({ input_tokens: turn.tokens?.in ?? 100, output_tokens: turn.tokens?.out ?? 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
 const result = (extra: object) => emit({ type: "result", session_id: session.id, usage: usage(), modelUsage: { [model]: {} }, permission_denials: (turn.denials ?? []).map((name: string, i: number) => ({ tool_name: name, tool_use_id: `toolu_denied_${i}`, tool_input: {} })), num_turns: 1, ...extra });
+
+if (process.env.FAKE_CLAUDE_REFUSES?.split(",").includes(flag("--model") ?? "default")) { result({ subtype: "error_during_execution", is_error: true, result: `You have reached your usage limit for ${flag("--model") ?? "the default model"}.`, total_cost_usd: 0 }); logEnd("refused"); await exitAfterFlush(0); }
 
 if (turn.crash_times && starts <= turn.crash_times) { console.error("fake-claude: simulated crash"); logEnd("crash"); await exitAfterFlush(1); }
 

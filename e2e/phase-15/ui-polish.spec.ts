@@ -1,4 +1,4 @@
-import { expect, fake, gotoRuns, openDesignerPanel, test } from "../helpers";
+import { expect, fake, gotoRuns, openDesignerPanel, test, openBot } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Tasks 15.85–15.97, 15.109: dismissals, navigation and deletes are bare glyph buttons; confirmations carry the weight. */
@@ -20,27 +20,18 @@ const bare = (v: { border: string; bg: string; shadow: string }) => ({
   noShadow: v.shadow === "none",
 });
 
-test("E15.85-1 the bot panel's × is a glyph: no border, no fill, no shadow, and Escape still closes it", async ({ chief, page }) => {
+test("E15.85-1 the ⌘K box needs no ×: Escape closes it, and so does a press outside it", async ({ chief, page }) => {
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    if (!(await tid(page, "assistant-panel").isVisible().catch(() => false))) await tid(page, "nav-assistant").click();
-    await expect(tid(page, "assistant-close")).toBeVisible();
-
-    const close = await look(page, "assistant-close");
-    expect(bare(close)).toEqual({ border: true, noFill: true, noShadow: true });
-    expect(close.glyphs, "a drawn cross, not a ✕ character").toBe(1);
-    expect(close.text, "no word beside it").toBe("");
-    expect([close.w, close.h], "a 32 × 32 target").toEqual([32, 32]);
-    await expect(tid(page, "assistant-close")).toHaveAttribute("aria-label", "Close Chief bot");
-
-    await tid(page, "assistant-close").click();
-    await expect(tid(page, "assistant-panel")).toHaveCount(0);
-    await tid(page, "nav-assistant").click();
-    await expect(tid(page, "assistant-panel")).toBeVisible();
+    await openBot(page);
+    await expect(tid(page, "assistant-close")).toHaveCount(0);
     await page.keyboard.press("Escape");
+    await expect(tid(page, "assistant-panel")).toHaveCount(0);
+    await openBot(page);
+    await page.mouse.click(1300, 850);
     await expect(tid(page, "assistant-panel")).toHaveCount(0);
   } finally {
     await srv.stop();
@@ -178,15 +169,17 @@ test("E15.96-1 every place that deletes one run uses the same bin, and none of t
   }
 });
 
-test("E15.97-1 the bot panel's header is three glyphs of one size, and the plus is named", async ({ chief, page }) => {
+test("E15.97-1 the bot's two icon buttons are glyphs of one size, and the plus is named", async ({ chief, page }) => {
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    if (!(await tid(page, "assistant-panel").isVisible().catch(() => false))) await tid(page, "nav-assistant").click();
+    await srv.api("POST", "/api/assistant", { question: "hello" });
+    await openBot(page);
+    await expect(tid(page, "assistant-new")).toBeVisible();
 
-    const header = ["assistant-history", "assistant-new", "assistant-close"];
+    const header = ["assistant-history", "assistant-new"];
     const sizes = new Set<string>();
     for (const id of header) {
       const v = await look(page, id);
@@ -195,8 +188,8 @@ test("E15.97-1 the bot panel's header is three glyphs of one size, and the plus 
       expect(v.text, `${id} shows no word`).toBe("");
       sizes.add(`${v.w}×${v.h}`);
     }
-    expect([...sizes], "one size for all three").toEqual(["32×32"]);
-    await expect(tid(page, "assistant-new")).toHaveAttribute("aria-label", "New conversation");
+    expect([...sizes], "one size for both").toEqual(["32×32"]);
+    await expect(tid(page, "assistant-new")).toHaveAttribute("aria-label", "Start over");
   } finally {
     await srv.stop();
   }

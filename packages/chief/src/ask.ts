@@ -348,7 +348,7 @@ export function assistantActions(store: Store, thread?: number): { tool: string;
 
 export function assistantConversation(store: Store, thread?: number): AssistantTurn[] {
   return store.assistantMessages({ roles: ["user", "assistant"], thread: thread ?? store.currentAssistantThread() }).map((m) => m.role === "user"
-    ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null, files: m.meta?.files ?? null } }
+    ? { id: m.id, ts: m.ts, role: "user" as const, text: m.content, meta: { adapter: "", model: null, cost_usd: 0, resumed: false, run_id: m.meta?.run_id ?? null, workflow: m.meta?.workflow ?? null, files: m.meta?.files ?? null, auto: !!m.meta?.auto } }
     : { id: m.id, ts: m.ts, role: "assistant" as const, text: m.content, meta: { adapter: m.meta?.adapter ?? "", model: m.meta?.model ?? null, cost_usd: m.meta?.cost_usd ?? 0, resumed: !!m.meta?.resumed, run_id: m.meta?.run_id ?? null, error: m.meta?.error ?? null, workflow: m.meta?.workflow ?? null, change: m.meta?.change ?? null, change_error: m.meta?.change_error ?? null, schedule: m.meta?.schedule ?? null, schedule_error: m.meta?.schedule_error ?? null, fix: m.meta?.fix ?? null, fix_error: m.meta?.fix_error ?? null, run_offer: m.meta?.run_offer ?? null, run_offer_error: m.meta?.run_offer_error ?? null, started_run: m.meta?.started_run ?? null, options: m.meta?.options ?? null, compacted_from: m.meta?.compacted_from ?? null, proposal: m.meta?.proposal ?? null, proposal_error: m.meta?.proposal_error ?? null } });
 }
 
@@ -389,13 +389,23 @@ export function memoryBlock(memory: string): string {
 export interface CanvasInput { definition: unknown; base_dir?: string | null }
 
 // One answer at a time: the panel disables Ask while it waits.
-let answering = false;
-let cancelling = false;
+/** Conversations being answered, and those of them the person stopped. Places answer side by side (26.7). */
+const answering = new Set<number>();
+const cancelling = new Set<number>();
 
-export function cancelAssistantAnswer(): boolean {
-  if (!answering) return false;
-  cancelling = true;
-  return true;
+/** Stops the answer in one place, or without a place every answer. */
+export function cancelAssistantAnswer(thread?: number | null): boolean {
+  const stop = thread === undefined ? [...answering] : thread != null && answering.has(thread) ? [thread] : [];
+  for (const t of stop) cancelling.add(t);
+  return stop.length > 0;
+}
+export const isAnswering = (thread: number | null) => thread != null && answering.has(thread);
+
+/** 26.7: where a question is asked. Throws on anything else. */
+export function checkPlace(v: unknown): string {
+  const place = String(v ?? "");
+  if (!/^(today|chief|run:\d+|workflow:.{0,100})$/.test(place)) throw new EngineError(`"${place.slice(0, 60)}" is not a place: use today, chief, run:<id> or workflow:<name>`);
+  return place;
 }
 
 const under = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
@@ -473,11 +483,13 @@ function filesBlock(files: LinkedFile[]): string {
 
 /**
  * The bot's tools and MCP servers, from settings. Defaults are read-only tools and no MCP servers: the bot can rewrite
- * the canvas, so a write-capable bot reading an untrusted file is a prompt-injection path.
+ * the canvas, so a write-capable bot reading an untrusted file is a prompt-injection path. `unasked` (26.7): nobody
+ * pressed anything, so it only reads, whatever the settings allow.
  */
-export function assistantTooling(store: Store, folder: string, files: string[] = []): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[]; files?: string[] }; chiefRoot?: string; queryCommand?: string } {
-  const tools = store.getSetting<string>("assistant-tools", "read-only");
-  const mcp = store.getSetting<string>("assistant-mcp", "none");
+export function assistantTooling(store: Store, folder: string, files: string[] = [], unasked = false): { builtin: BuiltinTools; servers: McpServerRow[]; allServers: McpServerRow[]; unrestricted: boolean; label: string; readScope?: { allow: string[]; deny: string[]; files?: string[] }; chiefRoot?: string; queryCommand?: string } {
+  const chosen = store.getSetting<string>("assistant-tools", "read-only");
+  const tools = unasked && chosen !== "none" ? "read-only" : chosen;
+  const mcp = unasked ? "none" : store.getSetting<string>("assistant-mcp", "none");
   const allServers = store.mcpServers(undefined, resolve(folder));
   const unstructured = mcp === "all";
   const builtin: BuiltinTools = tools === "default" ? "default" : tools === "none" ? "none" : "read-only";
@@ -509,6 +521,16 @@ export function assistantAdapterFor(store: Store, v: { run?: RunRow | null; canv
   return may.includes(fallback) ? fallback : (may[0] ?? fallback);
 }
 
+/** 26.4: the bot's chosen model belongs to one CLI: the chosen one, or on Auto the default. No other CLI is given it. */
+export function assistantModelFor(store: Store, adapter: string): string | null {
+  const chosen = store.getSetting<string>("assistant-adapter", "");
+  const owner = chosen && chosen !== "auto" ? chosen : store.getSetting<string>("default-adapter", "claude-code");
+  return adapter === owner ? store.getSetting<string>("assistant-model", "") || null : null;
+}
+
+/** 26.7: a failed run whose cause Chief does not know is explained once, unasked. `CHIEF_EXPLAIN=off` for tests and unattended use. */
+export const explainsFailures = (store: Store) => process.env.CHIEF_EXPLAIN !== "off" && store.getSetting<boolean>("explain-failures", true) !== false;
+
 export function explainAgentError(text: string): string | null {
   if (/usage limit|weekly usage|quota|credit|rate.?limit|actionrequired/i.test(text)) {
     return "This CLI's plan or quota refused the request, so this is not something Chief can retry. The message above is the CLI's own: it names the limit and when it resets, or which model is not included. Switch the model in the box below, or use another CLI in Settings › Agent CLIs.";
@@ -522,20 +544,21 @@ export function explainAgentError(text: string): string | null {
   return null;
 }
 
-export async function assistantAnswer(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown }): Promise<AssistantResult> {
-  cancelling = false;
-  answering = true;
+export async function assistantAnswer(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown; place?: string; auto?: boolean }): Promise<AssistantResult> {
+  if (!String(v.question ?? "").trim()) throw new EngineError("there is no question yet: type what you want to know");
+  const held = v.place ? store.placeAssistantThread(v.place) : store.currentAssistantThread();
+  if (v.place && isAnswering(held)) throw new EngineError("the last question here is still being answered");
+  let thread = held, opened = false;
+  const open = () => { opened = true; thread ??= store.createAssistantThread("", v.place); store.useAssistantThread(thread); answering.add(thread); return thread; };
   try {
-    return await answerNow(store, v);
+    return await answerNow(store, v, open);
   } finally {
-    answering = false;
-    cancelling = false;
+    if (opened && thread != null) { answering.delete(thread); cancelling.delete(thread); }
   }
 }
 
-async function answerNow(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown }): Promise<AssistantResult> {
+async function answerNow(store: Store, v: { question: string; model?: string; runId?: number | null; workflow?: CanvasInput | null; files?: unknown; place?: string; auto?: boolean }, open: () => number): Promise<AssistantResult> {
   const typed = String(v.question ?? "").trim();
-  if (!typed) throw new EngineError("there is no question yet: type what you want to know");
   const added = linkFiles(v.files);
   if (added.length && store.getSetting<string>("assistant-tools", "read-only") === "none") throw new EngineError("Chief bot has no tools (Settings › Chief bot), so it could not read a linked file");
   const canvas = v.workflow ? canvasOf(v.workflow) : null;
@@ -545,16 +568,18 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const adapterName = assistantAdapterFor(store, { run, canvas });
   const adapter = getAdapter(store, adapterName);
   // null means the CLI's default model.
-  const model = v.model || store.getSetting<string>("assistant-model", "") || null;
+  const model = v.model || assistantModelFor(store, adapterName);
   const workflowName = canvas ? String(canvas.definition.name ?? "") : null;
 
-  const thread = store.currentAssistantThread();
+  const thread = open();
+  const stopped = () => cancelling.has(thread);
+  const keep = (m: Parameters<Store["addAssistantMessage"]>[0]) => store.addAssistantMessage({ ...m, thread });
   // 20.7: the conversation's linked files, as they are now; one that changed since the last answer starts a fresh session.
   const files = conversationFiles(store, thread, added);
   const linked = files.map((f) => `${f.path}:${f.sha256}`);
   const fingerprint = canvas
     ? JSON.stringify({ design: canonical(canvas.definition), files: linked })
-    : JSON.stringify({ run: runId, record: run ? store.messageCount(run.id, { excludeKindPrefix: ASK_PREFIX }) : null, event: store.lastEventId(), runs: store.countRuns(), files: linked });
+    : JSON.stringify({ run: runId, record: run ? store.messageCount(run.id, { excludeKindPrefix: ASK_PREFIX }) : null, event: store.lastEventId(), runs: store.countRuns(), files: linked, ...(v.auto ? { auto: true } : {}) });
   const question = typed + filesBlock(files);
   // This conversation's last answer: a new chat must not continue the previous chat's session.
   const last = store.assistantMessages({ roles: ["assistant"], limit: 1, thread })[0];
@@ -563,27 +588,27 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   // id, not a flag, so a session begun after a compaction still resumes.
   const retired = memory.compactedThrough != null && (last?.id ?? 0) <= memory.compactedThrough;
   const canResume = !!last?.meta?.session_id && last.meta.adapter === adapterName && last.meta.fingerprint === fingerprint && !last.meta.error && !last.meta.schedule && !retired;
-  const history = assistantConversation(store).slice(-HISTORY * 2);
+  const history = assistantConversation(store, thread).slice(-HISTORY * 2);
   const remembered = canResume ? null : memory.memory;
 
-  store.addAssistantMessage({ role: "user", content: typed, meta: { run_id: runId, model, workflow: workflowName, ...(added.length ? { files: added } : {}) } });
+  keep({ role: "user", content: typed, meta: { run_id: runId, model, workflow: workflowName, ...(v.auto ? { auto: true } : {}), ...(added.length ? { files: added } : {}) } });
 
   const folder = canvas?.baseDir ?? run?.base_dir ?? null;
   const cwd = folder && existsSync(folder) ? folder : defaultWorkspace();
   mkdirSync(cwd, { recursive: true });
   const call = (prompt: string, resume: string | null) => adapter.run({
     prompt, resumeSessionId: resume, model: model ?? undefined, cwd, timeoutMs: 5 * 60_000,
-    ...(() => { const t = assistantTooling(store, cwd, files.map((f) => f.path)); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
-    shouldStop: () => (cancelling ? "cancel" : null),
+    ...(() => { const t = assistantTooling(store, cwd, files.map((f) => f.path), v.auto); return { servers: t.servers, allServers: t.allServers, unrestricted: t.unrestricted, builtinTools: t.builtin, readScope: t.readScope }; })(),
+    shouldStop: () => (stopped() ? "cancel" : null),
     onEvent: (e) => {
-      if (e.type === "sent") store.addAssistantMessage({ role: "prompt", content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume, run_id: runId, workflow: workflowName } });
+      if (e.type === "sent") keep({ role: "prompt", content: e.prompt, meta: { argv: e.argv, command: e.argv.join(" "), adapter: adapterName, model, resume, run_id: runId, workflow: workflowName } });
       // Every execution path is recorded in full (AGENTS.md), the bot's tool loop included.
-      else if (e.type === "tool_use") store.addAssistantMessage({ role: "tool", content: String(e.name ?? ""), meta: { call: "use", input: e.input ?? null, adapter: adapterName, model } });
-      else if (e.type === "tool_result") store.addAssistantMessage({ role: "tool", content: String(e.content ?? "").slice(0, 4000), meta: { call: "result", is_error: !!e.is_error, adapter: adapterName, model } });
+      else if (e.type === "tool_use") keep({ role: "tool", content: String(e.name ?? ""), meta: { call: "use", input: e.input ?? null, adapter: adapterName, model } });
+      else if (e.type === "tool_result") keep({ role: "tool", content: String(e.content ?? "").slice(0, 4000), meta: { call: "result", is_error: !!e.is_error, adapter: adapterName, model } });
     },
   });
   // The prompt and the call share one description of the agent's reach, so they cannot disagree.
-  const reach = () => assistantTooling(store, cwd);
+  const reach = () => assistantTooling(store, cwd, [], v.auto);
   let memoryNow = remembered;
   const full = () => canvas ? designPrompt(store, canvas, adapterName, question, history, memoryNow) : assistantPrompt(store, run, question, history, reach(), memoryNow);
 
@@ -591,10 +616,10 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   const compactedFrom = canResume ? store.assistantThreadSessionTokens(thread) : 0;
   let compacted: number | null = null;
   if (canResume && compactedFrom >= contextBudget(store)) {
-    const older = assistantConversation(store).slice(-COMPACT_TURNS * 2);
+    const older = assistantConversation(store, thread).slice(-COMPACT_TURNS * 2);
     const note = await adapter.run({
       prompt: compactionPrompt(older), cwd, timeoutMs: 3 * 60_000, builtinTools: "none", servers: [], allServers: [], unrestricted: false,
-      shouldStop: () => (cancelling ? "cancel" : null),
+      shouldStop: () => (stopped() ? "cancel" : null),
     }).then((r) => (r.error || !r.text.trim() ? null : r.text.trim())).catch(() => null);
     if (note) {
       const through = last?.id ?? 0;
@@ -628,7 +653,9 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   let runOfferError: string | null = null;
   let options: AssistantOptions | null = null;
   if (!res.error) {
-    let reply = readReply(text);
+    // An explanation nobody asked for only explains: it may not change a step or write a schedule.
+    const read = (t: string): ReturnType<typeof readReply> => { const r = readReply(t); return v.auto ? { text: r.text } : r; };
+    let reply = read(text);
     let checked = canvas && reply.workflow ? checkProposal(canvas.definition, reply.workflow) : null;
     // Without a canvas, a proposal is checked against an empty definition so nothing is inherited.
     const proposalProblems = (w: unknown, err: string | undefined, prior: string[]) => {
@@ -660,7 +687,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
       replies.push(again.text);
       if (!again.error && again.text.trim()) {
         res = again;
-        reply = readReply(again.text.trim());
+        reply = read(again.text.trim());
         checked = canvas && reply.workflow ? checkProposal(canvas.definition, reply.workflow) : null;
         problems = canvas
           ? (reply.workflowError ? [reply.workflowError] : checked && !checked.ok ? checked.errors : workflowReasons.length && !reply.workflow ? workflowReasons : [])
@@ -712,11 +739,13 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   }
 
   // A person's Stop is not reported as a failure.
-  const stoppedByPerson = cancelling || res.cancelled;
+  const stoppedByPerson = stopped() || res.cancelled;
   const error = stoppedByPerson
     ? (res.error && !/cancel|stop|abort|interrupt/i.test(res.error) ? res.error : "stopped")
     : res.error ?? (res.interrupted ? "the agent was stopped" : !text && !changeError && !scheduleError && !fixError && !runOfferError ? "the agent returned nothing" : null);
-  store.addAssistantMessage({
+  // A workflow named or renamed here takes its conversation along.
+  if (change && v.place?.startsWith("workflow:")) store.moveAssistantThread(thread, `workflow:${change.workflow}`);
+  keep({
     role: "assistant", content: text,
     meta: {
       adapter: adapterName, model, session_id: res.sessionId, usage: res.usage, cost_usd: cost, resumed, run_id: runId, error,
@@ -729,7 +758,7 @@ async function answerNow(store: Store, v: { question: string; model?: string; ru
   });
   if (error) throw new EngineError(`${adapterName} could not answer: ${error}`);
   log(`assistant: question answered by ${adapterName}${model ? ` (${model})` : ""}${runId != null ? ` about run ${runId}` : ""}${canvas ? ` in the designer (${workflowName || "new workflow"})${change ? `, canvas changed: ${change.summary.join("; ")}` : changeError ? ", a change was not accepted" : ""}` : ""}${schedule ? `, schedule ${schedule.action === "create" ? "created" : "changed"}: ${schedule.description}` : scheduleError ? ", a schedule was not accepted" : ""}${fix ? `, step ${fix.step} updated` : fixError ? ", a step was not changed" : ""}${runOffer ? `, a run of ${runOffer.workflow} offered` : runOfferError ? ", a run was not offered" : ""}${resumed ? ", session continued" : ""}, $${cost.toFixed(4)}`);
-  return { answer: text, adapter: adapterName, model, session_id: res.sessionId, cost_usd: cost, resumed, run_id: runId, workflow: canvas ? change?.workflow ?? workflowName : null, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, options, conversation: assistantConversation(store) };
+  return { answer: text, adapter: adapterName, model, session_id: res.sessionId, cost_usd: cost, resumed, run_id: runId, workflow: canvas ? change?.workflow ?? workflowName : null, change, change_error: changeError, schedule, schedule_error: scheduleError, fix, fix_error: fixError, run_offer: runOffer, run_offer_error: runOfferError, options, conversation: assistantConversation(store, thread) };
 }
 
 function canvasOf(w: CanvasInput): { definition: any; baseDir: string | null } {

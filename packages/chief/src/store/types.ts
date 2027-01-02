@@ -128,6 +128,8 @@ export interface InputSetRow { id: number; workflow_id: number; name: string; va
 export interface AssistantRow { id: number; ts: string; role: "user" | "prompt" | "assistant" | "tool"; content: string; meta: any; thread_id?: number | null }
 export interface AssistantThreadRow {
   id: number; title: string; created_at: string; updated_at: string; current: number; turns: number;
+  /** Where it was held (26.7): `today`, `chief`, `run:<id>` or `workflow:<name>`. */
+  place: string;
   /** Summary of everything before `compacted_through` (15.98). */
   memory: string | null;
   /** The last message id in `memory`; a session at or before it is not resumed. */

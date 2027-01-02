@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
-import { assistantAdapterFor } from "./ask.ts";
+import { assistantAdapterFor, assistantModelFor } from "./ask.ts";
 import { extractJson } from "./engine/contract.ts";
 import { EngineError } from "./engine/engine.ts";
 import { log } from "./log.ts";
@@ -109,7 +109,7 @@ export function generatePatterns(store: Store): Promise<PatternsRow> {
   const row = store.beginPatterns(covers, Math.max(...rows.map((t) => t.id)));
   running = (async () => {
     const adapterName = assistantAdapterFor(store, {});
-    const model = store.getSetting<string>("assistant-model", "") || undefined;
+    const model = assistantModelFor(store, adapterName) ?? undefined;
     try {
       const adapter = getAdapter(store, adapterName);
       const cwd = defaultWorkspace();

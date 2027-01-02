@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, fake, test } from "../helpers";
+import { expect, fake, test, openBot } from "../helpers";
 
 /**
  * 20.13: while a list is on its way, no page says there is nothing. Each request is held back until the page has been
@@ -63,7 +63,7 @@ test("E20.13-2 while its list is on its way, no page says there is nothing: the 
     release = await holdBack(page, /\/api\/assistant\/threads$/);
     await page.goto("about:blank");
     await page.goto(`${srv.url}/#/runs`);
-    await tid("nav-assistant").click();
+    await openBot(page);
     await tid("assistant-history").click();
     await expect(tid("assistant-history-loading")).toBeVisible();
     await expect(tid("assistant-history-empty")).toHaveCount(0);

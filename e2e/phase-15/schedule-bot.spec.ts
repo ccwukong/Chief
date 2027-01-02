@@ -1,4 +1,4 @@
-import { expect, fake, roomyLayout, test } from "../helpers";
+import { expect, fake, roomyLayout, test, openBot } from "../helpers";
 
 /** Task 15.32: chief bot writes a schedule via a fenced `chief-schedule` block. */
 
@@ -111,8 +111,8 @@ test("E15.32-5 the chatbox writes it: asked in the designer, the panel says what
   try {
     await roomyLayout(srv);
     await page.goto(`${srv.url}/#/designer/daily`);
-    await tid("nav-assistant").click();
-    await expect(tid("assistant-context")).toHaveText("designing daily");
+    await openBot(page);
+    await expect(tid("assistant-panel")).toHaveAttribute("data-designing", "daily");
 
     await tid("assistant-question").fill(`run this every weekday at 9am ${fake({ text: `Scheduled it for every weekday at 09:00.\n\n${block("chief-schedule", { action: "create", cron: "0 9 * * 1-5" })}` })}`);
     await tid("assistant-send").click();

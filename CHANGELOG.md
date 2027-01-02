@@ -8,6 +8,29 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+### Added
+
+- **Backup model.** Choose one in Settings › General. When a step's model is refused (a usage limit, a plan that
+  does not include it, a login), the step moves to the backup by itself and the run says so. A step that may
+  already have changed something is never run again: it stops and says why.
+- **Ready.** A workflow's page, and a workflow Chief bot proposes, say whether it can run on this machine or name
+  the one thing to fix. Run makes the same check first. It asks each model for one word, at most once a day.
+- **A failed run explains itself** when Chief does not already know the cause. It only reads and changes nothing, and it
+  can be switched off in Settings › Chief bot.
+- **What to do about a failed run**, with one button: choose a backup model, sign in and try again, open the MCP
+  servers, or run it with other values.
+
+### Changed
+
+- **Chief bot has no tab and no panel any more.** Ask in the box on Today, on a workflow's page, under its canvas or
+  on a run, and the answer appears there. Anywhere else, press ⌘K. Each page keeps its own conversation.
+- Say what to change on a workflow's page and its steps change there, with Undo. The canvas is not needed.
+
+### Fixed
+
+- A page your login cannot open was reported as an MCP server that is not available.
+- Chief bot could ask one agent CLI for a model of another after a change in Settings.
+
 ## [0.9.0] — 2026-12-30
 
 ### Added

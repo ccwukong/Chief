@@ -163,6 +163,7 @@ export function Settings() {
             {!doctor && ADAPTERS.map((a) => <option key={a} value={a}>{AGENT_LABEL[a] ?? a}</option>)}
           </Select>
         </Field>
+        <BackupModel providers={(doctor?.providers ?? null) as ProviderState[] | null} />
         <div className="grid gap-x-3 sm:grid-cols-2 lg:grid-cols-3">
           {/* Hidden with budgets (15.24); `save` still sends the stored values, so hiding does not clear them. */}
           {SHOW_BUDGETS && (
@@ -311,12 +312,41 @@ const BASE_SWATCH: Record<BaseColor, string[]> = {
 
 const SCALE_NAMES: Record<TextScale, string> = { default: "Default", large: "Large", larger: "Larger", largest: "Largest" };
 
+/** 26.1: the CLI and model that take over when a step's own are refused. Saved as it is chosen. */
+function BackupModel({ providers }: { providers: ProviderState[] | null }) {
+  const [backup, setBackup] = useState<{ agent: string; model: string | null } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    get<Record<string, any>>("/api/settings").then((s) => { setBackup(s["backup-model"] ?? null); setLoaded(true); }).catch((e) => setError(e.message));
+  }, []);
+  const choose = async (next: { agent: string; model: string | null } | null) => {
+    setBackup(next);
+    try { await api("PUT", "/api/settings", { "backup-model": next }); setError(null); } catch (e: any) { setError(e.message); }
+  };
+  const offered = (providers ?? []).filter((p) => (p.enabled && p.found) || p.name === backup?.agent).map((p) => p.name);
+  const names = backup && !offered.includes(backup.agent) ? [...offered, backup.agent] : offered;
+  return (
+    <div data-testid="backup-model" className="grid gap-x-3 sm:grid-cols-2">
+      <Field label="Backup agent CLI" hint="When a model is refused (a limit, a plan, a login), the step moves to this one by itself and the run says so. Not once the step may have changed something.">
+        <Select data-testid="setting-backup-agent" value={backup?.agent ?? ""} disabled={!loaded} onChange={(e) => void choose(e.target.value ? { agent: e.target.value, model: null } : null)}>
+          <option value="">None: a refused step fails</option>
+          {names.map((n) => <option key={n} value={n}>{AGENT_LABEL[n] ?? n}</option>)}
+        </Select>
+      </Field>
+      {backup && <ModelSelect adapter={backup.agent} value={backup.model ?? undefined} testid="setting-backup-model" onChange={(v) => void choose({ agent: backup.agent, model: v || null })} />}
+      <ErrorBox error={error} testid="backup-model-error" />
+    </div>
+  );
+}
+
 /** chief bot settings (15.87). `auto` is not a CLI: the bot follows the page (a run's CLI, or the workflow's). */
 function BotSettings({ providers }: { providers: ProviderState[] | null }) {
   const [adapter, setAdapter] = useState("auto");
   const [model, setModel] = useState("");
   const [tools, setTools] = useState("read-only");
   const [mcp, setMcp] = useState("none");
+  const [explain, setExplain] = useState(true);
   const [defaultAdapter, setDefaultAdapter] = useState("claude-code");
   // Must match `DEFAULT_CONTEXT_BUDGET` in `ask.ts` (checked by E15.98-1).
   const CONTEXT_BUDGET_DEFAULT = 100_000;
@@ -332,13 +362,18 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
       setMcp(typeof s["assistant-mcp"] === "string" ? s["assistant-mcp"] : "none");
       setDefaultAdapter(typeof s["default-adapter"] === "string" ? s["default-adapter"] : "claude-code");
       setBudget(String(Number(s["assistant-context-budget"]) || CONTEXT_BUDGET_DEFAULT));
+      setExplain(s["explain-failures"] !== false);
       setLoaded(true);
     }).catch((e: any) => setError(e.message));
   }, []);
 
   const save = async (patch: Record<string, unknown>) => {
-    try { await api("PUT", "/api/settings", patch); setError(null); }
-    catch (e: any) { setError(e.message); }
+    try {
+      await api("PUT", "/api/settings", patch);
+      setError(null);
+      // The open panel says which CLI and model answer.
+      window.dispatchEvent(new CustomEvent("chief:settings", { detail: patch }));
+    } catch (e: any) { setError(e.message); }
   };
 
   // A model id belongs to its CLI, so changing the CLI clears the model.
@@ -361,7 +396,7 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
   return (
     <Card className="mb-5" data-testid="bot-settings">
       <h2 className="mb-1 text-sm font-semibold">Chief bot</h2>
-      <p className="mb-3 text-sm text-slate-500">The assistant in the panel beside every page. It answers with an agent CLI, never with an API key of its own.</p>
+      <p className="mb-3 text-sm text-slate-500">Answers wherever you ask: on Today, a workflow, a run, or ⌘K anywhere. It answers with an agent CLI, never with an API key of its own.</p>
       {error && <p data-testid="bot-settings-error" className="mb-2 text-sm text-red-700">{error}</p>}
       <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Agent CLI" hint="Auto follows the page: a run's CLI on its run, the workflow's on the canvas.">
@@ -403,6 +438,7 @@ function BotSettings({ providers }: { providers: ProviderState[] | null }) {
             }} />
         </Field>
       </div>
+      <label className="mt-1 flex items-center gap-2 text-sm"><Checkbox data-testid="setting-explain-failures" checked={explain} disabled={!loaded} onCheckedChange={(v) => { setExplain(!!v); void save({ "explain-failures": !!v }); }} /> Explain a failed run when I open it (one short agent call, only when Chief does not know the cause itself)</label>
       <p className="mt-2 text-xs text-slate-500">Chief never writes MCP configuration itself: the servers are the CLI's, and its own settings decide which of them the bot may call.</p>
     </Card>
   );

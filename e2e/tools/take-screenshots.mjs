@@ -101,6 +101,8 @@ const env = {
   CHIEF_CODEX_BIN: join(root, "e2e/fixtures/fake-codex.ts"),
   CHIEF_GROK_BIN: join(root, "e2e/fixtures/fake-grok.ts"),
   CHIEF_TAKEAWAYS: "off",
+  CHIEF_READY_CHECK: "off",
+  CHIEF_EXPLAIN: "off",
   CHIEF_ANTIGRAVITY_BIN: join(root, "e2e/fixtures/fake-antigravity.ts"),
   CHIEF_OPENCODE_BIN: join(root, "e2e/fixtures/fake-opencode.ts"),
   CODEX_HOME: join(work, "codex-home"),
@@ -286,8 +288,7 @@ try {
   await api("DELETE", "/api/assistant");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${url}/#/designer`);
-  await page.locator('[data-testid="nav-assistant"]').waitFor();
-  await page.locator('[data-testid="nav-assistant"]').click();
+  await page.locator('[data-testid="assistant-question"]').waitFor();
   await page.locator('[data-testid="assistant-question"]').fill("Build a weekly review: collect what shipped, draft it, and let me approve before it is published.");
   await page.locator('[data-testid="assistant-send"]').click();
   await page.locator('[data-testid="flow-node-collect"]').waitFor({ timeout: 20_000 });

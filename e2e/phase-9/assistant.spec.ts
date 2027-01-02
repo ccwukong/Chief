@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fake, ROOT_DIR, test as base, type Server, roomyLayout } from "../helpers";
+import { expect, fake, ROOT_DIR, test as base, type Server, roomyLayout, openBot } from "../helpers";
 
 /** Task 9.64: the floating assistant. One conversation about chief, with the run on show as its context. */
 
@@ -111,82 +111,53 @@ test("E9.64-1 the assistant answers about chief as a whole, continues while noth
   } finally { await s.stop(); }
 });
 
-test("E9.64-2 chief bot is a place in the app: a rail item on every page, a panel beside the page, open across a reload, and a fit on a phone", async ({ chief, boot, page }) => {
+test("E9.64-2 the bot is where the question is: the page's own box, or ⌘K where there is none, each with its own conversation, and a fit on a phone", async ({ chief, boot, page }) => {
   chief.importWorkflow(OK);
   const srv = await boot();
   const id = (await srv.api("POST", "/api/runs", { workflow: "fine" })).body.run.id as number;
   await status(srv, id, "completed");
-
-  for (const path of ["/#/runs", "/#/designer", "/#/settings"]) {
-    await page.goto(srv.url + path);
-    const item = tid(page, "nav-assistant");
-    await expect(item, path).toBeVisible();
-    await expect(tid(page, "assistant-button"), path).toHaveCount(0);
-    await expect(tid(page, "assistant-panel"), path).toHaveCount(0);
-    await expect(item).toHaveAttribute("aria-pressed", "false");
-  }
-
   await page.setViewportSize({ width: 1280, height: 900 });
-  await tid(page, "nav-assistant").click();
-  const panel = tid(page, "assistant-panel");
-  await expect(panel).toBeVisible();
-  await expect(tid(page, "nav-assistant")).toHaveAttribute("aria-pressed", "true");
-  await expect(tid(page, "assistant-context")).toHaveText("about Chief");
-  await expect(tid(page, "assistant-suggestion-0")).toHaveText("Which runs failed, and why?");
-  const box = (await panel.boundingBox())!;
-  expect(box.height, "it is the full height of the window").toBeGreaterThan(800);
-  await page.waitForFunction(() => !(window as any).__chiefDraftWrites);
-  await page.reload();
-  await expect(tid(page, "assistant-panel")).toBeVisible();
 
-  for (const [id, label] of [["assistant-history", "Past conversations"], ["assistant-new", "New conversation"], ["assistant-close", "Close Chief bot"]]) {
-    const chrome = await tid(page, id).evaluate((el) => {
-      const cs = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      return { border: cs.borderWidth, bg: cs.backgroundColor, shadow: cs.boxShadow, w: Math.round(r.width), h: Math.round(r.height), glyph: !!el.querySelector("svg"), text: (el.textContent ?? "").trim(), label: el.getAttribute("aria-label") };
-    });
-    expect(chrome.border, `${id} has no border`).toBe("0px");
-    expect(chrome.bg, `${id} has no fill`).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
-    expect(chrome.shadow, `${id} has no shadow`).toBe("none");
-    expect(chrome.glyph, `${id} is drawn`).toBe(true);
-    expect(chrome.text, `${id} carries no word`).toBe("");
-    expect(chrome.label, `${id} is named for a screen reader`).toBe(label);
-    expect(chrome.w, `${id} has the same target as its neighbours`).toBe(32);
-    expect(chrome.h).toBe(32);
+  for (const path of ["/#/runs", "/#/schedules", "/#/settings"]) {
+    await page.goto(srv.url + path);
+    await expect(tid(page, "nav-assistant"), path).toHaveCount(0);
+    await expect(tid(page, "assistant-panel"), path).toHaveCount(0);
+    await tid(page, "ask").click();
+    await expect(tid(page, "assistant-dialog"), path).toBeVisible();
+    await expect(tid(page, "assistant-question")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tid(page, "assistant-dialog")).toHaveCount(0);
   }
-
-  await tid(page, "assistant-close").click();
-  await expect(tid(page, "assistant-panel")).toHaveCount(0);
-  await tid(page, "nav-assistant").click();
-  await expect(tid(page, "assistant-panel")).toBeVisible();
-  await tid(page, "nav-assistant").click();
-  await expect(tid(page, "assistant-panel")).toHaveCount(0);
-  await tid(page, "nav-assistant").click();
-  await tid(page, "assistant-question").press("Escape");
-  await expect(tid(page, "assistant-panel")).toHaveCount(0);
-
-  await tid(page, "nav-assistant").click();
-  await page.goto(`${srv.url}/#/runs/${id}`);
-  await expect(tid(page, "assistant-context")).toHaveText(`about run #${id}`);
-  await expect(tid(page, "assistant-suggestion-1")).toHaveText(`Summarise run #${id} in plain words`);
-  await page.goto(srv.url + "/#/runs");
-  await expect(tid(page, "assistant-context")).toHaveText("about Chief");
-
+  await page.keyboard.press("Meta+k");
+  await expect(tid(page, "assistant-suggestion-0")).toHaveText("Which runs failed, and why?");
+  for (const [button, label] of [["assistant-history", "Past conversations"]]) {
+    await expect(tid(page, button)).toHaveAttribute("aria-label", label);
+    await expect(tid(page, button).locator("svg")).toHaveCount(1);
+  }
   await tid(page, "assistant-question").fill(`what is waiting? ${fake({ text: "Nothing is waiting for you." })}`);
   await tid(page, "assistant-send").click();
   await expect(tid(page, "assistant-turn-assistant")).toContainText("Nothing is waiting for you.");
   await expect(tid(page, "assistant-turn-meta")).toContainText("claude-code");
   await expect(tid(page, "assistant-turn-meta")).not.toContainText("$");
+
+  await page.goto(`${srv.url}/#/runs/${id}/full`);
+  await openBot(page);
+  await expect(tid(page, "assistant-panel")).toHaveAttribute("data-run", String(id));
+  await expect(tid(page, "assistant-turn-assistant"), "a run has its own conversation").toHaveCount(0);
+  await expect(tid(page, "assistant-suggestion-1")).toHaveText(`Summarise run #${id} in plain words`);
+
+  await page.goto(`${srv.url}/#/schedules`);
+  await openBot(page);
+  await expect(tid(page, "assistant-turn-assistant"), "and the other one is still there").toContainText("Nothing is waiting for you.");
   await tid(page, "assistant-new").click();
   await expect(tid(page, "assistant-turn-assistant")).toHaveCount(0);
-  await expect(tid(page, "assistant-empty")).toBeVisible();
-  expect((await srv.api("GET", "/api/assistant")).body.conversation).toEqual([]);
+  expect((await srv.api("GET", "/api/assistant?place=chief")).body.conversation).toEqual([]);
+  expect((await srv.api("GET", "/api/assistant?place=nowhere")).status).toBe(400);
 
   await page.setViewportSize({ width: 375, height: 700 });
-  const small = (await tid(page, "assistant-panel").boundingBox())!;
+  const small = (await tid(page, "assistant-dialog").boundingBox())!;
   expect(small.x).toBeGreaterThanOrEqual(0);
   expect(small.x + small.width).toBeLessThanOrEqual(375);
-  expect(small.y).toBeGreaterThanOrEqual(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
@@ -283,9 +254,8 @@ test("E9.65-1 asked with the canvas, the assistant returns a checked workflow as
 test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas, changes it from an offered option, and each change can be undone", async ({ boot, page }) => {
   const srv = await boot();
   await page.goto(srv.url + "/#/designer");
-  await tid(page, "nav-assistant").click();
-  await expect(tid(page, "assistant-context")).toHaveText("designing a new workflow");
-  await expect(tid(page, "assistant-empty")).toContainText("on the canvas");
+  await openBot(page);
+  await expect(tid(page, "assistant-panel")).toHaveAttribute("data-designing", "");
 
   await tid(page, "assistant-question").fill(`build a review workflow ${fake({ text: `I built two steps.\n\n${block("chief-workflow", TWO)}\n\n${block("chief-options", OPTIONS)}` }, { text: `I added the gate.\n\n${block("chief-workflow", THREE)}` })}`);
   await tid(page, "assistant-send").click();
@@ -294,7 +264,7 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
   await expect(page).toHaveURL(/#\/designer\/review$/);
   await saved(page);
-  await expect(tid(page, "assistant-context")).toHaveText("designing review");
+  await expect(tid(page, "assistant-panel")).toHaveAttribute("data-designing", "review");
   await expect(tid(page, "wf-name")).toHaveValue("review");
   await expect(tid(page, "designer-note")).toContainText("The assistant changed the canvas");
   expect(await steps(srv, "review")).toEqual(["collector", "analyst"]);
@@ -335,12 +305,17 @@ test("E9.65-2 in the designer the assistant builds a workflow on an empty canvas
 
   await page.waitForFunction(() => !(window as any).__chiefDraftWrites);
   await page.reload();
+  await openBot(page);
   await expect(tid(page, "assistant-change")).toHaveCount(2);
   await expect(tid(page, "assistant-undo")).toHaveCount(1);
-  await page.goto(srv.url + "/#/runs");
-  await expect(tid(page, "assistant-context")).toHaveText("about Chief");
-  await expect(tid(page, "assistant-undo")).toHaveCount(0);
-  await expect(tid(page, "assistant-change").first()).toContainText("Open review in the designer");
+  // The same conversation on the workflow's own page, where a change is undone without the canvas.
+  await page.goto(srv.url + "/#/workflows/review");
+  await openBot(page);
+  await expect(tid(page, "assistant-change")).toHaveCount(2);
+  await tid(page, "assistant-undo").click();
+  await expect.poll(() => steps(srv, "review")).toEqual(["collector", "analyst"]);
+  await expect(tid(page, "step-words-check")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/workflows\/review$/);
 });
 
 test("E9.65-3 a change that arrives after the canvas was edited by hand is not put on it, and a refused change is shown as refused", async ({ chief, boot, page }) => {
@@ -351,8 +326,8 @@ test("E9.65-3 a change that arrives after the canvas was edited by hand is not p
   const withModel = { ...base, nodes: [{ ...base.nodes[0], model: "opus" }, base.nodes[1]] };
   await page.goto(srv.url + "/#/designer/review");
   await expect(tid(page, "flow-node-analyst")).toBeVisible();
-  await tid(page, "nav-assistant").click();
-  await expect(tid(page, "assistant-context")).toHaveText("designing review");
+  await openBot(page);
+  await expect(tid(page, "assistant-panel")).toHaveAttribute("data-designing", "review");
   await expect(tid(page, "assistant-suggestion-0")).toHaveText("Explain this workflow step by step");
 
   // The agent takes a while; a gate is added by hand meanwhile.
@@ -471,16 +446,12 @@ esac
     expect(again.body.models.map((m: any) => m.value)).toEqual(["grok-build", "grok-build-fast"]);
     expect(again.body.signIn).toBeUndefined();
 
-    await page.goto(srv.url + "/#/designer");
-    await tid(page, "nav-assistant").click();
-    await expect(tid(page, "assistant-reach")).toContainText("grok-build");
+    expect((await srv.api("GET", "/api/assistant?place=chief")).body.adapter).toBe("grok-build");
     await page.goto(srv.url + "/#/settings/bot");
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-adapter", "grok-build");
     await expect(tid(page, "setting-bot-model")).toHaveAttribute("data-loaded", "true");
     await expect(tid(page, "setting-bot-model")).toContainText("grok-build-fast");
     await expect(tid(page, "setting-bot-adapter")).toHaveValue("auto");
-    await expect(tid(page, "assistant-panel").getByText("Chief bot", { exact: false }).first()).toBeVisible();
-    await expect(tid(page, "assistant-panel")).toHaveAttribute("aria-label", "Chief bot");
   } finally {
     await srv.stop();
   }
@@ -525,7 +496,7 @@ test("E15.67-1 a conversation is kept, and an old one can be picked up again", a
   expect(blank.turns, "and it is empty").toBe(0);
 
   await page.goto(srv.url + "/#/runs");
-  await tid(page, "nav-assistant").click();
+  await openBot(page);
   await expect(tid(page, "assistant-panel")).toBeVisible();
   await expect(tid(page, "assistant-history")).toHaveAttribute("aria-label", "Past conversations");
   await expect(tid(page, "assistant-history")).toHaveAttribute("title", /Past conversations/);
@@ -533,7 +504,7 @@ test("E15.67-1 a conversation is kept, and an old one can be picked up again", a
   await tid(page, "assistant-history").click();
   await expect(tid(page, "assistant-history-list")).toBeVisible();
   await expect(tid(page, "assistant-history-list")).toContainText("and last week?");
-  // Escape closes the menu first; the panel stays.
+  // Escape closes the menu first; the conversation stays.
   await page.keyboard.press("Escape");
   await expect(tid(page, "assistant-history-list")).toHaveCount(0);
   await expect(tid(page, "assistant-panel")).toBeVisible();
@@ -571,7 +542,7 @@ test("E15.69-1 chief bot runs the CLI's own tool loop, and every call it makes i
   expect(thread.turns, "the tool rows are kept too, they are just not chat turns").toBeGreaterThanOrEqual(2);
 
   await page.goto(srv.url + "/#/runs");
-  await tid(page, "nav-assistant").click();
+  await openBot(page);
   await expect(tid(page, "assistant-reach")).toContainText("read-only tools");
   await expect(tid(page, "assistant-reach")).toContainText("every MCP server");
   await expect(tid(page, "assistant-folder")).toContainText("in ");
@@ -608,7 +579,7 @@ test("E15.74-1 the agent is told what it can reach, shows what it did, and can b
   expect(cancelled.body).toEqual({ cancelled: false });
 
   await page.goto(srv.url + "/#/runs");
-  await tid(page, "nav-assistant").click();
+  await openBot(page);
   await expect(tid(page, "assistant-reach")).toContainText("read-only tools");
   await expect(tid(page, "assistant-actions-summary")).toContainText("1 call");
   await expect(tid(page, "assistant-action-0")).toContainText("Read");
@@ -621,7 +592,7 @@ test("E15.78-1 a conversation reads as one asking and one answering: the turn th
     await page.setViewportSize({ width: 1200, height: 820 });
     await srv.api("POST", "/api/assistant", { question: "hello", model: undefined }).catch(() => {});
     await page.goto(srv.url + "/#/runs");
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     const mine = tid(page, "assistant-turn-user").first();
     const theirs = tid(page, "assistant-turn-assistant").first();
     await expect(mine).toBeVisible();
@@ -655,8 +626,10 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
     await tid(page, "setting-bot-mcp").selectOption("all");
     await expect.poll(async () => (await srv.api("GET", "/api/settings")).body["assistant-mcp"]).toBe("all");
 
+    const answer = await srv.api("POST", "/api/assistant", { question: `hello ${fake({ text: "ok" })}` });
+    expect(answer.status).toBe(200);
     await page.goto(srv.url + "/#/runs");
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     await expect(tid(page, "assistant-panel")).toBeVisible();
     await expect(tid(page, "assistant-reach")).toContainText("claude-code");
     await expect(tid(page, "assistant-reach")).toContainText("sonnet");
@@ -666,8 +639,6 @@ test("E15.87-1 chief bot's CLI and model are Settings, and the answer is given w
       await expect(tid(page, gone), `the panel has no ${gone} control`).toHaveCount(0);
     }
 
-    const answer = await srv.api("POST", "/api/assistant", { question: `hello ${fake({ text: "ok" })}` });
-    expect(answer.status).toBe(200);
     const conversation = (await srv.api("GET", "/api/assistant")).body.conversation as any[];
     expect(conversation.at(-1)?.meta?.model, "the stored model is the one that answered").toBe("sonnet");
   } finally {
@@ -720,7 +691,7 @@ test("E15.95-1 Stop interrupts the answer and the conversation carries on", asyn
   try {
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     await expect(tid(page, "assistant-question")).toBeVisible();
 
     // The fake waits, and ends the turn on a signal.
@@ -758,7 +729,7 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    if (!(await tid(page, "assistant-panel").isVisible().catch(() => false))) await tid(page, "nav-assistant").click();
+    await openBot(page);
 
     const built = { name: "peer-feedback", nodes: [
       { id: "collect", type: "agent", prompt: "Collect the evidence." },
@@ -781,7 +752,7 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
     expect(prompt).toContain("When the request is too thin to build, ask");
 
     await tid(page, "assistant-proposal-create").click();
-    await expect(page).toHaveURL(/#\/designer\/peer-feedback$/);
+    await expect(page).toHaveURL(/#\/workflows\/peer-feedback$/);
     await expect.poll(async () => (await srv.api("GET", "/api/workflows")).body.map((w: any) => w.name)).toEqual(["peer-feedback"]);
     const stored = (await srv.api("GET", "/api/workflows/peer-feedback")).body;
     expect(stored.definition.nodes.map((n: any) => n.id)).toEqual(["collect", "review", "write"]);
@@ -789,7 +760,7 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
 
     await srv.api("DELETE", "/api/assistant");
     await page.goto(`${srv.url}/#/runs`);
-    await expect(tid(page, "assistant-panel")).toBeVisible();
+    await openBot(page);
     await tid(page, "assistant-question").fill(`make me a review thing ${fake({ text: "Two things first — where should the data come from?\n\n```chief-options\n{\"question\": \"Where should the data come from?\", \"options\": [\"From GitHub pull requests\", \"From Slack channels\"]}\n```" })}`);
     await tid(page, "assistant-send").click();
     await expect(tid(page, "assistant-options")).toBeVisible({ timeout: 20_000 });
@@ -798,7 +769,7 @@ test("E15.115-1 a workflow can be built from the panel when it is not in the des
 
     await srv.api("DELETE", "/api/assistant");
     await page.goto(`${srv.url}/#/runs`);
-    await expect(tid(page, "assistant-panel")).toBeVisible();
+    await openBot(page);
     const withModel = { ...built, nodes: [{ ...built.nodes[0], model: "opus" }, built.nodes[1], built.nodes[2]] };
     await tid(page, "assistant-question").fill(`again ${fake({ text: "Here.\n\n```chief-workflow\n" + JSON.stringify(withModel) + "\n```" })}`);
     await tid(page, "assistant-send").click();
@@ -816,7 +787,7 @@ test("E15.114-1 the thinking hint is drawn like the answer, not as a card", asyn
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    if (!(await tid(page, "assistant-panel").isVisible().catch(() => false))) await tid(page, "nav-assistant").click();
+    await openBot(page);
     // A slow answer, so the hint is on screen long enough to measure.
     await tid(page, "assistant-question").fill(`a slow one ${fake({ text: "the slow answer", sleep_ms: 20_000 })}`);
     await tid(page, "assistant-question").press("Enter");
@@ -843,7 +814,7 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     const box = tid(page, "assistant-question");
     await expect(box).toBeVisible();
     const refine = tid(page, "assistant-refine");
@@ -870,8 +841,7 @@ test("E15.113-1 a rough question in the chat box is refined by the bot's own CLI
 
     await expect.poll(() => page.evaluate(() => (window as any).__chiefDraftWrites)).toBe(0);
     await page.reload();
-    // The panel's open state is kept across a reload, so clicking the rail item here would *close* it.
-    await expect(tid(page, "assistant-panel")).toBeVisible();
+    await openBot(page);
     await expect(tid(page, "assistant-refined")).toBeVisible();
     await tid(page, "assistant-refine-undo").click();
     await expect(tid(page, "assistant-question")).toHaveValue(rough);

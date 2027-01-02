@@ -1,4 +1,4 @@
-import { expect, test } from "../helpers";
+import { expect, test, openBot } from "../helpers";
 
 // Task 15.98. The fake reports whatever token count it is told to, so one turn can make a conversation "large".
 const fakeWith = (tokens: number, text: string) => `<fake>${JSON.stringify({ text, tokens: { in: tokens, out: 20 } })}</fake>`;
@@ -60,7 +60,7 @@ test("E15.98-2 a conversation under the budget is never compacted, and the budge
     expect(m.compacted_from).toBeNull();
     await page.goto(`${srv.url}/#/runs`);
     await expect(page.getByTestId("sidenav")).toBeVisible();
-    await page.getByTestId("nav-assistant").click();
+    await openBot(page);
     await expect(page.getByTestId("assistant-turn-assistant").last()).toBeVisible();
     await expect(page.getByTestId("assistant-compacted")).toHaveCount(0);
   } finally {

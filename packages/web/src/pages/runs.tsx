@@ -199,7 +199,7 @@ export function Runs({ openId = null, focus, onFocus }: { openId?: number | null
                         onClick={() => { setEditing(c.id); setPanelId(c.id); }}>
                         <TableCell className="px-3 py-2">
                           <div className="font-medium" data-testid={`input-set-name-${c.id}`}>{c.name}</div>
-                          <div className="mono text-2xs text-slate-400" title="This set's number: quote it to Chief bot and it knows which one you mean">#{c.id}</div>
+                          <div className="mono text-2xs text-slate-400" title="This set's number: say it when you ask about it and Chief knows which one you mean">#{c.id}</div>
                         </TableCell>
                         <TableCell className="px-3 py-2 text-slate-700">{c.workflow}</TableCell>
                         <TableCell className="px-3 py-2 text-slate-600" data-testid={`input-set-filled-${c.id}`}>{c.filled} of {c.fields} {c.fields === 1 ? "field" : "fields"}</TableCell>

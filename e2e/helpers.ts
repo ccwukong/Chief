@@ -141,6 +141,10 @@ export const test = base.extend<{ chief: Chief }>({
       // A finished run would otherwise get a takeaway: one more agent call per run, which every case that counts calls
       // would have to know about. The takeaway cases switch it back on.
       CHIEF_TAKEAWAYS: "off",
+      // Likewise the one-word question a workflow's models are asked before it runs (26.2).
+      CHIEF_READY_CHECK: "off",
+      // And the explanation a failed run gives by itself (26.7).
+      CHIEF_EXPLAIN: "off",
       CODEX_HOME: join(base, "codex-home"),
       GROK_HOME: join(base, "grok-home"),
       FAKE_AGY_MCP: join(base, "agy-mcp.json"),
@@ -286,4 +290,21 @@ export async function openInputSetPanel(page: Page) {
   // skipped, and the case then waited for a button on the hidden tab (18.6).
   await page.getByTestId("runs-tab-input-sets").click();
   await page.getByTestId("new-run-new").click();
+}
+
+/** The bot, wherever this page has it (26.7): its own box, or ⌘K where it has none. What was said here before is shown. */
+export async function openBot(page: import("@playwright/test").Page) {
+  const own = page.locator("main [data-bot-box]");
+  // A page that loads its data first draws its box a moment later.
+  const expected = /#\/(today|designer|workflows\/.|runs\/\d)/.test(page.url()) || !page.url().includes("#");
+  if (expected) await own.waitFor();
+  if (await own.count()) {
+    await own.focus();
+    const unfold = page.getByTestId("assistant-unfold");
+    if (await unfold.isVisible().catch(() => false)) await unfold.click();
+  } else if (!(await page.getByTestId("assistant-dialog").isVisible())) {
+    await page.getByTestId("ask").or(page.getByTestId("ask-bar")).first().waitFor({ state: "attached" });
+    await page.keyboard.press("Meta+k");
+  }
+  await page.getByTestId("assistant-panel").waitFor();
 }

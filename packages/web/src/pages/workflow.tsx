@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
-import { get, getPage } from "../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, get, getPage } from "../api";
+import { Assistant } from "../assistant";
+import { designerBridge } from "../designer/bridge";
 import { stepsInWords, type StepWords } from "../plain-words";
 import { usePolling } from "../polling";
 import { type InputField } from "../run-inputs";
+import { ReadyLine } from "../ready";
 import { RunButton } from "../start-run";
 import { ErrorBox, go, Status } from "../ui";
 import { ScheduleThis } from "../when-picker";
-import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 
 /** Workflows in words (25.7): the list, or one of them. The canvas is the Advanced tab. */
@@ -50,7 +52,7 @@ const WHO: Record<StepWords["who"], { text: string; tone: string }> = {
   chief: { text: "Chief", tone: "bg-slate-100 text-slate-700" },
 };
 
-/** Shared with Chief bot's card for a workflow it proposes. */
+/** Shared with the card for a workflow it proposes. */
 export function StepList({ steps, compact = false }: { steps: StepWords[]; compact?: boolean }) {
   return (
     <ol className={compact ? "space-y-1" : "space-y-2.5"}>
@@ -75,6 +77,21 @@ function OneWorkflow({ name, onMissing }: { name: string; onMissing: () => void 
   useEffect(() => {
     get(`/api/workflows/${encodeURIComponent(name)}`).then(setW).catch((e) => { if (/not found/.test(e.message)) onMissing(); setError(e.message); });
   }, [name]);
+  // 26.7: a change asked for on this page is stored at once; Undo beside it stores what was there before.
+  const shown = useRef(w);
+  shown.current = w;
+  useEffect(() => {
+    designerBridge.set({
+      snapshot: () => ({ definition: shown.current?.definition, baseDir: shown.current?.base_dir ?? "" }),
+      apply: (definition) => {
+        const from = shown.current?.name;
+        void api("PUT", `/api/workflows/${encodeURIComponent(definition.name)}`, { definition, ...(from !== definition.name ? { rename_from: from } : {}) })
+          .then(async () => { setError(null); if (definition.name !== from) go(`/workflows/${encodeURIComponent(definition.name)}`); else setW(await get(`/api/workflows/${encodeURIComponent(from)}`)); })
+          .catch((e) => setError(e.message));
+      },
+    });
+    return () => designerBridge.set(null);
+  }, []);
   const loadLast = useCallback(() => getPage(`/api/runs?workflow=${encodeURIComponent(name)}`, 1, 1).then(({ items }) => setLast(items[0] ?? null)).catch(() => {}), [name]);
   usePolling(loadLast, 5000, [loadLast]);
 
@@ -83,19 +100,20 @@ function OneWorkflow({ name, onMissing }: { name: string; onMissing: () => void 
   // It can run by itself when nothing it asks for is missing without the person.
   const alone = fields.every((f) => f.has_default || (f.declared && !f.required));
   const values = last?.status === "completed" && last.inputs ? last.inputs : {};
-  const change = () => { go(`/designer/${encodeURIComponent(name)}`); window.dispatchEvent(new CustomEvent("chief:open-assistant")); };
   return (
     <div className="page-width py-6" data-testid="page-column">
       <div className="mb-1 flex flex-wrap items-start gap-3">
         <h1 className="min-w-0 flex-1 text-xl font-semibold [overflow-wrap:anywhere]" data-testid="workflow-title">{w.name}</h1>
         {w.archived ? <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-700" data-testid="workflow-archived">Archived: not on your list</span> : <RunButton workflow={w.name} testid="workflow-run" variant="default" />}
       </div>
-      <p className="mb-5 max-w-3xl text-sm text-slate-700" data-testid="workflow-description">{w.definition.description || "No description yet."}</p>
+      <p className="mb-3 max-w-3xl text-sm text-slate-700" data-testid="workflow-description">{w.definition.description || "No description yet."}</p>
+      {!w.archived && <div className="mb-5"><ReadyLine key={JSON.stringify(w.definition)} workflow={w.name} /></div>}
+      <ErrorBox error={error} />
 
       <Card className="mb-5" data-testid="workflow-steps">
         <h2 className="mb-3 text-sm font-semibold text-slate-700">What it does</h2>
         <div className="text-sm"><StepList steps={stepsInWords(w.definition)} /></div>
-        <Button variant="link" type="button" className="mt-3 h-auto px-0" data-testid="workflow-change" onClick={change}>Change it with Chief bot</Button>
+        {!w.archived && <div className="mt-4" data-testid="workflow-change"><Assistant place={`workflow:${w.name}`} variant="inline" designing={w.name} placeholder="Change this workflow, or ask about it…" /></div>}
       </Card>
 
       <Card className="mb-5" data-testid="workflow-asks">

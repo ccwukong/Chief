@@ -1,4 +1,4 @@
-import { expect, test } from "../helpers";
+import { expect, test, openBot } from "../helpers";
 import type { Page } from "@playwright/test";
 
 // Task 15.104: assistant history is a dropdown, and a conversation can be deleted.
@@ -21,7 +21,7 @@ test("E15.104-1 history is a dropdown over the conversation, and a conversation 
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/runs`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     await expect(tid(page, "assistant-panel")).toBeVisible();
 
     const conversation = tid(page, "assistant-conversation");
@@ -56,7 +56,7 @@ test("E15.104-1 history is a dropdown over the conversation, and a conversation 
 
     await tid(page, "assistant-history").click();
     await expect(list).toBeVisible();
-    await page.mouse.click(panel.x + panel.width + 60, 500);
+    await page.mouse.click(panel.x + panel.width - 4, above.y + 2);
     await expect(list).toHaveCount(0);
 
     await tid(page, "assistant-history").click();

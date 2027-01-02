@@ -1,11 +1,11 @@
-import { expect, test } from "../helpers";
+import { expect, test, openBot } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Task 15.107: a suggestion wraps inside the panel instead of overflowing it. */
 const tid = (page: Page, id: string) => page.getByTestId(id);
 
 const suggestions = (page: Page) => page.evaluate(() => {
-  const panel = document.getElementById("assistant-panel")!.getBoundingClientRect();
+  const panel = document.querySelector('[data-testid="assistant-panel"]')!.getBoundingClientRect();
   return [...document.querySelectorAll('[data-testid^="assistant-suggestion-"]')].map((el) => {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -23,10 +23,10 @@ test("E15.107-1 a suggestion wraps inside the panel, and the long ones take two 
   chief.importWorkflow("name: roomy\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'x' }\n");
   const srv = await chief.serve();
   try {
-    await page.setViewportSize({ width: 1200, height: 850 });
+    await page.setViewportSize({ width: 480, height: 850 });
     await page.goto(`${srv.url}/#/designer/roomy`);
     await expect(tid(page, "sidenav")).toBeVisible();
-    if (!(await tid(page, "assistant-panel").isVisible().catch(() => false))) await tid(page, "nav-assistant").click();
+    await openBot(page);
     await expect(tid(page, "assistant-suggestion-0")).toBeVisible();
 
     const list = await suggestions(page);
@@ -34,7 +34,7 @@ test("E15.107-1 a suggestion wraps inside the panel, and the long ones take two 
     for (const s of list) {
       expect(s.wrap, `"${s.text}" may wrap`).toBe("normal");
       expect(s.right, `"${s.text}" ends inside the panel`).toBeLessThanOrEqual(s.panelRight);
-      expect(s.w + 8, `"${s.text}" leaves room on both sides`).toBeLessThanOrEqual(s.panelRight - s.panelLeft + 1);
+      expect(s.w, `"${s.text}" is no wider than it`).toBeLessThanOrEqual(s.panelRight - s.panelLeft + 1);
     }
 // A wrapped pill is taller than the shortest (one-line) one.
     const oneLine = Math.min(...list.map((s) => s.h));
@@ -42,7 +42,7 @@ test("E15.107-1 a suggestion wraps inside the panel, and the long ones take two 
     expect(longest.h, `"${longest.text}" wraps onto a second line`).toBeGreaterThan(oneLine);
     expect(longest.h, "and no more than a couple of lines").toBeLessThan(oneLine * 3);
 
-    expect(await page.evaluate(() => { const p = document.getElementById("assistant-panel")!; return p.scrollWidth > p.clientWidth + 1; })).toBe(false);
+    expect(await page.evaluate(() => { const p = document.querySelector('[data-testid="assistant-panel"]')!; return p.scrollWidth > p.clientWidth + 1; })).toBe(false);
     await page.setViewportSize({ width: 375, height: 700 });
     await page.waitForTimeout(300);
     for (const s of await suggestions(page)) {

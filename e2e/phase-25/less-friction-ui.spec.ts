@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, fake, test, type Chief, type Server } from "../helpers";
+import { expect, fake, test, type Chief, type Server, openBot } from "../helpers";
 
 /** Phase 25: less to do before something happens. */
 const tid = (page: Page, id: string) => page.getByTestId(id);
@@ -129,14 +129,14 @@ test("E25.3-1 Chief bot offers a run with the values it was given, and only the 
 
     const turn = (await srv.api("GET", "/api/assistant")).body.conversation.at(-1).id;
     await tid(page, "assistant-run-start").click();
-    await expect(tid(page, "assistant-started")).toHaveText("Started: run #1");
+    await expect(page).toHaveURL(/#\/runs\/1\/full$/);
     expect((await srv.api("POST", `/api/assistant/turns/${turn}/start`)).body.run.id, "the same run").toBe(1);
     expect((await srv.api("GET", "/api/runs")).body).toHaveLength(1);
-    await page.reload();
+    await page.goto(`${srv.url}/#/today`);
     await expect(tid(page, "assistant-started")).toBeVisible();
 
-    await tid(page, "assistant-question").fill(`a long one ${fake({ text: `Which team?\n\n${block({ workflow: "team-report", inputs: { report: { length: "long" } } })}` })}`);
-    await tid(page, "assistant-send").click();
+    await tid(page, "today-ask").fill(`a long one ${fake({ text: `Which team?\n\n${block({ workflow: "team-report", inputs: { report: { length: "long" } } })}` })}`);
+    await tid(page, "today-ask-send").click();
     await expect(tid(page, "assistant-run-missing")).toHaveText("Still needed: Team", { timeout: 20_000 });
     await tid(page, "assistant-run-form").last().click();
     await expect(tid(page, "start-run-inputs-report.length-input")).toHaveValue("long");
@@ -152,9 +152,9 @@ test("E25.4-1 A proposed workflow is run once, and is on the list only when it i
   const names = async () => (await srv.api("GET", "/api/workflows")).body.map((w: any) => w.name).sort();
   try {
     const wf = { name: "capital-list", description: "Lists capitals.", nodes: [{ id: "list", type: "agent", mcp: [], prompt: "List the Nordic capitals." }] };
-    await srv.api("POST", "/api/assistant", { question: `list the Nordic capitals ${fake({ text: "I would do this:\n\n```chief-workflow\n" + JSON.stringify(wf) + "\n```" })}` });
+    await srv.api("POST", "/api/assistant", { place: "today", question: `list the Nordic capitals ${fake({ text: "I would do this:\n\n```chief-workflow\n" + JSON.stringify(wf) + "\n```" })}` });
     await page.goto(`${srv.url}/#/today`);
-    await tid(page, "nav-assistant").click();
+    await openBot(page);
     await expect(tid(page, "assistant-proposal-steps")).toContainText("List the Nordic capitals.");
     await tid(page, "assistant-proposal-once").click();
     await expect(tid(page, "run-result")).toBeVisible();

@@ -15,7 +15,7 @@ test("E15.105-1 WHEN and INPUTS are editable in place, and a refused value is no
     await expect(tid(page, "schedule-row-1")).toBeVisible();
 
     await expect(tid(page, "schedule-id-1")).toHaveText("#1");
-    await expect(tid(page, "schedule-id-1")).toHaveAttribute("title", /quote it to Chief bot/);
+    await expect(tid(page, "schedule-id-1")).toHaveAttribute("title", /say it/);
     await expect(tid(page, "schedule-row-1")).toHaveAttribute("data-schedule-id", "1");
 
     const cron = tid(page, "schedule-cron-1");
@@ -66,20 +66,20 @@ test("E15.105-1 WHEN and INPUTS are editable in place, and a refused value is no
   }
 });
 
-test("E15.105-2 the page says chief bot can do this, and its button opens the panel", async ({ chief, page }) => {
+test("E15.105-2 the page says it can be done in words, and its button opens the box for it", async ({ chief, page }) => {
   const srv = await chief.serve();
   try {
     await page.setViewportSize({ width: 1400, height: 950 });
     await page.goto(`${srv.url}/#/schedules`);
     const hint = tid(page, "schedules-bot-hint");
     await expect(hint).toBeVisible();
-    await expect(hint).toContainText("Chief bot");
+    await expect(hint).toContainText("say it in words");
     await expect(hint).toContainText("adds, changes, pauses and removes");
     await expect(hint).toContainText("#3");
     await expect(tid(page, "assistant-panel")).toHaveCount(0);
     await tid(page, "schedules-ask-bot").click();
     await expect(tid(page, "assistant-panel")).toBeVisible();
-    await expect(tid(page, "assistant-context")).toBeVisible();
+    await expect(tid(page, "assistant-question")).toBeFocused();
     await expect(page).toHaveURL(/#\/schedules$/);
   } finally {
     await srv.stop();

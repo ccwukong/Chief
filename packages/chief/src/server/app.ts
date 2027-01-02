@@ -8,12 +8,14 @@ import { dirname, extname, join, normalize, resolve } from "node:path";
 import { ADAPTER_NAMES, availableAdapters, getAdapter } from "../adapters/index.ts";
 import type { McpWriteRequest } from "../adapters/types.ts";
 import { enabledProviders, providerChosenOff, providerLocated } from "../providers.ts";
-import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
+import { askAboutRun, askAdapter, askConversation, assistantAdapterFor, assistantModelFor, checkPlace, explainsFailures, isAnswering, assistantAnswer, assistantActions, assistantConversation, assistantTooling, cancelAssistantAnswer } from "../ask.ts";
 import { answerGate, concurrencyBlock, driveRun, EngineError, requestCancel, requestPause, rerunRun, resumeRun, startRun } from "../engine/engine.ts";
 import { addInputSet, fetchTemplate, listTemplates, fetchWorkflowText, TEMPLATES_REPO, addSchedule, approveWorkflow, cloneWorkflow, ConflictError, deleteRuns, doctor, ensureMcp, inputSetValues, knownFolders, listModels, refreshMcp, pendingApprovals, refinePrompt, runDetail, changeStep, workflowCost, setModelForSteps, setInputSet, readiness, setStepModel, saveDefinition, setSchedule, validateFull, openRunFolder } from "../ops.ts";
 import { log, logDebug, logging } from "../log.ts";
 import { keptFile } from "../files.ts";
 import { generatePatterns } from "../patterns.ts";
+import { BACKUP_MODEL, checkBackupSetting } from "../model-checks.ts";
+import { checkModels, checkReady } from "../ready.ts";
 import { saveGists } from "../knowledge.ts";
 import { generateTakeaway, takeawaysOn, withLesson } from "../takeaway.ts";
 import { defaultWorkspace } from "../paths.ts";
@@ -29,7 +31,7 @@ import { describeInputs, mergeInputs, unansweredInputs, unansweredInputsMessage 
 import { describeCron, minuteKey, nextRun } from "../util/cron.ts";
 
 /** See /api/meta. Keep in step with REQUIRED_API in packages/web/src/app.tsx. */
-export const API_LEVEL = 20;
+export const API_LEVEL = 22;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -282,6 +284,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const refused = Object.keys(b ?? {}).filter((k) => PROTECTED_SETTINGS.has(k));
     if (refused.length) throw new EngineError(`${refused.join(", ")} is set only by approving: use Approve in Settings or \`chief notify approve\``);
     if (KEEP_AWAKE in (b ?? {})) checkKeepAwake(b[KEEP_AWAKE]);
+    if (BACKUP_MODEL in (b ?? {})) { try { checkBackupSetting(b[BACKUP_MODEL]); } catch (e: any) { throw new EngineError(e.message); } }
     for (const [k, v] of Object.entries(b)) store.setSetting(k, v);
     if (KEEP_AWAKE in (b ?? {})) applyKeepAwake(store);
     return c.json(store.allSettings());
@@ -306,6 +309,7 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     let baseDir: string | null = typeof b.base_dir === "string" && b.base_dir ? expandHome(b.base_dir) : existing?.base_dir ?? null;
     if (!baseDir && typeof name === "string") baseDir = join(expandHome((store.getSetting<string | null>("workspace-dir", null) || defaultWorkspace())), name);
     const r = saveDefinition(store, raw, baseDir, { approve: !!b.approve, autosave: !!b.autosave, renameFrom: typeof b.rename_from === "string" ? b.rename_from : undefined });
+    if (typeof b.rename_from === "string" && b.rename_from !== r.workflow.name && !store.getWorkflow(b.rename_from)) store.renameAssistantPlace(`workflow:${b.rename_from}`, `workflow:${r.workflow.name}`);
     // Not on autosave: the path may still be being typed.
     if (!b.autosave && r.workflow.base_dir) mkdirSync(r.workflow.base_dir, { recursive: true });
     return { name: r.workflow.name, version: r.workflow.version, base_dir: r.workflow.base_dir, warnings: r.warnings, approvals: r.approvals };
@@ -335,6 +339,16 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     if (parsed.ok) await ensureMcp(store, parsed.workflow!, baseDir, 30_000);
     const { workflow, ...v } = validateFull(store, raw, baseDir, existing?.id ?? null) as any;
     return c.json({ ...v, definition: workflow ?? null });
+  });
+  /** 26.2: { workflow } or { definition, base_dir? }; `again` asks a model that was refused a moment ago once more. */
+  app.post("/api/workflows/ready", async (c) => {
+    const b = await body(c);
+    const wf = typeof b.workflow === "string" ? wfOr404(b.workflow) : null;
+    const parsed = validateWorkflow(wf ? wf.definition : b.definition);
+    if (!parsed.ok) return c.json({ state: "blocked", items: parsed.errors.map((text) => ({ text })) });
+    const dir = wf?.base_dir ?? (typeof b.base_dir === "string" && b.base_dir ? expandHome(b.base_dir) : join(workspace(), parsed.workflow!.name));
+    await ensureMcp(store, parsed.workflow!, dir, b.again ? 0 : 30_000);
+    return c.json(await checkReady(store, parsed.workflow!, dir, wf?.id ?? null, { again: !!b.again }));
   });
   app.post("/api/workflows/import", async (c) => {
     const b = await body(c);
@@ -639,6 +653,11 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
         if (pending.length) throw new EngineError(unansweredInputsMessage(`run "${target.name}"`, pending));
       }
     }
+    // 26.2: a model that would be refused at a later step stops the run here. A slow or unclear answer never does.
+    if (target) {
+      const { blocked } = await checkModels(store, target.definition, { waitMs: 20_000 });
+      if (blocked.length) throw new EngineError(`"${target.name}" would fail, so it was not started:\n${blocked.map((i) => `- ${i.text}${i.command ? ` (${i.command})` : ""}`).join("\n")}`);
+    }
     const run = startRun(store, b.workflow, inputs, b.budget ?? null, null, null, fromInputSet);
     launch(run.id);
     return run;
@@ -793,7 +812,10 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
   });
 
   // ── the assistant (9.64) ────────────────────────────────────────────────
+  /** 26.7: the conversation of `place`; without one, the conversation used last. */
+  const threadAt = (place: string | undefined) => place ? store.placeAssistantThread(checkPlace(place)) : store.currentAssistantThread();
   app.get("/api/assistant", (c) => {
+    const thread = threadAt(c.req.query("place"));
     // Same context as a question, so the picker names the CLI that will actually answer.
     const name = String(c.req.query("workflow") ?? "");
     const runId = Number(c.req.query("run_id"));
@@ -802,15 +824,18 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const canvas = wf ? { definition: wf.definition } : null;
     const folder = wf?.base_dir ?? run?.base_dir ?? workspace();
     const t = assistantTooling(store, folder);
+    const adapter = assistantAdapterFor(store, { run, canvas });
     return c.json({
-      adapter: assistantAdapterFor(store, { run, canvas }),
-      model: store.getSetting<string>("assistant-model", ""),
-      conversation: assistantConversation(store),
+      adapter,
+      model: assistantModelFor(store, adapter) ?? "",
+      conversation: thread == null ? [] : assistantConversation(store, thread),
+      answering: isAnswering(thread),
+      explain: explainsFailures(store),
       tools: store.getSetting<string>("assistant-tools", "read-only"),
       mcp: store.getSetting<string>("assistant-mcp", "none"),
       reach: t.label,
       folder,
-      actions: assistantActions(store),
+      actions: thread == null ? [] : assistantActions(store, thread),
     });
   });
   /** { question, model?, run_id?, workflow? }; `workflow` is the designer's canvas { definition, base_dir? } (9.65). */
@@ -818,20 +843,32 @@ export function createApp(store: Store, opts: { port: () => number; assets: WebA
     const b = await body(c);
     const runId = b.run_id == null || b.run_id === "" ? null : Number(b.run_id);
     if (runId !== null && !Number.isInteger(runId)) throw new EngineError("run_id must be a number");
-    return c.json(await assistantAnswer(store, { question: String(b.question ?? ""), model: typeof b.model === "string" && b.model ? b.model : undefined, runId, workflow: b.workflow && typeof b.workflow === "object" ? { definition: b.workflow.definition, base_dir: typeof b.workflow.base_dir === "string" && b.workflow.base_dir ? expandHome(b.workflow.base_dir) : null } : null, files: b.files }));
+    return c.json(await assistantAnswer(store, { question: String(b.question ?? ""), model: typeof b.model === "string" && b.model ? b.model : undefined, runId, workflow: b.workflow && typeof b.workflow === "object" ? { definition: b.workflow.definition, base_dir: typeof b.workflow.base_dir === "string" && b.workflow.base_dir ? expandHome(b.workflow.base_dir) : null } : null, files: b.files, place: b.place == null ? undefined : checkPlace(b.place), auto: b.auto === true }));
   });
-  app.get("/api/assistant/threads", (c) => c.json(store.assistantThreads()));
-  app.delete("/api/assistant/pending", (c) => c.json({ cancelled: cancelAssistantAnswer() }));
-  app.post("/api/assistant/threads/:id/use", (c) => {
+  /** A conversation whose run or workflow is gone is kept, and opens anywhere. */
+  const threads = () => store.assistantThreads().map((t) => {
+    const [kind, ...rest] = t.place.split(":"), name = rest.join(":");
+    const gone = kind === "run" ? !store.getRun(Number(name)) : kind === "workflow" ? !store.getWorkflow(name) : false;
+    return gone ? { ...t, place: "chief" } : t;
+  });
+  app.get("/api/assistant/threads", (c) => c.json(threads()));
+  app.delete("/api/assistant/pending", (c) => c.json({ cancelled: cancelAssistantAnswer(c.req.query("place") ? threadAt(c.req.query("place")) : undefined) }));
+  /** { place? }: open it there. */
+  app.post("/api/assistant/threads/:id/use", async (c) => {
     const thread = id(c.req.param("id"), "conversation id");
+    const b = await c.req.json().catch(() => ({}));
     if (!store.useAssistantThread(thread)) return c.json({ error: "no such conversation" }, 404);
+    if (b?.place != null) store.moveAssistantThread(thread, checkPlace(b.place));
     return c.json({ thread, conversation: assistantConversation(store, thread) });
   });
   app.delete("/api/assistant/threads/:id", (c) => {
-    return c.json({ deleted: store.deleteAssistantThread(id(c.req.param("id"), "conversation id")), threads: store.assistantThreads() });
+    return c.json({ deleted: store.deleteAssistantThread(id(c.req.param("id"), "conversation id")), threads: threads() });
   });
   /** New chat starts a new thread; the old one stays in history. */
-  app.post("/api/assistant/threads", (c) => c.json({ thread: store.createAssistantThread(), threads: store.assistantThreads() }));
+  app.post("/api/assistant/threads", async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    return c.json({ thread: store.createAssistantThread("", b?.place == null ? undefined : checkPlace(b.place)), threads: threads() });
+  });
   app.delete("/api/assistant", (c) => c.json({ cleared: store.clearAssistant() }));
 
   // ── gates ───────────────────────────────────────────────────────────────

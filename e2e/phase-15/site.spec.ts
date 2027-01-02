@@ -57,7 +57,6 @@ test("E15.36-1 the page lives in its own repository, deployed to Cloudflare Page
 test("E15.27-1 chief bot's screenshot comes from a real exchange in the designer", () => {
   const script = read("e2e/tools/take-screenshots.mjs");
   expect(script).toContain('shot("chief-bot.png")');
-  expect(script).toContain('[data-testid="nav-assistant"]');
   expect(script).toContain('[data-testid="assistant-question"]');
   expect(script).toContain('[data-testid="assistant-send"]');
   expect(script).toContain('[data-testid="flow-node-collect"]');

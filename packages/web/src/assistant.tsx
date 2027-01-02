@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { api, get, usd } from "./api";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { agentName, api, get, usd } from "./api";
 import { SHOW_COST } from "./features";
 import { AsyncButton, ErrorBox, go, Modal, Spinner, TrashButton, useDraft } from "./ui";
+import { usePolling } from "./polling";
 import { FormattedMarkdown } from "./text-view";
 import { StepList } from "./pages/workflow";
 import { stepsInWords } from "./plain-words";
 import { describeInputsOf } from "./run-inputs";
+import { ReadyLine } from "./ready";
 import { startNow, startRun } from "./start-run";
 
 interface Action { tool: string; input: unknown; result: string | null; isError: boolean }
@@ -26,19 +28,47 @@ interface StepFix { run_id: number; step: string; summary: string; changes: { fi
 interface RunOffer { workflow: string; inputs: Record<string, unknown>; values: { label: string; value: unknown }[]; missing: string[]; asks: number }
 const REACH_TOOLS: Record<string, string> = { none: "no tools", "read-only": "read-only tools in its folder and in Chief's directory", default: "all the CLI's tools" };
 
-interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; files?: { path: string; size: number }[] | null } }
+interface Turn { id: number; ts: string; role: "user" | "assistant"; text: string; meta?: { adapter: string; model: string | null; cost_usd: number; resumed: boolean; run_id: number | null; error?: string | null; workflow?: string | null; change?: Change | null; change_error?: string | null; schedule?: Schedule | null; schedule_error?: string | null; fix?: StepFix | null; fix_error?: string | null; options?: { question: string; options: string[] } | null; compacted_from?: number | null; proposal?: Proposal | null; proposal_error?: string | null; run_offer?: RunOffer | null; run_offer_error?: string | null; started_run?: number | null; files?: { path: string; size: number }[] | null; auto?: boolean } }
 
 const sameCanvas = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
+interface Thread { id: number; title: string; updated_at: string; current: number; turns: number; place: string }
+
+/** The page a conversation belongs to, or null for one that opens anywhere. */
+const pageOf = (place: string) => place.startsWith("run:") ? `/runs/${place.slice(4)}/full`
+  : place.startsWith("workflow:") && place.length > 9 ? `/workflows/${encodeURIComponent(place.slice(9))}` : null;
+
+interface Props {
+  /** Whose conversation this is: `today`, `chief`, `run:<id>` or `workflow:<name>`. */
+  place: string;
+  /** `inline` is part of a page, `dock` is the foot of the canvas, `dialog` is ⌘K on a page with no box of its own. */
+  variant: "inline" | "dock" | "dialog";
+  runId?: number | null;
+  /** The workflow a change is applied to through `designerBridge`; "" for a new one. */
+  designing?: string | null;
+  placeholder: string;
+  /** Today's box is the page's own first field. */
+  boxTestid?: string;
+  sendTestid?: string;
+  autoFocus?: boolean;
+  /** Drawn under the box while something is typed. */
+  matches?: (text: string) => ReactNode;
+  /** A question asked once by itself when nothing was said here yet (a failed run). */
+  explain?: string | null;
+  onClose?: () => void;
+}
+
 /**
- * The assistant panel (9.64). Context is the run on show, else chief as a whole. In the designer (9.65; `designing` is
- * the open workflow's name, "" for a new one) the canvas is sent with the question and a returned change is applied to it.
+ * Chief bot, where it is needed (26.7): one line in a page that becomes a conversation in place. It has no page, panel or
+ * rail item. The run or the workflow on the page is its context, and a returned change is applied to that workflow (9.65).
  */
-export function Assistant({ runId, designing = null, open, setOpen }: { runId: number | null; designing?: string | null; open: boolean; setOpen: (v: boolean) => void }) {
-  const [info, setInfo] = useState<{ adapter: string; model?: string; conversation: Turn[]; tools?: string; mcp?: string; reach?: string; folder?: string; actions?: Action[] } | null>(null);
-  const [question, setQuestion, clearQuestion] = useDraft<string>("assistant:question", "");
+export function Assistant({ place, variant, runId = null, designing = null, placeholder, boxTestid = "assistant-question", sendTestid = "assistant-send", autoFocus = false, matches, explain = null, onClose }: Props) {
+  const [info, setInfo] = useState<{ adapter: string; model?: string; conversation: Turn[]; tools?: string; mcp?: string; reach?: string; folder?: string; actions?: Action[]; answering?: boolean; explain?: boolean } | null>(null);
+  const [question, setQuestion, clearQuestion] = useDraft<string>(place === "today" ? "today:ask" : `assistant:question:${place}`, "");
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  /** The question in flight is not the person's own, so it is not drawn as theirs. */
+  const [silent, setSilent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 20.7: paths of files to link to the next question; the server checks them and the bot reads them itself.
   const [links, setLinks] = useState<string[]>([]);
@@ -55,44 +85,70 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   const inDesigner = designing != null;
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  /** One quiet line until it is used. */
+  const [used, setUsed] = useState(variant === "dialog");
+  /** On the canvas and a workflow's page an earlier conversation is offered, not opened. */
+  const [folded, setFolded] = useState(variant === "dock" || (variant === "inline" && designing != null));
 
   // `workflow` and `run_id` are sent so the reported CLI is the one that will answer here, not the default.
   const load = () => {
-    const q = new URLSearchParams();
+    const q = new URLSearchParams({ place });
     if (designing != null) q.set("workflow", designing);
     if (runId != null) q.set("run_id", String(runId));
-    const qs = q.toString();
-    return get(`/api/assistant${qs ? `?${qs}` : ""}`).then(setInfo).catch((e) => setError(e.message));
+    return get(`/api/assistant?${q}`).then(setInfo).catch((e) => setError(e.message));
   };
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
-    const follow = () => { void load(); };
+    const follow = () => { void loadRef.current(); };
     window.addEventListener("chief:settings", follow);
     window.addEventListener("chief:assistant-changed", follow);
     return () => { window.removeEventListener("chief:settings", follow); window.removeEventListener("chief:assistant-changed", follow); };
   }, []);
-  useEffect(() => { if (!open) return; void load(); input.current?.focus(); }, [open]);
+  const lastPlace = useRef(place);
+  useEffect(() => {
+    // Another workflow on the same canvas; a new one that has just been given its name carries on.
+    if (lastPlace.current !== place && lastPlace.current !== "workflow:") { setFolded(true); setUsed(false); }
+    lastPlace.current = place;
+    void load();
+  }, [place]);
+  useEffect(() => { if (variant === "dialog") input.current?.focus(); }, []);
+  // Asked here, left, and come back: the answer is still on its way.
+  const away = !!info?.answering && !pending;
+  const busy = !!pending || away;
+  usePolling(() => void loadRef.current(), away ? 1500 : null);
+  const wasAway = useRef(false);
+  useEffect(() => {
+    if (away) { wasAway.current = true; setFolded(false); return; }
+    if (!wasAway.current) return;
+    wasAway.current = false;
+    const t = info?.conversation.at(-1);
+    if (t?.meta?.change) setHeld((h) => [...h, t.id]);
+    if (t?.meta?.fix) window.dispatchEvent(new CustomEvent("chief:run-updated"));
+  }, [away]);
   // Auto-grow; min/max height are set on the element.
   useEffect(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight + 2}px`;
-  }, [question, open]);
-  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }); }, [info?.conversation.length, pending, open]);
+  }, [question, used]);
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }); }, [info?.conversation.length, pending, folded]);
 
   const stop = async () => {
-    try { await api("DELETE", "/api/assistant/pending"); } catch (e: any) { setError(e.message); }
+    try { await api("DELETE", `/api/assistant/pending?place=${encodeURIComponent(place)}`); } catch (e: any) { setError(e.message); }
   };
-  const ask = async (text: string) => {
+  const ask = async (text: string, auto = false) => {
     const q = text.trim();
-    if (!q || pending) return;
-    setPending(q); setError(null);
+    if (!q || pending || info?.answering) return;
+    setPending(q); setError(null); setUsed(true); setFolded(false); setSilent(auto);
     // Restored on failure so nothing typed is lost.
-    clearQuestion();
+    if (!auto) clearQuestion();
     try {
       const sent = inDesigner ? designerBridge.get()?.snapshot() ?? null : null;
-      const r = await api("POST", "/api/assistant", { question: q, ...(links.length ? { files: links } : {}), ...(info?.model ? { model: info.model } : {}), ...(sent ? { workflow: { definition: sent.definition, base_dir: sent.baseDir.trim() || undefined } } : runId != null ? { run_id: runId } : {}) });
-      setInfo((i) => ({ adapter: i?.adapter ?? r.adapter, conversation: r.conversation }));
+      const r = await api("POST", "/api/assistant", { question: q, place, ...(auto ? { auto: true } : {}), ...(links.length ? { files: links } : {}), ...(sent ? { workflow: { definition: sent.definition, base_dir: sent.baseDir.trim() || undefined } } : runId != null ? { run_id: runId } : {}) });
+      setInfo((i) => ({ ...i, adapter: i?.adapter ?? r.adapter, conversation: r.conversation, answering: false }));
       setLinks([]);
       if (r.conversation?.at(-1)?.meta?.fix) window.dispatchEvent(new CustomEvent("chief:run-updated"));
       if (r.change) {
@@ -102,55 +158,72 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
         else setHeld((h) => [...h, r.conversation.at(-1)?.id]);
       }
     } catch (e: any) {
-      setError(e.message);
-      setQuestion((cur) => cur || q);
+      // Nobody asked for it, so its failure is not news.
+      if (!auto) setError(e.message);
+      if (!auto) setQuestion((cur) => cur || q);
       void load();
     } finally { setPending(null); }
   };
-  // A failed step's button queues a question, then opens the panel. Send it once the panel is up.
+  // A failed step's button asks here, in the run's own conversation.
   const askRef = useRef(ask);
   askRef.current = ask;
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   useEffect(() => {
-    if (!open) return;
+    if (variant !== "inline" || runId == null) return;
     const take = () => {
       const q = takeChiefQuestion();
       if (!q) return;
+      box.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       if (pendingRef.current) setQuestion(q);
       else void askRef.current(q);
     };
     take();
     window.addEventListener("chief:explain", take);
     return () => window.removeEventListener("chief:explain", take);
-  }, [open]);
+  }, [runId]);
+  const explained = useRef(false);
+  useEffect(() => {
+    if (!explain || !info?.explain || info.answering || info.conversation.length || pending || explained.current) return;
+    explained.current = true;
+    void askRef.current(explain, true);
+  }, [explain, info]);
   /** Starts a new thread; the old one stays in the history. */
   const reset = async () => {
     setError(null);
-    try { await api("POST", "/api/assistant/threads"); setHistoryOpen(false); await load(); await loadThreads(); } catch (e: any) { setError(e.message); }
+    try { await api("POST", "/api/assistant/threads", { place }); setHistoryOpen(false); await load(); await loadThreads(); input.current?.focus(); } catch (e: any) { setError(e.message); }
   };
-  const [threads, setThreads] = useState<{ id: number; title: string; updated_at: string; current: number; turns: number }[]>([]);
+  const [threads, setThreads] = useState<Thread[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   // "No conversations yet" is said only once the list has arrived, not while it is on its way.
   const [threadsLoaded, setThreadsLoaded] = useState(false);
-  const loadThreads = () => get("/api/assistant/threads").then((t) => { setThreads(t); setThreadsLoaded(true); }).catch(() => {});
-  useEffect(() => { void loadThreads(); }, [open]);
+  const loadThreads = () => get("/api/assistant/threads").then((t: Thread[]) => { setThreads(t.filter((x) => x.turns > 0)); setThreadsLoaded(true); }).catch(() => {});
   // Document listener, not a full-page overlay: an overlay covered the toggle button so it could not be pressed again.
   useEffect(() => {
     if (!historyOpen) return;
-    const onDocKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setHistoryOpen(false); };
+    // Captured and marked as handled: Escape closes the list, and not the ⌘K box around it.
+    const onDocKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setHistoryOpen(false); } };
     const onPress = (e: PointerEvent) => {
       const t = e.target as Element | null;
       if (t?.closest("#assistant-history-list") || t?.closest('[data-testid="assistant-history"]')) return;
       setHistoryOpen(false);
     };
-    window.addEventListener("keydown", onDocKey);
+    window.addEventListener("keydown", onDocKey, true);
     document.addEventListener("pointerdown", onPress);
-    return () => { window.removeEventListener("keydown", onDocKey); document.removeEventListener("pointerdown", onPress); };
+    return () => { window.removeEventListener("keydown", onDocKey, true); document.removeEventListener("pointerdown", onPress); };
   }, [historyOpen]);
-  const openThread = async (id: number) => {
+  const openThread = async (t: Thread) => {
     setError(null);
-    try { await api("POST", `/api/assistant/threads/${id}/use`); setHistoryOpen(false); await load(); await loadThreads(); }
+    const page = t.place === place ? null : pageOf(t.place);
+    try {
+      await api("POST", `/api/assistant/threads/${t.id}/use`, page ? {} : { place });
+      setHistoryOpen(false);
+      // One about a run or a workflow opens on its page.
+      if (page) { onClose?.(); go(page); return; }
+      setFolded(false);
+      await load();
+      await loadThreads();
+    }
     catch (e: any) { setError(e.message); }
   };
   const [removingThread, setRemovingThread] = useState<{ id: number; title: string } | null>(null);
@@ -160,7 +233,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
     catch (e: any) { setError(e.message); }
   };
   /** Refine (`kind: "question"`); the original is kept as a draft so "Back to my text" survives a refresh. */
-  const [refined, setRefined, clearRefined] = useDraft<{ mine: string; refined: string; cost: number } | null>("refine:assistant:question", null);
+  const [refined, setRefined, clearRefined] = useDraft<{ mine: string; refined: string; cost: number } | null>(`refine:assistant:question:${place}`, null);
   const [creating, setCreating] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [offerProblem, setOfferProblem] = useState<{ turn: number; text: string } | null>(null);
@@ -169,7 +242,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
     const o = t.meta?.run_offer;
     if (!o) return;
     setOfferProblem(null);
-    try { await (now ? startNow : startRun)({ workflow: o.workflow, inputs: o.inputs, turn: t.id }); }
+    try { await (now ? startNow : startRun)({ workflow: o.workflow, inputs: o.inputs, turn: t.id }); onClose?.(); }
     catch (e: any) { setOfferProblem({ turn: t.id, text: e.message }); }
   };
   const [refining, setRefining] = useState(false);
@@ -186,7 +259,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void ask(question); }
-    if (e.key === "Escape") { if (historyOpen) setHistoryOpen(false); else setOpen(false); }
+    if (e.key === "Escape") { if (historyOpen) setHistoryOpen(false); else if (onClose) onClose(); else if (designing != null) setFolded(true); }
   };
 
   const put = (t: Turn, side: "before" | "after") => {
@@ -199,96 +272,71 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
   /** Undo/apply only while the workflow it was made on is open. */
   const fits = (c: Change) => inDesigner && [c.before?.name ?? "", c.after?.name ?? ""].includes(designing ?? "");
 
-  const turns = info?.conversation ?? [];
+  const all = info?.conversation ?? [];
+  const turns = all.filter((t, i) => !t.meta?.auto && !(t.meta?.error && all[i - 1]?.meta?.auto));
   const suggestions = inDesigner
     ? designing ? ["Explain this workflow step by step", "Design the data format between the steps: what each step returns and what the next ones read", "What could go wrong in this workflow, and how would you fix it?", "Run this workflow every weekday at 9am", "Add a step where I approve the result before the last step"] : ["What can a workflow do? Show me a small example on the canvas"]    : runId != null
     ? ["What went wrong, and what should I do next?", `Summarise run #${runId} in plain words`, "What did each step produce?"]
     : ["Which runs failed, and why?", "What is waiting for me?", "What do my workflows do?"];
-  const offered = !pending && turns.at(-1)?.role === "assistant" ? turns.at(-1)!.meta?.options ?? null : null;
-  const context = inDesigner ? (designing ? `designing ${designing}` : "designing a new workflow") : runId != null ? `about run #${runId}` : "about Chief";
+  const offered = !busy && !folded && turns.at(-1)?.role === "assistant" ? turns.at(-1)!.meta?.options ?? null : null;
+  const shown = (!folded && turns.length > 0) || !!pending || away;
+  const open = used || shown || !!question.trim();
 
-  if (!open) return null;
+  const history = (
+    <span className="relative">
+      <Button variant="ghost" type="button" data-testid="assistant-history" aria-expanded={historyOpen} aria-controls="assistant-history-list" aria-label="Past conversations" title="Past conversations"
+        onClick={() => { setHistoryOpen(!historyOpen); void loadThreads(); }}
+        className={`h-8 w-8 rounded p-0 ${historyOpen ? "bg-slate-200 text-slate-900" : "text-slate-600 hover:bg-slate-100"}`}>
+        <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="8" cy="8" r="6.2" />
+          <path d="M8 4.6V8l2.3 1.6" />
+        </svg>
+      </Button>
+      {historyOpen && (
+        <div id="assistant-history-list" data-testid="assistant-history-list" role="menu" aria-label="Past conversations"
+          className={`absolute left-0 z-20 max-h-72 w-72 max-w-[80vw] overflow-auto rounded-md border border-border bg-surface p-1 shadow-lg ${variant === "dock" ? "bottom-full mb-1" : "top-full mt-1"}`}>
+          {!threadsLoaded && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-loading">Loading…</div>}
+          {threadsLoaded && threads.length === 0 && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-empty">No conversations yet.</div>}
+          {threads.map((t) => (
+            <div key={t.id} data-testid={`assistant-thread-${t.id}`} data-current={t.current ? "true" : undefined} data-place={t.place}
+              className={`flex items-center gap-1 rounded px-1 ${t.current ? "bg-primary/10" : "hover:bg-accent"}`}>
+              <Button variant="ghost" type="button" role="menuitem" data-testid={`assistant-thread-open-${t.id}`} onClick={() => void openThread(t)}
+                title={t.title || "untitled conversation"} className="h-auto min-w-0 flex-1 items-start justify-start gap-1 px-1 py-1.5 text-left">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-xs">{t.title || "untitled conversation"}</span>
+                  <span className="truncate text-2xs text-slate-400">{`${t.turns} ${t.turns === 1 ? "exchange" : "exchanges"}`}{t.place.startsWith("run:") ? ` · run #${t.place.slice(4)}` : pageOf(t.place) ? ` · ${t.place.slice(9)}` : ""}</span>
+                </span>
+                {t.current ? <span data-testid={`assistant-thread-current-${t.id}`} className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="in view" /> : null}
+              </Button>
+              <TrashButton testid={`assistant-thread-delete-${t.id}`} size="sm" label={`Delete ${t.title || "this conversation"}`}
+                title="Delete this conversation and everything in it. It cannot be undone."
+                onClick={() => setRemovingThread({ id: t.id, title: t.title })} />
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+
   return (
     <>
-      <aside id="assistant-panel" data-testid="assistant-panel" data-run={runId ?? ""} data-designing={designing ?? undefined}
-        role="complementary" aria-label="Chief bot"
-        className="fixed inset-0 z-40 flex min-h-0 w-full shrink-0 flex-col border-r border-slate-200 bg-surface md:static md:z-auto md:w-[380px]">
-          {/* `relative` anchors the history dropdown. */}
-          <div className="relative flex items-center gap-2 border-b border-slate-200 px-3 py-2">
-            <span className="text-sm font-semibold">Chief bot</span>
-            <span data-testid="assistant-context" className={`truncate rounded-full px-2 py-0.5 text-2xs ${inDesigner ? "bg-purple-100 text-purple-900" : runId != null ? "bg-accent text-primary" : "bg-slate-100 text-slate-600"}`} title={inDesigner ? "The assistant is given the workflow on the canvas and can build and change it" : runId != null ? "The assistant is given this run's full record" : "The assistant is given your workflows, recent runs and waiting gates"}>
-              {context}
-            </span>
-            <div className="ml-auto flex items-center gap-1">
-              <Button variant="ghost" type="button" data-testid="assistant-history" aria-expanded={historyOpen} aria-controls="assistant-history-list" title={threads.length> 1 ? `Past conversations (${threads.length})` : "Past conversations"}
-                aria-label="Past conversations"
-                onClick={() => { setHistoryOpen(!historyOpen); void loadThreads(); }}
-                className={`relative h-8 w-8 rounded p-0 ${historyOpen ? "bg-slate-200 text-slate-900" : "text-slate-600 hover:bg-slate-100"}`}>
-                <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="8" cy="8" r="6.2" />
-                  <path d="M8 4.6V8l2.3 1.6" />
-                </svg>
-                {threads.length > 1 && (
-                  <span data-testid="assistant-history-count" className="absolute -right-0.5 -top-0.5 min-w-3 rounded-full bg-primary px-0.5 text-center text-[9px] font-semibold leading-3 text-primary-foreground">{threads.length}</span>
-                )}
-              </Button>
-              <AsyncButton data-testid="assistant-new" variant="ghost" className="h-8 w-8 px-0 text-slate-600" disabled={!!pending}
-                aria-label="New conversation" title="New conversation: this one stays in the history" onClick={reset}>
-                <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
-              </AsyncButton>
-              <Button variant="ghost" className="h-8 w-8 px-0 text-slate-600 hover:bg-slate-100 hover:text-slate-900" type="button" data-testid="assistant-close" aria-label="Close Chief bot" onClick={() => setOpen(false)}>
-                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-              </Button>
-            </div>
-            {historyOpen && (
-            <>
-              <div id="assistant-history-list" data-testid="assistant-history-list" role="menu" aria-label="Past conversations"
-                className="absolute right-2 top-full z-20 mt-1 max-h-80 w-72 overflow-auto rounded-md border border-border bg-surface p-1 shadow-lg">
-                {!threadsLoaded && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-loading">Loading…</div>}
-                {threadsLoaded && threads.length === 0 && <div className="px-2 py-2 text-xs text-slate-500" data-testid="assistant-history-empty">No conversations yet.</div>}
-                {threads.map((t) => (
-                  <div key={t.id} data-testid={`assistant-thread-${t.id}`} data-current={t.current ? "true" : undefined}
-                    className={`flex items-center gap-1 rounded px-1 ${t.current ? "bg-primary/10" : "hover:bg-accent"}`}>
-                    <Button variant="ghost" type="button" role="menuitem" data-testid={`assistant-thread-open-${t.id}`} onClick={() => void openThread(t.id)}
-                      title={t.title || "untitled conversation"} className="h-auto min-w-0 flex-1 items-start justify-start gap-1 px-1 py-1.5 text-left">
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-xs">{t.title || "untitled conversation"}</span>
-                        <span className="text-2xs text-slate-400">{t.turns === 0 ? "nothing asked yet" : `${t.turns} ${t.turns === 1 ? "exchange" : "exchanges"}`}</span>
-                      </span>
-                      {t.current ? <span data-testid={`assistant-thread-current-${t.id}`} className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="in view" /> : null}
-                    </Button>
-                    <TrashButton testid={`assistant-thread-delete-${t.id}`} size="sm" label={`Delete ${t.title || "this conversation"}`}
-                      title="Delete this conversation and everything in it. It cannot be undone."
-                      onClick={() => setRemovingThread({ id: t.id, title: t.title })} />
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          </div>
-
-          <div ref={list} data-testid="assistant-conversation" className="flex-1 space-y-2 overflow-auto bg-slate-50 p-3">
-            {turns.length === 0 && !pending && (
-              <div className="text-sm text-slate-600" data-testid="assistant-empty">
-                {inDesigner
-                  ? <p>Tell me what the workflow should do, or what to change, and I'll build it on the canvas — and ask me anything else while you work: a question about Chief, a run, or something you want to look up. I can also add or change a schedule for it ("every weekday at 9am"). Every change I make can be undone here. I start nothing without you and choose no models.</p>
-                  : <p>Ask about {runId != null ? `run #${runId}` : "your workflows, runs and gates"}, or tell me what you want done: I show what would run, and you press Start. I explain a failure in plain language, and on a stopped run I can correct a step — you press Resume to run it again.</p>}
-              </div>
-            )}
+      <div ref={box} data-testid="assistant-panel" data-variant={variant} data-place={place} data-run={runId ?? ""} data-designing={designing ?? undefined} data-open={open}
+        role="group" aria-label={variant === "dialog" ? "Ask, or say what you want done" : placeholder} className="min-w-0">
+          {shown && <div ref={list} data-testid="assistant-conversation" className={`space-y-2 overflow-auto pb-2 ${variant === "inline" ? "" : variant === "dock" ? "max-h-[40vh]" : "max-h-[55vh]"}`}>
             {turns.map((t, i) => t.role === "user" ? (
               <div key={t.id} data-testid="assistant-turn-user" data-index={i}
                 className="ml-8 whitespace-pre-wrap rounded-lg bg-slate-200 px-3 py-1.5 text-sm text-slate-900 dark:bg-slate-700 dark:text-slate-100">{t.text}
                 {!!t.meta?.files?.length && <div className="mono mt-1 text-2xs text-slate-600 dark:text-slate-300" data-testid="assistant-turn-files">linked: {t.meta.files.map((f) => f.path).join(", ")}</div>}</div>
             ) : (
               <div key={t.id} data-testid="assistant-turn-assistant" data-index={i} data-error={t.meta?.error ? "true" : undefined}
-                className="mr-8 border-l-2 border-slate-200 px-2 py-1 text-sm">
+                className="group mr-8 border-l-2 border-slate-200 px-2 py-1 text-sm">
                 {/* A Stop is not a failure: grey, not red. */}
                 {t.meta?.error === "stopped"
                   ? <div className="text-sm text-slate-500" data-testid="assistant-stopped">Stopped. Ask something else — this conversation goes on.</div>
                   : t.meta?.error ? <div className="text-red-700">I could not answer: {t.meta.error}</div> : <div className="md text-sm"><FormattedMarkdown text={t.text} /></div>}
                 {t.meta?.change && (
                   <div data-testid="assistant-change" data-held={held.includes(t.id) ? "true" : undefined} className="mt-2 rounded border border-purple-200 bg-purple-50 px-2 py-1.5 text-xs text-purple-950">
-                    <div className="font-semibold">{held.includes(t.id) ? "Not put on the canvas: you edited it while I worked. Apply replaces what is there with my version; or ask me again." : `Changed ${t.meta.change.workflow}`}</div>
+                    <div className="font-semibold">{held.includes(t.id) ? "Not applied: you edited it while I worked, or had left this page. Apply replaces what is there with my version; or ask me again." : `Changed ${t.meta.change.workflow}`}</div>
                     <ul className="mt-0.5 list-disc pl-4">{t.meta.change.summary.map((line) => <li key={line}>{line}</li>)}</ul>
                     {fits(t.meta.change) ? (
                       <div className="mt-1.5 flex gap-1.5">
@@ -299,14 +347,16 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                             <Button variant="outline" className="px-2 py-0.5 text-xs" type="button" data-testid="assistant-apply"  onClick={() => put(t, "after")}>Apply again</Button>
                           </>}
                       </div>
-                    ) : <div className="mt-1 text-purple-800">Open {t.meta.change.workflow} in the designer to undo or apply this.</div>}
+                    ) : <div className="mt-1 text-purple-800">Open <a className="underline" href={`#/workflows/${encodeURIComponent(t.meta.change.workflow)}`}>{t.meta.change.workflow}</a> to undo or apply this.</div>}
                   </div>
                 )}
-                {t.meta?.proposal && !inDesigner && (
+                {t.meta?.proposal && (
                   // Never created unseen: only on the person's click.
                   <div data-testid="assistant-proposal" className="mt-2 rounded border border-purple-200 bg-purple-50 px-2 py-1.5 text-xs text-purple-950">
                     <div className="font-semibold">New workflow “{t.meta.proposal.name}”</div>
                     <div className="mt-1" data-testid="assistant-proposal-steps"><StepList compact steps={stepsInWords(t.meta.proposal.definition)} /></div>
+                    {/* Only the newest card: an old one is not about to be run. */}
+                    {i === turns.length - 1 && !t.meta.started_run && <div className="mt-1.5"><ReadyLine definition={t.meta.proposal.definition} /></div>}
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       {t.meta.started_run
                         ? <a className="font-medium underline" data-testid="assistant-started" href={`#/runs/${t.meta.started_run}/full`}>Started: run #{t.meta.started_run}</a>
@@ -317,7 +367,7 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                               const p = t.meta?.proposal;
                               if (!p) return;
                               setProblem(null);
-                              try { await startRun({ workflow: p.name, turn: t.id, fields: describeInputsOf(p.definition) }); } catch (e: any) { setProblem(e.message); }
+                              try { await startRun({ workflow: p.name, turn: t.id, fields: describeInputsOf(p.definition) }); onClose?.(); } catch (e: any) { setProblem(e.message); }
                             }}>Run it once</AsyncButton>
                         )}
                       {!t.meta.started_run && <>
@@ -328,10 +378,11 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                           setCreating(t.id); setProblem(null);
                           try {
                             await api("PUT", `/api/workflows/${encodeURIComponent(t.meta.proposal.name)}`, { definition: t.meta.proposal.definition });
-                            go(`/designer/${encodeURIComponent(t.meta.proposal.name)}`);
+                            onClose?.();
+                            go(`/workflows/${encodeURIComponent(t.meta.proposal.name)}`);
                           } catch (e: any) { setProblem(e.message); } finally { setCreating(null); }
                         }}>
-                        Create it and open the designer
+                        Keep it and open it
                       </AsyncButton>
                       <span className="text-purple-800">Nothing runs or is created until you press one.</span>
                       </>}
@@ -423,20 +474,23 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                     Context compacted · started from notes ({Math.round(t.meta.compacted_from / 1000)}k tokens)
                   </div>
                 ) : null}
-                <div className="mt-1 text-2xs text-slate-500" data-testid="assistant-turn-meta">{t.meta?.adapter}{t.meta?.model ? ` · ${t.meta.model}` : ""}{SHOW_COST ? ` · ${usd(t.meta?.cost_usd)}` : ""}{t.meta?.run_id != null ? ` · run #${t.meta.run_id}` : ""}{t.meta?.resumed ? " · continued" : ""}</div>
+                <div className="mt-1 text-2xs text-slate-500 opacity-0 transition-opacity group-hover:opacity-100" data-testid="assistant-turn-meta">{t.meta?.adapter}{t.meta?.model ? ` · ${t.meta.model}` : ""}{SHOW_COST ? ` · ${usd(t.meta?.cost_usd)}` : ""}{t.meta?.run_id != null ? ` · run #${t.meta.run_id}` : ""}{t.meta?.resumed ? " · continued" : ""}</div>
               </div>
             ))}
-            {pending && (
+            {busy && (
               <>
-                <div data-testid="assistant-turn-pending" className="ml-8 whitespace-pre-wrap rounded-lg bg-slate-200 px-3 py-1.5 text-sm text-slate-900 dark:bg-slate-700 dark:text-slate-100">{pending}</div>
-                <div data-testid="assistant-thinking" className="mr-8 flex items-center gap-2 border-l-2 border-slate-200 px-2 py-1 text-sm text-slate-500"><Spinner /> {inDesigner ? "Working on the workflow…" : "Reading what Chief has recorded…"}</div>
+                {pending && !silent && <div data-testid="assistant-turn-pending" className="ml-8 whitespace-pre-wrap rounded-lg bg-slate-200 px-3 py-1.5 text-sm text-slate-900 dark:bg-slate-700 dark:text-slate-100">{pending}</div>}
+                <div data-testid="assistant-thinking" className="mr-8 flex items-center gap-2 border-l-2 border-slate-200 px-2 py-1 text-sm text-slate-500"><Spinner /> {silent && pending ? "Looking at what went wrong…" : inDesigner ? "Working on the workflow…" : "Reading what Chief has recorded…"}</div>
               </>
             )}
-          </div>
+          </div>}
 
-          <div className="border-t border-slate-200 p-2">
+          <div>
             <ErrorBox error={error} testid="assistant-error" />
-            {turns.length === 0 && !pending && (
+            {folded && turns.length > 0 && !busy && (
+              <Button variant="link" type="button" className="mb-1.5 h-auto px-0 text-xs text-slate-500" data-testid="assistant-unfold" onClick={() => setFolded(false)}>Show what was said here</Button>
+            )}
+            {used && turns.length === 0 && !busy && place !== "today" && (
               // `whitespace-normal` overrides Button's `whitespace-nowrap`: suggestions are whole sentences.
               <div className="mb-2 flex flex-col gap-1">
                 {suggestions.map((s, i) => (
@@ -455,35 +509,11 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                 </div>
               </div>
             )}
-            <Textarea ref={input} data-testid="assistant-question" rows={4} className="block w-full resize-none text-sm leading-5" style={{ minHeight: "6rem", maxHeight: "33vh" }}
-              placeholder={inDesigner ? (offered ? "Your own answer…" : "Describe the workflow, or a change…") : runId != null ? `Ask about run #${runId}…` : "Ask, or say what you want done…"}
-              value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={onKey} disabled={!!pending} />
-            {/* Read-only: the CLI, model and reach are chosen in Settings › chief bot. */}
-            {info && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-slate-500">
-                <span data-testid="assistant-reach" title={`changing this is in Settings`}>
-                  {info.adapter}{info.model ? ` · ${info.model}` : ""} · {REACH_TOOLS[info.tools ?? "read-only"] ?? info.tools} · {info.mcp === "all" ? "every MCP server" : "no MCP"}
-                </span>
-                <span className="text-slate-400" data-testid="assistant-folder">in {info.folder}</span>
-                <a href="#/settings/bot" className="ml-auto shrink-0 text-primary hover:underline" data-testid="assistant-settings-link">Settings</a>
-              </div>
-            )}
-            {!!info?.actions?.length && (
-              <details data-testid="assistant-actions" className="mt-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1">
-                <summary className="cursor-pointer text-2xs font-medium text-slate-600" data-testid="assistant-actions-summary">
-                  What it did ({info.actions.length} {info.actions.length === 1 ? "call" : "calls"})
-                </summary>
-                <ol className="mt-1 space-y-0.5">
-                  {info.actions.slice(-12).map((a, i) => (
-                    <li key={i} data-testid={`assistant-action-${i}`} className="mono truncate text-2xs text-slate-600" title={`${a.tool} ${JSON.stringify(a.input)}`}>
-                      <span className={a.isError ? "text-red-700" : "text-slate-800"}>{a.tool}</span>
-                      {a.input != null && <span className="text-slate-500"> {JSON.stringify(a.input).slice(0, 80)}</span>}
-                      {a.result != null && <span className="text-slate-400"> → {a.result.replace(/\s+/g, " ").slice(0, 60)}</span>}
-                    </li>
-                  ))}
-                </ol>
-              </details>
-            )}
+            <Textarea ref={input} data-testid={boxTestid} data-bot-box="" rows={1} autoFocus={autoFocus} aria-label={placeholder} onFocus={() => setUsed(true)}
+              className={`block w-full resize-none ${place === "today" ? "text-base" : "text-sm leading-5"}`} style={{ minHeight: place === "today" ? "4rem" : open ? "3.75rem" : "2.25rem", maxHeight: "33vh" }}
+              placeholder={offered ? "Your own answer…" : placeholder}
+              value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={onKey} disabled={busy} />
+            {matches?.(question)}
             {refineError && <div data-testid="assistant-refine-error" className="mt-1 text-2xs text-destructive">{refineError}</div>}
             {refined && (
               <div data-testid="assistant-refined" className="mt-1.5 flex flex-wrap items-center gap-2 text-2xs text-slate-600">
@@ -508,13 +538,20 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                 )}
               </div>
             )}
-            <div className="mt-1.5 flex items-center gap-2">
-              {!pending && (
+            {open && <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              {history}
+              {shown && !busy && (
+                <AsyncButton data-testid="assistant-new" variant="ghost" className="h-8 w-8 px-0 text-slate-600"
+                  aria-label="Start over" title="Start over: this conversation stays under Past conversations" onClick={reset}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
+                </AsyncButton>
+              )}
+              {!busy && (
                 <Button variant="ghost" size="sm" className="h-7 shrink-0 px-1.5 text-2xs text-slate-600" type="button" data-testid="assistant-link"
                   title="Link a file by its path: the bot may read it to answer, for the rest of this conversation. Keys, tokens and Chief's own data are refused"
                   onClick={() => setLinkDraft("")}>Link a file</Button>
               )}
-              {!pending && (
+              {!busy && (
                 <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1.5 px-1.5 text-2xs text-slate-600"
                   type="button" data-testid="assistant-refine" disabled={!question.trim() || refining}
                   title={question.trim() ? `Ask ${info?.adapter ?? "the agent CLI"} to rewrite this so the assistant understands exactly what you want. You can go back to your own words.` : "Type something first"}
@@ -526,15 +563,40 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
                   {refining ? "Refining…" : "Refine"}
                 </Button>
               )}
-              {!pending && <span className="hidden shrink-0 text-2xs text-slate-400 sm:inline">Enter sends · Shift+Enter new line</span>}
-              <span className="flex-1" />
+              <span className="min-w-0 flex-1 text-2xs text-slate-500">{place === "today" && !shown ? "Chief finds the workflow, or puts one together. Nothing runs until you press Start." : ""}</span>
+              {shown && !busy && designing != null && <Button variant="ghost" size="sm" type="button" className="h-7 px-1.5 text-2xs text-slate-600" data-testid="assistant-close" onClick={() => setFolded(true)}>Hide</Button>}
               {/* "Stop", not "Cancel": Cancel means a run is finished for good (15.90); here the thread goes on. */}
-              {pending
+              {busy
                 ? <AsyncButton data-testid="assistant-cancel" variant="outline" className="shrink-0" busy={stopping} onClick={async () => { setStopping(true); await stop(); setStopping(false); }} title="Stop this answer. The conversation stays: ask something else straight after">Stop</AsyncButton>
-                : <AsyncButton data-testid="assistant-send" variant="default" className="shrink-0" disabled={!question.trim()} onClick={() => ask(question)}>Ask</AsyncButton>}
-            </div>
+                : <AsyncButton data-testid={sendTestid} variant="default" className="shrink-0" disabled={!question.trim()} onClick={() => ask(question)}>{designing != null ? "Send" : "Ask"}</AsyncButton>}
+            </div>}
+            {/* Who answers and what it may reach: there to be found, not to be read each time. Chosen in Settings. */}
+            {info && shown && (
+              <details data-testid="assistant-about" className="mt-1 text-2xs text-slate-500">
+                <summary className="w-fit cursor-pointer">Answered by {agentName(info.adapter)}</summary>
+                <div className="mt-1 [overflow-wrap:anywhere]">
+                  <span data-testid="assistant-reach">{info.adapter}{info.model ? ` · ${info.model}` : ""} · {REACH_TOOLS[info.tools ?? "read-only"] ?? info.tools} · {info.mcp === "all" ? "every MCP server" : "no MCP"}</span>
+                  {" · "}<span data-testid="assistant-folder">in {info.folder}</span>
+                  {" · "}<a href="#/settings/bot" className="text-primary hover:underline" data-testid="assistant-settings-link">Settings</a>
+                </div>
+                {!!info.actions?.length && (
+                  <div data-testid="assistant-actions" className="mt-1">
+                    <span data-testid="assistant-actions-summary">What it did ({info.actions.length} {info.actions.length === 1 ? "call" : "calls"})</span>
+                    <ol className="mt-1 space-y-0.5">
+                      {info.actions.slice(-12).map((a, i) => (
+                        <li key={i} data-testid={`assistant-action-${i}`} className="mono truncate text-slate-600" title={`${a.tool} ${JSON.stringify(a.input)}`}>
+                          <span className={a.isError ? "text-red-700" : "text-slate-800"}>{a.tool}</span>
+                          {a.input != null && <span className="text-slate-500"> {JSON.stringify(a.input).slice(0, 80)}</span>}
+                          {a.result != null && <span className="text-slate-400"> → {a.result.replace(/\s+/g, " ").slice(0, 60)}</span>}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+              </details>
+            )}
           </div>
-      </aside>
+      </div>
 
       {removingThread && (
         <Modal title={`Delete \u201c${removingThread.title || "this conversation"}\u201d?`} testid="confirm-thread-delete" onClose={() => setRemovingThread(null)}>
@@ -548,6 +610,24 @@ export function Assistant({ runId, designing = null, open, setOpen }: { runId: n
           </div>
         </Modal>
       )}
+    </>
+  );
+}
+
+/** ⌘K on a page that has no box of its own (26.7). Not a modal: the start form opens over it. */
+export function AssistantDialog({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <>
+      <div data-testid="assistant-backdrop" className="fixed inset-0 z-40 bg-black/20" onClick={onClose} />
+      <div role="dialog" aria-label="Ask, or say what you want done" data-testid="assistant-dialog"
+        className="fixed inset-x-3 top-[10vh] z-40 mx-auto max-w-2xl rounded-lg border border-border bg-surface p-3 shadow-2xl">
+        <Assistant place="chief" variant="dialog" placeholder="Ask, or say what you want done…" onClose={onClose} />
+      </div>
     </>
   );
 }
