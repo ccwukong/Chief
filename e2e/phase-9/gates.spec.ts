@@ -191,7 +191,7 @@ edges: [find -> sort, sort -> wired, wired -> everything, everything -> blind, b
   expect(show(chief).node_runs[0].output).toMatchObject(found);
 });
 
-test("E9.19-3 an oversized earlier result is cut off in the next step's prompt", ({ chief }) => {
+test("E9.19-3 an oversized earlier result is given to the next step as a file", ({ chief }) => {
   chief.run(["settings", "set", "output-size-limit", "400"]);
   chief.importWorkflow(`
 name: big-ctx
@@ -203,11 +203,12 @@ edges: [a -> b]
   chief.run(["run", "big-ctx"]);
   const b = promptOf(chief, "B next");
   expect(b).toContain('### Result of step "a"');
-  expect(b).toMatch(/…\[truncated by Chief: \d+ more characters\]/);
+  expect(b).toMatch(/…\[Chief: these are the first 400 of \d+ characters\./);
   expect(b.length).toBeLessThan(4000);
-  const ev = chief.run(["runs", "tail", "1", "--json"]).stdout.trim().split("\n").map((l) => JSON.parse(l)).filter((e: any) => e.type === "output_truncated");
+  const ev = chief.run(["runs", "tail", "1", "--json"]).stdout.trim().split("\n").map((l) => JSON.parse(l)).filter((e: any) => e.type === "output_large");
   expect(ev).toHaveLength(1);
   expect(ev[0].payload).toMatchObject({ ref: 'Result of step "a"', node_id: "b" });
+  expect(b).toContain(ev[0].payload.file);
   expect(show(chief).node_runs[0].output.blob).toHaveLength(5000);
 });
 

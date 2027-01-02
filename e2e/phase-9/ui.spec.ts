@@ -2275,7 +2275,7 @@ test("E9.45-1 JSON on the run page is shown parsed by default, with a switch to 
   await expect(tid(page, "node-input").locator('[data-json-field="message"] [data-json="text"]')).toHaveText("Go?");
 });
 
-test("E9.45-2 JSON cut off by the size limit is shown as text, without a Parsed view", async ({ chief, boot, page }) => {
+test("E9.45-2 JSON over the size limit, of which the prompt has the beginning, is shown as text, without a Parsed view", async ({ chief, boot, page }) => {
   chief.run(["settings", "set", "output-size-limit", "400"]);
   chief.importWorkflow(`name: big\nnodes:\n  - { id: a, type: agent, mcp: [], prompt: 'A ${fake({ output: { blob: "word ".repeat(400) } })}' }\n  - { id: b, type: agent, mcp: [], prompt: 'B ${fake({ output: { ok: 1 } })}' }\nedges: [a -> b]\n`);
   const srv = await boot();
@@ -2286,7 +2286,7 @@ test("E9.45-2 JSON cut off by the size limit is shown as text, without a Parsed 
   await page.locator('[data-testid^="node-run-"][data-node-id="b"]').click();
   await showInput(page); // the input is folded under the result
   await tid(page, "node-input-raw").click();
-  await expect(tid(page, "node-input")).toContainText("truncated by Chief");
+  await expect(tid(page, "node-input")).toContainText("these are the first 400 of");
   await expect(tid(page, "node-input-parsed")).toHaveCount(0);
 });
 
@@ -2913,7 +2913,7 @@ test("E15.40-1 a settings field with its own hint carries no tooltip, and one wi
   await expect(page.locator("label", { has: page.getByTestId("setting-model") })).toContainText("One workflow can have its own");
   await showSettings(page, "advanced");
   await expect(tid(page, "help-setting-output-size-limit")).toHaveCount(0);
-  await expect(page.locator("label", { has: page.getByTestId("setting-output-size-limit") })).toContainText("truncated in prompts");
+  await expect(page.locator("label", { has: page.getByTestId("setting-output-size-limit") })).toContainText("as a file to read");
 
   await showSettings(page, "appearance");
   await expect(page.getByTestId("help-setting-font-size")).toHaveCount(0);

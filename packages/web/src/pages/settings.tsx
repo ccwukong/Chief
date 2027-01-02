@@ -197,7 +197,7 @@ export function Settings() {
               <Field label="Default budget: max (USD)" help="setting-max-usd" hint="Used when a workflow sets none"><Input data-testid="setting-max-usd"  value={f.max} onChange={set("max")} /></Field>
             </>
           )}
-          <Field label="Output size limit (chars)" hint="Larger outputs are truncated in prompts"><Input data-testid="setting-output-size-limit"  value={f.limit} onChange={set("limit")} /></Field>
+          <Field label="Output size limit (chars)" hint="A larger result is given to an agent step as a file to read, not in its prompt"><Input data-testid="setting-output-size-limit"  value={f.limit} onChange={set("limit")} /></Field>
           <Field label="Runs at once" help="setting-max-runs" hint="More than this wait their turn; 0 is no limit"><Input data-testid="setting-max-runs" value={f.maxRuns} onChange={set("maxRuns")} /></Field>
         </div>
         <Field label="Workspace directory" help="setting-workspace-dir" hint={`Base directory for workflows created in the designer. Empty: ${defaultWorkspace || "the default"}`}><Input className="mono" data-testid="setting-workspace-dir"  placeholder={defaultWorkspace} value={f.workspace} onChange={set("workspace")} /></Field>

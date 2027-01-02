@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, fake, test, type Chief } from "../helpers";
 
 const show = (chief: Chief, id = 1) => chief.run(["runs", "show", String(id), "--json"]).json();
@@ -140,7 +141,7 @@ nodes:
   expect(chief.calls().length).toBeGreaterThan(started);
 });
 
-test("E4.3-1 an oversized upstream output is truncated in the downstream prompt", ({ chief }) => {
+test("E4.3-1 an oversized upstream output is a file named in the downstream prompt", ({ chief }) => {
   chief.run(["settings", "set", "output-size-limit", "300"]);
   const big = "word ".repeat(2000);
   chief.importWorkflow(`
@@ -154,12 +155,14 @@ edges: [a -> b]
   expect(d.run.status).toBe("completed");
   const prompt = chief.calls()[1].prompt;
   expect(prompt).toContain("small=tiny");
-  expect(prompt).toContain("[truncated by Chief: 9700 more characters]");
-  expect(prompt.indexOf(" END")).toBeLessThan(600);
-  const ev = events(chief).filter((e: any) => e.type === "output_truncated");
+  expect(prompt).toContain("the first 300 of 10000 characters");
+  expect(prompt.indexOf(" END")).toBeLessThan(900);
+  const ev = events(chief).filter((e: any) => e.type === "output_large");
   expect(ev).toHaveLength(1);
   expect(ev[0].payload).toMatchObject({ ref: "nodes.a.output.blob", chars: 10000, node_id: "b" });
-  // The stored output itself is not truncated.
+  expect(prompt).toContain(ev[0].payload.file);
+  expect(readFileSync(ev[0].payload.file, "utf8")).toBe(big);
+  // The stored output itself is whole.
   expect(d.node_runs[0].output.blob).toHaveLength(10000);
 });
 

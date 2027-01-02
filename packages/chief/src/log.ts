@@ -62,6 +62,7 @@ export function describeEvent(e: { runId: number; type: string; payload: any; wo
     case "restarted": return { text: `${run} was started again from a gate's answer` };
     case "engine_error": return { text: `${run}: engine error: ${one(p.error)}` };
     case "output_truncated": return { text: `${run}: ${step}: a value was cut to the output size limit (${p.ref ?? ""}, ${p.chars ?? "?"} chars)` };
+    case "output_large": return { text: `${run}: ${step}: ${p.ref ?? "a value"} (${p.chars ?? "?"} chars) is over the output size limit and was given ${p.file ? `as a file: ${p.file}` : "whole, in the prompt"}` };
     default: return { text: `${run}: ${e.type.replace(/_/g, " ")}${p.node_id ? ` (${step})` : ""}`, debug: true };
   }
 }

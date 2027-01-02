@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import YAML from "yaml";
 import { chiefHome } from "./paths.ts";
 
 /**
@@ -42,6 +43,19 @@ export function snapshot(dir: string): Snapshot {
 
 /** The folder a run's kept files live in. */
 export const keptDir = (runId: number, nodeRunId: number) => join(chiefHome(), "runs", String(runId), "files", String(nodeRunId));
+
+/**
+ * 26.13: a value too large for a step's prompt, as a file the step reads; returns its path. Objects are YAML, not JSON:
+ * JSON puts a long text on one line, and the CLIs' file readers cut long lines.
+ */
+export function keepInput(runId: number, nodeRunId: number, ref: string, value: unknown): string {
+  const dir = join(chiefHome(), "runs", String(runId), "inputs", String(nodeRunId));
+  mkdirSync(dir, { recursive: true });
+  const name = `${ref.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|-+$/g, "").slice(0, 80)}-${createHash("sha256").update(ref).digest("hex").slice(0, 8)}`;
+  const path = join(dir, `${name}.${typeof value === "string" ? "txt" : "yaml"}`);
+  writeFileSync(path, typeof value === "string" ? value : YAML.stringify(value, { lineWidth: 0, blockQuote: "literal", aliasDuplicateObjects: false }));
+  return path;
+}
 
 /** Copy what changed since `before` into chief's home and say what it was. */
 export function keepChanged(dir: string, before: Snapshot, runId: number, nodeRunId: number): { files: KeptFile[]; skipped: string[] } {

@@ -499,22 +499,37 @@ export async function refinePrompt(store: Store, v: { text: string; kind?: strin
 export const STOPPED_RUN = ["failed", "paused", "interrupted", "waiting_gate"];
 
 /**
+ * A step by id, also inside a loop or a wait (26.14). `top` is the step of the graph it belongs to (itself, when it is
+ * one); `agent` is what carries its prompt and model: the step, or the inner step of a for-each. Null when it has none.
+ */
+export function findStep(def: any, id: string): { top: any; node: any; agent: any } | null {
+  const inside = (n: any): any => n?.id === id ? n
+    : n?.type === "loop" ? (n.nodes ?? []).map(inside).find(Boolean)
+    : n?.type === "wait" ? inside(n.check) : undefined;
+  for (const top of def?.nodes ?? []) {
+    const node = inside(top);
+    if (node) return { top, node, agent: node.type === "agent" ? node : node.type === "for-each" && node.node?.type === "agent" ? node.node : null };
+  }
+  return null;
+}
+
+/**
  * Changes an agent step's model and/or prompt for this run only, while the run is stopped; completed steps are refused.
  * Each change is recorded as `run_step_changed`. A new prompt restarts an interrupted or gate-waiting attempt (its
  * question is withdrawn and the run paused for Resume); a new model alone continues the session. For a for-each, the
- * inner step changes and completed items stay. `model` null or "" means the CLI's default.
+ * inner step changes and completed items stay. A step inside a loop may be changed until the loop is done: the rounds
+ * still to come use it. `model` null or "" means the CLI's default.
  */
 export function changeStep(store: Store, runId: number, nodeId: string, patch: { model?: string | null; prompt?: string }) {
   const run = store.getRun(runId);
   if (!run) throw new EngineError(`run ${runId} not found`);
   if (!STOPPED_RUN.includes(run.status)) throw new ConflictError(`run ${runId} is ${run.status}: a step can be changed only while the run is stopped (failed, paused, interrupted or waiting at a gate)`);
   const def: any = structuredClone(run.definition);
-  const node = (def.nodes ?? []).find((n: any) => n.id === nodeId);
-  if (!node) throw new EngineError(`step "${nodeId}" not found in run ${runId}`);
-  const target = node.type === "agent" ? node : node.type === "for-each" && node.node?.type === "agent" ? node.node : null;
+  const found = findStep(def, nodeId);
+  if (!found) throw new EngineError(`step "${nodeId}" not found in run ${runId}`);
+  const { node, agent: target } = found;
   if (!target) throw new EngineError(`step "${nodeId}" is a ${node.type} step${node.type === "for-each" ? " whose inner step is not an agent" : ""}: only agent steps can be changed in a run`);
-  const last = store.latestNodeRun(runId, nodeId);
-  if (last?.status === "completed") throw new ConflictError(`step "${nodeId}" of run ${runId} has already completed and its result is kept: only steps that have not completed can be changed`);
+  if (store.latestNodeRun(runId, found.top.id)?.status === "completed") throw new ConflictError(`step "${nodeId}" of run ${runId} has already completed and its result is kept: only steps that have not completed can be changed`);
 
   const changes: { field: "model" | "prompt"; from: string | null; to: string | null }[] = [];
   if (patch.model !== undefined) {
@@ -539,9 +554,8 @@ export function changeStep(store: Store, runId: number, nodeId: string, patch: {
   // A new prompt cannot continue a session started with the old one.
   let restarted = 0;
   if (restart) {
-    const interrupted = node.type === "for-each"
-      ? (last ? latestChildren(store, runId, last.id).filter((c) => c.status === "interrupted" || c.status === "waiting_gate") : [])
-      : last && (last.status === "interrupted" || last.status === "waiting_gate") ? [last] : [];
+    const own = latestAttempts(store, runId, nodeId);
+    const interrupted = (node.type === "for-each" ? own.flatMap((n) => latestChildren(store, runId, n.id)) : own).filter((c) => c.status === "interrupted" || c.status === "waiting_gate");
     for (const nr of interrupted) {
       if (nr.status === "waiting_gate") { const g = store.latestGateFor(nr.id); if (g?.status === "waiting") store.cancelGate(g.id); }
       store.updateNodeRun(nr.id, { status: "cancelled", error: "the prompt was changed while the run was stopped; the step starts again with the new prompt", finished_at: new Date().toISOString() });
@@ -559,6 +573,13 @@ export function changeStep(store: Store, runId: number, nodeId: string, patch: {
   return { run: store.getRun(runId)!, node_id: nodeId, changes, restarted, changed: true };
 }
 
+/** A step's latest attempt; inside a loop, its latest in each round. */
+function latestAttempts(store: Store, runId: number, nodeId: string) {
+  const latest = new Map<string, ReturnType<Store["nodeRuns"]>[number]>();
+  for (const n of store.nodeRuns(runId)) if (n.node_id === nodeId && n.phase === "forward") latest.set(`${n.parent_node_run_id}|${n.item_index}`, n);
+  return [...latest.values()];
+}
+
 /** The latest attempt of each item of a for-each node run. */
 function latestChildren(store: Store, runId: number, parentId: number) {
   const latest = new Map<number, ReturnType<Store["nodeRuns"]>[number]>();
@@ -570,7 +591,7 @@ function latestChildren(store: Store, runId: number, parentId: number) {
 export function setStepModel(store: Store, runId: number, nodeId: string, model: string | null) {
   const r = changeStep(store, runId, nodeId, { model });
   const c = r.changes.find((x) => x.field === "model");
-  const target: any = (() => { const n: any = (r.run.definition as any).nodes.find((x: any) => x.id === nodeId); return n?.type === "for-each" ? n.node : n; })();
+  const target: any = findStep(r.run.definition, nodeId)?.agent;
   return { run: r.run, node_id: nodeId, from: c ? c.from : target?.model ?? null, to: c ? c.to : target?.model ?? null, changed: r.changed };
 }
 

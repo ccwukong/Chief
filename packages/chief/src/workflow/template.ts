@@ -45,9 +45,8 @@ export function lookup(scope: any, path: string[]): { found: boolean; value: any
 }
 
 export interface RenderOptions {
-  /** Max characters one substituted value may add to a string; larger values are truncated. */
-  maxValueChars?: number;
-  onTruncate?: (ref: string, originalChars: number) => void;
+  /** A value longer than `maxChars` inside a longer text is replaced by what `put` returns. Without it every value goes in whole. */
+  large?: { maxChars: number; put: (ref: string, value: unknown, text: string) => string };
 }
 
 const stringify = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
@@ -64,12 +63,9 @@ export function renderString(text: string, scope: any, opts: RenderOptions = {})
   const single = text.trim().match(/^\{\{\s*([^{}]*?)\s*\}\}$/);
   if (single) return resolve(refs[0]);
   return text.replace(TEMPLATE, (_m, raw: string) => {
-    let s = stringify(resolve({ raw, path: raw.split(".") }));
-    if (opts.maxValueChars && s.length > opts.maxValueChars) {
-      opts.onTruncate?.(raw, s.length);
-      s = s.slice(0, opts.maxValueChars) + `\n…[truncated by Chief: ${s.length - opts.maxValueChars} more characters]`;
-    }
-    return s;
+    const value = resolve({ raw, path: raw.split(".") });
+    const s = stringify(value);
+    return opts.large && s.length > opts.large.maxChars ? opts.large.put(raw, value, s) : s;
   });
 }
 

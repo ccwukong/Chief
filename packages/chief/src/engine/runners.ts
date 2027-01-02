@@ -17,7 +17,7 @@ import { addUsage as sumUsage, emptyUsage } from "../adapters/types.ts";
 import { driveRun, resumeRun, startRun } from "./engine.ts";
 import { isAlive } from "../util/proc.ts";
 import { agentContract, answerPrompt, compensationContract, extractJson, proseOf, REPAIR_PROMPT, RESUME_PROMPT } from "./contract.ts";
-import { budgetBlocked, buildScope, event, fail, getRun, openGate, record, refreshTotals, render, renderAny, setStatus, shouldStop, type Ctx } from "./context.ts";
+import { budgetBlocked, buildScope, event, fail, forPrompt, getRun, openGate, record, refreshTotals, render, renderAny, renderPrompt, setStatus, shouldStop, type Ctx } from "./context.ts";
 
 import { agentFolder } from "../paths.ts";
 import { worktreeChanges } from "../worktree.ts";
@@ -161,13 +161,6 @@ const MAX_REPAIRS = 1;
 /** A step's prose outside its JSON result, when longer than a passing remark. */
 const substantial = (reply: unknown) => (typeof reply === "string" && reply.trim().length > 200 ? reply.trim() : "");
 
-function clip(ctx: Ctx, nr: NodeRunRow, ref: string, text: string): string {
-  const limit = ctx.store.getSetting<number>("output-size-limit", 20_000);
-  if (text.length <= limit) return text;
-  event(ctx, "output_truncated", { ref, chars: text.length, node_id: nr.node_id }, nr.id);
-  return text.slice(0, limit) + `\n…[truncated by Chief: ${text.length - limit} more characters]`;
-}
-
 /**
  * What a step is told from before this run: the workflow's notes (26.8), those there when the run started, and with
  * `learn: true` (20.8) what the takeaways of its last three completed runs say to carry forward.
@@ -207,20 +200,14 @@ function personChangesNote(nr: NodeRunRow): string {
   ].join("\n");
 }
 
-function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed = false): string {
+function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, canRead: boolean, resumed = false): string {
   // `resumed`: a loop step continuing its own session gets only what is new: this round so far, and the other steps' last round.
   const mode: string = resumed ? "resumed" : node.context ?? "previous";
   if (mode === "none") return "";
   const refs = collectRefs(node.prompt);
   const parts: string[] = [];
-  const limit = ctx.store.getSetting<number>("output-size-limit", 20_000);
   const block = (title: string, value: unknown) => {
-    let text = JSON.stringify(value, null, 2);
-    if (text.length > limit) {
-      event(ctx, "output_truncated", { ref: title, chars: text.length, node_id: nr.node_id }, nr.id);
-      text = text.slice(0, limit) + `\n…[truncated by Chief: ${text.length - limit} more characters]`;
-    }
-    parts.push(`### ${title}\n\`\`\`json\n${text}\n\`\`\``);
+    parts.push(`### ${title}\n\`\`\`json\n${forPrompt(ctx, nr, title, value, JSON.stringify(value, null, 2), canRead)}\n\`\`\``);
   };
   if (nr.parent_node_run_id != null && !scope.loop && !scope.wait) {
     if (scope.item !== undefined && !refs.some((r) => r.path[0] === "item")) block("The item this step is about", scope.item);
@@ -245,7 +232,7 @@ function earlierResults(ctx: Ctx, node: any, nr: NodeRunRow, scope: any, resumed
       if (referred.has(id) || !scope.nodes[id]) continue;
       block(behind.has(id) ? `Result of step "${id}" (what the gate "${behind.get(id)}" was about; the gate's answer follows)` : `Result of step "${id}"`, scope.nodes[id].output);
       const reply = substantial(scope.nodes[id].reply);
-      if (reply) parts.push(`### What step "${id}" wrote besides its result\n${clip(ctx, nr, `text of step "${id}"`, reply)}`);
+      if (reply) parts.push(`### What step "${id}" wrote besides its result\n${forPrompt(ctx, nr, `text of step "${id}"`, reply, reply, canRead)}`);
       const files = scope.nodes[id].files;
       if (files?.length) parts.push(`### Files step "${id}" made (kept by Chief; read them there)\n${files.map((f: any) => `- ${f.path}: ${join(keptDir(ctx.runId, scope.nodes[id].node_run_id), f.path)}`).join("\n")}`);
     }
@@ -297,10 +284,16 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     if (typeof u !== "string") { on = u; if (!mine) { noteSwitch(ctx, nr, held); reload(); } }
   }
   if (on.errors.length) return failAs("server", on.errors.join("; "));
+  // 18.11: a step's tools and permissions are the agent CLI's; Chief only says whether it runs with full autonomy.
+  // 26.10: what the person allowed this workflow, read now so that a resume has what was allowed since.
+  const allowed = allowedFor(ctx.store, getRun(ctx).workflow_id);
+  const autonomy: "full" | "agent" = cliDecides(ctx.store) && !allowed.includes("everything") ? "agent" : "full";
+  // The CLI's own rules may refuse a file outside the step's folder, so only a step with full autonomy is sent to one.
+  const canRead = node.tools !== "none" && autonomy === "full";
   /** The step's whole prompt, for a session that knows nothing yet. */
   const whole = (rendered: string, learned: string) => mode === "compensate" ? rendered + compensationContract()
-    : rendered + learned + personChangesNote(nr) + earlierResults(ctx, node, nr, scope) + agentContract(node["output-schema"], on.servers.length > 0);
-  const renderedPrompt = () => String(render(ctx, nr, node.prompt, scope));
+    : rendered + learned + personChangesNote(nr) + earlierResults(ctx, node, nr, scope, canRead) + agentContract(node["output-schema"], on.servers.length > 0);
+  const renderedPrompt = () => String(renderPrompt(ctx, nr, node.prompt, scope, canRead));
   /** A question this step asked and its answer, told again when the step has to start a new session. */
   let answered = "";
   const fromTheStart = () => whole(renderedPrompt(), mode === "compensate" ? "" : learnedFrom(ctx, node).text) + answered;
@@ -333,7 +326,7 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
     let learned = { text: "", runs: [] as number[], notes: [] as string[] };
     if (before?.status === "completed" && before.session_id && (before.state?.switched?.to.agent ?? own.agent) === on.agent) {
       resume = before.session_id;
-      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, true)}${agentContract(node["output-schema"], on.servers.length > 0)}`;
+      prompt = `This is round ${scope.loop.round} of the same task. Your instructions for this round, with what changed since your last answer:\n\n${rendered}${personChangesNote(nr)}${earlierResults(ctx, node, nr, scope, canRead, true)}${agentContract(node["output-schema"], on.servers.length > 0)}`;
     } else {
       if (mode !== "compensate") learned = learnedFrom(ctx, node);
       prompt = whole(rendered, learned.text);
@@ -342,10 +335,6 @@ export async function runAgent(ctx: Ctx, node: any, nr0: NodeRunRow, scope: any,
   }
 
   const cwd = state().cwd ?? agentFolder(node, ctx.baseDir);
-  // 18.11: a step's tools and permissions are the agent CLI's; Chief only says whether it runs with full autonomy.
-  // 26.10: what the person allowed this workflow, read now so that a resume has what was allowed since.
-  const allowed = allowedFor(ctx.store, getRun(ctx).workflow_id);
-  const autonomy: "full" | "agent" = cliDecides(ctx.store) && !allowed.includes("everything") ? "agent" : "full";
   const named = needsOf(String(node.prompt ?? ""));
 
   for (;;) {
@@ -680,11 +669,10 @@ async function prepareAskForm(ctx: Ctx, node: GateNode, nr: NodeRunRow, scope: a
     if (e.to !== node.id || !scope.nodes[e.from]) continue;
     before[e.from] = scope.nodes[e.from].output;
     const reply = substantial(scope.nodes[e.from].reply);
-    if (reply) prose.push(`What step "${e.from}" wrote besides its result:\n${clip(ctx, nr, `text of step "${e.from}"`, reply)}`);
+    if (reply) prose.push(`What step "${e.from}" wrote besides its result:\n${reply}`);
   }
-  const limit = ctx.store.getSetting<number>("output-size-limit", 20_000) * 2;
-  let previous = JSON.stringify(before, null, 2);
-  if (previous.length > limit) { event(ctx, "output_truncated", { ref: "previous steps", chars: previous.length, node_id: nr.node_id }, nr.id); previous = previous.slice(0, limit) + "\n…[truncated]"; }
+  // No tools here to read a file with, so it is given everything (26.13).
+  const previous = JSON.stringify(before, null, 2);
 
   setStatus(ctx, nr, "running");
   const first = formPrompt(instruction, previous, prose.join("\n\n"));

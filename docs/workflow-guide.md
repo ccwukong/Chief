@@ -185,8 +185,11 @@ schedule, a trigger, a saved data set or the command line. `CHIEF_READY_CHECK=of
 
 A value that is exactly one reference keeps its type, so `over: "{{nodes.plan.output.items}}"`
 passes the list itself. Inside longer text, objects and lists are inserted as JSON. A node can only
-refer to nodes that run before it. Very large values are cut off in prompts (setting
-`output-size-limit`, 20000 characters by default).
+refer to nodes that run before it. Nothing is ever cut off. In an
+agent step's prompt, a value over the setting `output-size-limit` (20000 characters by default) is kept as
+a file: the prompt has its beginning and the file's path, and tells the agent to read all of it. A step
+that may not be able to read the file (`tools: none`, or Permissions set to what the CLI allows) gets the
+whole value in its prompt instead, as scripts, checks, gates and called workflows always do.
 
 ## How steps share what they found
 

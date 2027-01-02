@@ -4,7 +4,8 @@ import type { Store } from "../store/store.ts";
 import type { GateRow, MessageDirection, NodeRunRow, NodeRunStatus, RunRow, Usage } from "../store/types.ts";
 import type { StopReason } from "../util/proc.ts";
 import type { Workflow } from "../workflow/schema.ts";
-import { NOTHING_YET, renderString, renderValue, type RenderOptions } from "../workflow/template.ts";
+import { keepInput } from "../files.ts";
+import { NOTHING_YET, renderString, renderValue } from "../workflow/template.ts";
 import { mergeInputs } from "../workflow/inputs.ts";
 
 /** Everything a runner needs for one run. Run state itself always lives in the database. */
@@ -107,14 +108,29 @@ function parentResult(ctx: Ctx, nodeId: string): NodeRunRow | null {
   return nr?.status === "completed" ? nr : null;
 }
 
-function renderOpts(ctx: Ctx, nr: NodeRunRow | null): RenderOptions {
-  return {
-    maxValueChars: ctx.store.getSetting<number>("output-size-limit", 20_000),
-    onTruncate: (ref, chars) => event(ctx, "output_truncated", { ref, chars, node_id: nr?.node_id }, nr?.id ?? null),
-  };
+/** For scripts, gates, inputs and conditions: every value goes in whole. */
+export const render = (_ctx: Ctx, _nr: NodeRunRow | null, text: string, scope: any) => renderString(text, scope);
+export const renderAny = (_ctx: Ctx, _nr: NodeRunRow | null, value: unknown, scope: any) => renderValue(value, scope);
+
+const PREVIEW_CHARS = 2000;
+export const sizeLimit = (ctx: Ctx) => ctx.store.getSetting<number>("output-size-limit", 20_000);
+
+/**
+ * 26.13: a value for an agent's prompt, never cut. Over the size limit it is kept as a file the agent is told to read;
+ * with `canRead` false (no tools, or the CLI's own rules might refuse the file) it goes into the prompt whole.
+ */
+export function forPrompt(ctx: Ctx, nr: NodeRunRow, ref: string, value: unknown, text: string, canRead: boolean): string {
+  const limit = sizeLimit(ctx);
+  if (text.length <= limit) return text;
+  let file: string | null = null;
+  if (canRead) { try { file = keepInput(ctx.runId, nr.id, ref, value); } catch { /* not writable: the prompt gets all of it */ } }
+  event(ctx, "output_large", { ref, chars: text.length, file, node_id: nr.node_id }, nr.id);
+  if (!file) return text;
+  const shown = Math.min(limit, PREVIEW_CHARS);
+  return `${text.slice(0, shown)}\n…[Chief: these are the first ${shown} of ${text.length} characters. The whole of it is in the file ${file} . Read that file to its end, in several reads if needed, before you use this.]`;
 }
-export const render = (ctx: Ctx, nr: NodeRunRow | null, text: string, scope: any) => renderString(text, scope, renderOpts(ctx, nr));
-export const renderAny = (ctx: Ctx, nr: NodeRunRow | null, value: unknown, scope: any) => renderValue(value, scope, renderOpts(ctx, nr));
+export const renderPrompt = (ctx: Ctx, nr: NodeRunRow, text: string, scope: any, canRead: boolean) =>
+  renderString(text, scope, { large: { maxChars: sizeLimit(ctx), put: (ref, value, s) => forPrompt(ctx, nr, ref, value, s, canRead) } });
 
 export function refreshTotals(ctx: Ctx) {
   let tin = 0, tout = 0, cost = 0;

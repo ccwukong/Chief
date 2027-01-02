@@ -224,21 +224,17 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   // The step in the current workflow, when it changed after the run started.
   const currentStep = (nodeId: string) => {
     if (!d.current) return null;
-    const c = (d.current.nodes ?? []).find((x: any) => x.id === nodeId);
-    const step = c?.type === "for-each" ? c.node : c;
+    const step = defOf(d.current.nodes, nodeId);
     return step?.type === "agent" ? { version: d.current.version, prompt: step.prompt ?? "", model: step.model ?? null } : null;
   };
   // For a for-each, its inner step.
-  const stepDef = (n: any) => {
-    const def = (run.definition?.nodes ?? []).find((x: any) => x.id === n.node_id);
-    return def?.type === "for-each" ? def.node : def;
-  };
+  const stepDef = (n: any) => defOf(run.definition?.nodes, n.node_id);
   const stepAdapter = (n: any) => stepDef(n)?.agent ?? run.definition?.agent ?? defaultAdapter;
   // Unfinished agent steps whose prompt/model differ in the current workflow: a run keeps the version it started with.
-  const outdated: { id: string; patch: { prompt?: string; model?: string | null } }[] = !STOPPED.includes(s) || !d.current ? [] : (run.definition?.nodes ?? []).flatMap((def: any) => {
+  const outdated: { id: string; patch: { prompt?: string; model?: string | null } }[] = !STOPPED.includes(s) || !d.current ? [] : stepsWithin(run.definition?.nodes).flatMap(({ def, top }) => {
     const mine = def.type === "for-each" ? def.node : def;
     const cur = currentStep(def.id);
-    const latest = roots.filter((n: any) => n.node_id === def.id && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
+    const latest = roots.filter((n: any) => n.node_id === top && n.phase === "forward").sort((a: any, b: any) => b.id - a.id)[0];
     if (!cur || mine?.type !== "agent" || latest?.status === "completed") return [];
     const patch: { prompt?: string; model?: string | null } = {};
     if (cur.prompt && cur.prompt !== (mine.prompt ?? "")) patch.prompt = cur.prompt;
@@ -296,7 +292,7 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
     const done = new Set((d.node_runs as any[]).filter((n: any) => n.status === "completed").map((n: any) => n.node_id));
     return (run.definition?.nodes ?? []).map((n: any) => String(n.id)).filter((id: string) => done.has(id));
   })();
-  const changeable = (n: any) => n.parent_node_run_id == null && n.phase === "forward" && n.status !== "completed" && STOPPED.includes(s) && stepDef(n)?.type === "agent";
+  const changeable = (n: any) => (n.parent_node_run_id == null || inLoop(n) || inWait(n)) && n.phase === "forward" && n.status !== "completed" && STOPPED.includes(s) && stepDef(n)?.type === "agent";
   // Other unfinished agent steps with no model of their own: a model chosen for a refused step can go to them too.
   const unsetModelSteps = (n: any) => (run.definition?.nodes ?? [])
     .filter((def: any) => {
@@ -706,6 +702,17 @@ export function RunDetail({ id, panel = false }: { id: number; panel?: boolean }
   );
 }
 
+
+/** Every step a run may still change, those inside a loop or a wait included; `top` is the step of the graph it belongs to. */
+function stepsWithin(nodes: any[] | undefined): { def: any; top: string }[] {
+  const inside = (n: any): any[] => n.type === "loop" ? (n.nodes ?? []).flatMap(inside) : n.type === "wait" ? inside(n.check) : [n];
+  return (nodes ?? []).flatMap((top) => inside(top).map((def) => ({ def, top: top.id })));
+}
+/** A step by id; for a for-each, its inner step. */
+const defOf = (nodes: any[] | undefined, id: string) => {
+  const def = stepsWithin(nodes).find((x) => x.def.id === id)?.def;
+  return def?.type === "for-each" ? def.node : def;
+};
 
 /** Changes an agent step's model and prompt for this stopped run only (changeStep in ops.ts). */
 function StepEditor({ runId, nodeId, def, adapter, status, error, onSaved, current, unsetModelSteps = [] }: {

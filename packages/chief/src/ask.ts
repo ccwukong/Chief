@@ -16,7 +16,7 @@ import type { McpServerRow, MessageRow, NodeRunRow, RunRow } from "./store/types
 import { describeInputs, mergeInputs, missingInputs, missingRequired, setInputPath, type InputField } from "./workflow/inputs.ts";
 import { ASK_WHEN_THIN, canonical, checkProposal, describeCanvas, DESIGN_INSTRUCTIONS, DESIGN_REMINDER, FIX_INSTRUCTIONS, LOOK_THINGS_UP, readReply, REMEMBER_INSTRUCTIONS, RUN_INSTRUCTIONS, SCHEDULE_INSTRUCTIONS, summarizeChange, WORKFLOW_FORMAT, type AssistantOptions, type RunRequest, type ScheduleProposal, type StepFixRequest, type WorkflowChange } from "./assistant-design.ts";
 import { remember, type RememberChange } from "./workflow-notes.ts";
-import { addSchedule, changeStep, checkSchedule, setSchedule } from "./ops.ts";
+import { addSchedule, changeStep, checkSchedule, findStep, setSchedule } from "./ops.ts";
 import { describeCron, minuteKey, nextRun } from "./util/cron.ts";
 
 /** Ask about a run (9.62): an agent answers from the run's own record; the exchange is written to that record. */
@@ -225,7 +225,7 @@ export function describeRun(store: Store, run: RunRow): string {
     for (const e of effects) out.push(`- ${e.kind} ${e.ref ?? ""} ${e.url ?? ""}${e.irreversible ? " [irreversible]" : ""}${e.reverted_at ? " [reverted]" : ""}${e.how_to_undo ? ` (how to undo: ${e.how_to_undo})` : ""}`.replace(/\s+/g, " "));
   }
 
-  const NOTE = /repair|truncat|budget|engine_error|step_changed|denied|interrupt|cancel|pause|resume|revert|rerun|mcp/;
+  const NOTE = /repair|truncat|output_large|budget|engine_error|step_changed|denied|interrupt|cancel|pause|resume|revert|rerun|mcp/;
   const events = store.events(run.id, 0, 5000).filter((e) => NOTE.test(e.type)).slice(-40);
   if (events.length) {
     out.push("", "## Events of note", "");
@@ -870,11 +870,10 @@ const STOPPED_FOR_FIX = ["failed", "paused", "interrupted", "waiting_gate"];
 function stepFixProblems(store: Store, run: RunRow | null, fix: StepFixRequest): string[] {
   if (!run) return ["a step is changed only while its run is open"];
   if (!STOPPED_FOR_FIX.includes(run.status)) return [`run ${run.id} is ${run.status}: a step can be changed only while the run is stopped`];
-  const node = (run.definition?.nodes ?? []).find((n: any) => n.id === fix.step);
-  if (!node) return [`step "${fix.step}" not found in run ${run.id}`];
-  const target = node.type === "agent" ? node : node.type === "for-each" && node.node?.type === "agent" ? node.node : null;
-  if (!target) return [`step "${fix.step}" is not an agent step: only an agent step's prompt or model can be changed`];
-  const last = store.latestNodeRun(run.id, fix.step);
+  const found = findStep(run.definition, fix.step);
+  if (!found) return [`step "${fix.step}" not found in run ${run.id}`];
+  if (!found.agent) return [`step "${fix.step}" is not an agent step: only an agent step's prompt or model can be changed`];
+  const last = store.latestNodeRun(run.id, found.top.id);
   if (last?.status === "completed") return [`step "${fix.step}" has already completed and its result is kept`];
   if (fix.prompt !== undefined && !fix.prompt.trim()) return ["the prompt cannot be empty"];
   if (fix.model) {

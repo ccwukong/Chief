@@ -8,6 +8,18 @@ landing page and the release notes take it from the same place.
 
 ## [Unreleased]
 
+## [0.9.3] — 2027-01-02
+
+### Changed
+
+- **A long result is no longer cut off on its way to the next step.** An agent step is given a result over the output
+  size limit as a file to read; a step that may not be able to read it, a script, a check and a gate get all of it.
+
+### Fixed
+
+- The prompt and model of a step inside a loop or a wait can be changed on a stopped run, by you or by Chief bot, and
+  Resume goes on from that step. Before, Chief answered that the step was not found.
+
 ## [0.9.2] — 2027-01-02
 
 ### Security

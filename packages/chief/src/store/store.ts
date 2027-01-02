@@ -9,7 +9,7 @@ const MAX_MESSAGE_CHARS = 2_000_000;
 /** A definition without its name and the canvas positions of its nodes (neither changes what runs). */
 const withoutPositions = (d: any) => ({ ...d, name: undefined, nodes: (d?.nodes ?? []).map(({ position: _p, ...n }: any) => n) });
 /** Events that are also part of a run's record as they are (status changes and chief's own decisions). */
-const RECORDED_EVENTS = /^(run_(?!created$)|node_|budget_|revert_|restarted$|scheduled$|engine_error$|output_truncated$|side_effect$)/;
+const RECORDED_EVENTS = /^(run_(?!created$)|node_|budget_|revert_|restarted$|scheduled$|engine_error$|output_truncated$|output_large$|side_effect$)/;
 
 const now = () => new Date().toISOString();
 const j = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
